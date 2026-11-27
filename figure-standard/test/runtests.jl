@@ -69,6 +69,42 @@ function eps_page_size(path)
     return (x1 - x0, y1 - y0)
 end
 
+"CRC-32 of PNG and zlib, bit by bit; `crc32(codeunits(\"123456789\")) == 0xcbf43926`."
+function crc32(bytes)
+    crc = 0xffffffff
+    for byte in bytes
+        crc ⊻= byte
+        for _ in 1:8
+            crc = isodd(crc) ? (crc >> 1) ⊻ 0xedb88320 : crc >> 1
+        end
+    end
+    return ~crc
+end
+
+"Chunks of a PNG as `(type, data, crc_ok)`, in file order."
+function png_chunks(path)
+    bytes = read(path)
+    word(at) = Int(ntoh(only(reinterpret(UInt32, bytes[at:(at + 3)]))))
+    chunks = Tuple{String, Vector{UInt8}, Bool}[]
+    at = 9
+    while at <= length(bytes)
+        len = word(at)
+        body = bytes[(at + 4):(at + 7 + len)]
+        stored = ntoh(only(reinterpret(UInt32, bytes[(at + 8 + len):(at + 11 + len)])))
+        push!(chunks, (String(body[1:4]), body[5:end], crc32(body) == stored))
+        at += 12 + len
+    end
+    return chunks
+end
+
+"Physical width of a PNG in millimetres, from its pHYs chunk."
+function png_width_mm(path)
+    data = only(data for (type, data, _) in png_chunks(path) if type == "pHYs")
+    per_metre = Int(ntoh(only(reinterpret(UInt32, data[1:4]))))
+    @assert data[9] == 0x01
+    return 1000 * first(png_pixels(path)) / per_metre
+end
+
 "Pixel width and height of a PNG, from its IHDR chunk."
 function png_pixels(path)
     bytes = read(path)
@@ -276,6 +312,41 @@ end
         @test_throws ArgumentError theme_standard(; fontsize = Inf)
     end
 
+    @testset "Theme: the open lengths are those of the resolved Makie" begin
+        # the lengths the layout leaves open are written out in the package; a Makie
+        # release that changes one of its defaults shows here
+        theme = theme_standard()
+        open_lengths = (
+            Axis => (
+                :xticksize,
+                :yticksize,
+                :xtickwidth,
+                :ytickwidth,
+                :xgridwidth,
+                :ygridwidth,
+                :xticklabelpad,
+                :yticklabelpad,
+            ),
+            Legend => (
+                :patchsize,
+                :patchlabelgap,
+                :rowgap,
+                :colgap,
+                :groupgap,
+                :titlegap,
+                :padding,
+                :framewidth,
+            ),
+            Colorbar => (:size, :ticksize, :tickwidth, :ticklabelpad),
+        )
+        for (block, keys) in open_lengths
+            defaults = Makie.default_attribute_values(block, nothing)
+            for key in keys
+                @test numbers(value(theme, nameof(block), key)) ≈ numbers(defaults[key])
+            end
+        end
+    end
+
     @testset "Theme: the layout is the same at every font size" begin
         base = layout_rectangles(theme_standard(), (900, 600))
         half = layout_rectangles(theme_standard(; fontsize = 13), (450, 300))
@@ -387,6 +458,13 @@ end
         # the printed size of the smallest text is the floor
         fontsize = legible_fontsize(86)
         @test 0.8 * fontsize * pt_per_unit(900, 86) ≈ 7
+        # scripts are drawn at about two thirds of their text; a floor for them as well
+        @test legible_fontsize(86; smallest = 0.8 * 0.66) ≈
+              7 / (0.8 * 0.66) * 900 / points(86)
+        @test legible_fontsize(178; smallest = 0.8 * 0.66) == 26
+        @test legible_fontsize(60; smallest = 1) ≈ 7 * 900 / points(60)
+        @test_throws ArgumentError legible_fontsize(86; smallest = 0)
+        @test_throws ArgumentError legible_fontsize(86; smallest = 1.5)
         @test_throws ArgumentError legible_fontsize(0)
         @test_throws ArgumentError legible_fontsize(86; canvas_width = 0)
         @test_throws ArgumentError legible_fontsize(86; min_font_pt = 0)
@@ -417,9 +495,18 @@ end
 
                 png = save_figure(joinpath(dir, "single.png"), fig; width_mm = 86)
                 @test png_pixels(png) == (3600, 2400)
+                # the file states its printed width, in a chunk that stands before the
+                # image data, and every chunk still carries a valid checksum
+                @test crc32(codeunits("123456789")) == 0xcbf43926
+                @test png_width_mm(png) ≈ 86 atol = 0.05
+                types = first.(png_chunks(png))
+                @test count(==("pHYs"), types) == 1
+                @test findfirst(==("pHYs"), types) < findfirst(==("IDAT"), types)
+                @test all(last, png_chunks(png))
                 fine =
                     save_figure(joinpath(dir, "fine.png"), fig; width_mm = 178, dpi = 600)
                 @test first(png_pixels(fine)) / (178 / MM_PER_INCH) >= 599.5
+                @test png_width_mm(fine) ≈ 178 atol = 0.05
 
                 # a canvas in points at the printed size is exported one to one
                 printed = simple_figure((244, 163))
@@ -427,6 +514,7 @@ end
                 @test first(pdf_page_size(native)) ≈ points(86) atol = 0.5
                 raster = save_figure(joinpath(dir, "native.png"), printed; width_mm = 86)
                 @test first(png_pixels(raster)) / (86 / MM_PER_INCH) >= 299.5
+                @test png_width_mm(raster) ≈ 86 atol = 0.05
 
                 # the directory is made, the extension decides the format
                 nested = joinpath(dir, "a", "b", "nested.pdf")
@@ -515,6 +603,21 @@ end
             @test read(path) == before
             @test read(first_backup) == second_bytes
 
+            # a directory at the target is refused with what it holds, backup or not
+            occupied = joinpath(dir, "occupied.pdf")
+            mkpath(joinpath(occupied, "inner"))
+            write(joinpath(occupied, "inner", "kept.txt"), "data")
+            for backup in (true, false)
+                @test_throws ArgumentError save_figure(
+                    occupied,
+                    simple_figure();
+                    width_mm = 86,
+                    backup,
+                )
+            end
+            @test read(joinpath(occupied, "inner", "kept.txt"), String) == "data"
+            @test !ispath(joinpath(dir, "occupied_#1.pdf"))
+
             # so does one that fails while the figure is drawn, and it leaves no partial
             # file beside them
             broken = simple_figure()
@@ -564,6 +667,15 @@ end
         @test flat(power_label(10.0^-5)) == "10^{−5}"
         @test flat(power_label(1.0e-7)) == "10^{−7}"
         @test flat(power_label(0.1 * 3)) == "0.3"
+        # the ends of the floating-point range
+        @test power_label(1.0e23; plain = true) == "1" * "0"^23
+        @test power_label(1.0e25; plain = true) == "1" * "0"^25
+        @test power_label(1.23e20; plain = true) == "123" * "0"^18
+        @test power_label(1.5e-7; plain = true) == "0.00000015"
+        @test flat(power_label(5.0e-324)) == "4.94×10^{−324}"
+        @test flat(power_label(1.0e-310)) == "10^{−310}"
+        @test flat(power_label(floatmin())) == "2.23×10^{−308}"
+        @test flat(power_label(floatmax())) == "1.8×10^{308}"
         # plain decimals on request
         @test power_label(0.01; plain = true) == "0.01"
         @test power_label(0.001; plain = true) == "0.001"
@@ -650,6 +762,37 @@ end
         @test all(p -> 3.0e-7 <= p <= 4.0e-7, positions)
         @test all(l -> endswith(l, "×10^{−7}"), flat.(labels))
 
+        # linear ticks are labelled to their last digit, every label once
+        for (low, high) in
+            ((1000, 1005), (1.01, 1.02), (0.501, 0.509), (250, 260), (1.2, 1.9), (3, 4))
+            positions, labels = log_ticks(low, high)
+            @test length(positions) >= 2
+            @test allunique(labels)
+            @test parse.(Float64, labels) ≈ positions rtol = 1.0e-12
+        end
+        positions, labels = log_ticks(3.01e-7, 3.02e-7)
+        @test length(positions) >= 2
+        @test allunique(flat.(labels))
+        @test all(l -> endswith(l, "×10^{−7}"), flat.(labels))
+        @test parse.(Float64, first.(split.(flat.(labels), "×"))) .* 1.0e-7 ≈ positions rtol =
+            1.0e-12
+
+        # three decades between ends that are no powers of ten, also where the
+        # logarithms differ by a little less than three in floating point
+        for low in (2, 5, 0.2, 0.808, 0.926, 0.936, 6.0e-7)
+            positions, labels = log_ticks(low, 1000 * low)
+            @test length(positions) == 3
+            @test all(p -> isapprox(log10(p), round(log10(p)); atol = 1.0e-9), positions)
+        end
+
+        # never more than seven labels: a long ladder gives up its 2× values
+        @test first(log_ticks(1, 999)) ≈ [1, 5, 10, 50, 100, 500]
+        @test first(log_ticks(1, 300)) ≈ [1, 5, 10, 50, 100]
+        @test first(log_ticks(1, 150)) ≈ [1, 2, 5, 10, 20, 50, 100]
+        for high in (40, 60, 150, 400, 700, 999), low in (0.7, 1, 1.6)
+            @test 2 <= length(first(log_ticks(low, high))) <= 7
+        end
+
         for (low, high) in
             ((0.01, 100), (1, 50), (1.0e-8, 1.0e-2), (2.0e-6, 6.0e-5), (3, 4))
             positions, labels = log_ticks(low, high)
@@ -703,6 +846,9 @@ end
         @test multiplier_format(0)([0.0, 0.25, 0.5]) == ["0.00", "0.25", "0.50"]
         @test multiplier_format(0)([-20.0, 0.0, 20.0]) == ["−20", "0", "20"]
         @test multiplier_format(-4)(Float64[]) == String[]
+        # as many decimals as tell the values apart, up to nine
+        @test multiplier_format(0)([1.0, 1.0000001]) == ["1.0000000", "1.0000001"]
+        @test allunique(multiplier_format(-3)([1.00001e-3, 1.00002e-3, 1.00003e-3]))
         # a zero carries no sign, whether it is one or rounds to one
         @test multiplier_format(0)([-0.0, 0.5]) == ["0.0", "0.5"]
         @test multiplier_format(0)([-1.0e-17, 1.0, 2.0]) == ["0", "1", "2"]

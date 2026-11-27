@@ -12,9 +12,16 @@ minus_sign(text::AbstractString) = replace(text, "-" => "−")
     decompose(value::Float64) -> Tuple{Float64, Int}
 
 Mantissa `m` with `1 <= m < 10` and exponent `k` of `value` rounded to three significant
-digits, `value ≈ m × 10^k`; robust for powers of ten that are inexact in binary.
+digits, `value ≈ m × 10^k`; robust for powers of ten that are inexact in binary and for
+subnormal and very large values.
 """
 function decompose(value::Float64)
+    if !(1.0e-300 <= value <= 1.0e300)
+        # 10.0^k underflows or overflows out here; the mantissa comes from the logarithm
+        k = floor(Int, log10(value))
+        m = round(exp10(log10(value) - k); sigdigits = 3)
+        return m >= 10 ? (m / 10, k + 1) : (m, k)
+    end
     rounded = round(value; sigdigits = 3)
     k = floor(Int, log10(rounded))
     m = round(rounded / 10.0^k; sigdigits = 3)
@@ -29,18 +36,22 @@ function decompose(value::Float64)
     return (m, k)
 end
 
-"Decimals of a mantissa of three significant digits: 0, 1 or 2."
-function mantissa_decimals(m::Float64)
-    for d in 0:1
-        abs(round(m; digits = d) - m) <= TICK_TOLERANCE && return d
-    end
-    return 2
-end
+"""
+    plain_decimal(m::Float64, k::Int) -> String
 
-"`m × 10^k` in fixed notation, without exponent, trailing zeros or trailing point."
+`m × 10^k` in fixed notation, without exponent, trailing zeros or trailing point. The
+digits are those of the three-digit mantissa, so that a large value reads `1000…` and not
+the binary expansion a float prints.
+"""
 function plain_decimal(m::Float64, k::Int)
-    decimals = max(0, mantissa_decimals(m) - k)
-    return @sprintf("%.*f", decimals, m * 10.0^k)
+    digits = string(round(Int, 100 * m))
+    k >= 2 && return digits * "0"^(k - 2)
+    # the decimal point stands 2 - k places from the right
+    places = 2 - k
+    padded = lpad(digits, places + 1, '0')
+    whole = padded[1:(end - places)]
+    fraction = rstrip(padded[(end - places + 1):end], '0')
+    return isempty(fraction) ? String(whole) : string(whole, ".", fraction)
 end
 
 """
@@ -84,10 +95,12 @@ end
 Tick positions, ascending, and labels of a logarithmic axis holding `[low, high]`, in
 the form `Axis(...; xticks = log_ticks(low, high))` takes. A range of three decades or
 more is ticked at its decades, thinned evenly in the exponent to at most seven. A
-shorter range is ticked at 1, 2 and 5 times its decades; when fewer than two of those
-fall inside, at linear ticks (Wilkinson's algorithm, three to about five of them). The
-labels keep one style for the whole axis: plain decimals while every tick lies within
-`[10⁻³, 10⁴]`, [`power_label`](@ref) otherwise.
+shorter range is ticked at 1, 2 and 5 times its decades, without the 2× values when
+there would be more than seven ticks. When fewer than two of those fall inside, the
+ticks are linear (Wilkinson's algorithm, three to about five of them) and their labels
+carry as many digits as tell them apart, with a common power of ten outside the range of
+plain decimals. The labels keep one style for the whole axis: plain decimals while every
+tick lies within `[10⁻³, 10⁴]`, [`power_label`](@ref) otherwise.
 
 Throws `ArgumentError` unless `low` and `high` are finite with `0 < low < high`.
 
@@ -104,8 +117,11 @@ function log_ticks(low::Real, high::Real)
     lo = Float64(low)
     hi = Float64(high)
     inside(v) = lo * (1 - TICK_TOLERANCE) <= v <= hi * (1 + TICK_TOLERANCE)
+    in_plain_window(v) = 1.0e-3 * (1 - TICK_TOLERANCE) <= v <= 1.0e4 * (1 + TICK_TOLERANCE)
     positions = Float64[]
-    if log10(hi) - log10(lo) >= 3
+    # the tolerance keeps a range of exactly three decades on this side whatever the
+    # last bit of its logarithms
+    if log10(hi) - log10(lo) >= 3 - TICK_TOLERANCE
         first_decade = ceil(Int, log10(lo) - TICK_TOLERANCE)
         last_decade = floor(Int, log10(hi) + TICK_TOLERANCE)
         exponents = first_decade:last_decade
@@ -114,22 +130,24 @@ function log_ticks(low::Real, high::Real)
             mod(k, step) == 0 && push!(positions, 10.0^k)
         end
     else
+        ladder = Tuple{Float64, Float64}[]
         for k in floor(Int, log10(lo)):ceil(Int, log10(hi)), mantissa in (1.0, 2.0, 5.0)
             v = mantissa * 10.0^k
-            inside(v) && push!(positions, v)
+            inside(v) && push!(ladder, (v, mantissa))
         end
+        # at most seven labels here as well: a longer ladder gives up its 2× values
+        length(ladder) > 7 && filter!(entry -> last(entry) != 2.0, ladder)
+        positions = Float64[first(entry) for entry in ladder]
         if length(positions) < 2
             # binary noise of the linear ticks, such as 1.2000000000000002, is dropped
             linear = Makie.get_tickvalues(Makie.WilkinsonTicks(5; k_min = 3), lo, hi)
             positions = Float64[round(v; sigdigits = 12) for v in linear]
-            filter!(inside, positions)
+            sort!(filter!(inside, positions))
+            return (positions, linear_labels(positions, all(in_plain_window, positions)))
         end
     end
     sort!(positions)
-    plain = all(
-        v -> 1.0e-3 * (1 - TICK_TOLERANCE) <= v <= 1.0e4 * (1 + TICK_TOLERANCE),
-        positions,
-    )
+    plain = all(in_plain_window, positions)
     labels = Any[power_label(v; plain) for v in positions]
     return (positions, labels)
 end
@@ -182,13 +200,16 @@ function multiplier_label(exponent::Integer)
     return rich("×10", superscript(minus_sign(string(exponent))))
 end
 
-"Decimals, at most six, at which every value of `values` is printed exactly."
+"Largest number of decimals of a tick label; the tolerance of the ticks ends there."
+const MAX_DECIMALS = 9
+
+"Decimals, at most `MAX_DECIMALS`, at which every value of `values` is printed exactly."
 function label_decimals(values::Vector{Float64})
-    for d in 0:6
+    for d in 0:MAX_DECIMALS
         exact(c) = abs(round(c; digits = d) - c) <= TICK_TOLERANCE * max(1, abs(c))
         all(exact, values) && return d
     end
-    return 6
+    return MAX_DECIMALS
 end
 
 "A printed number with the minus sign U+2212, and a negative zero without sign."
@@ -207,12 +228,31 @@ function scaled_labels(values, scale::Float64)
 end
 
 """
+    linear_labels(positions::Vector{Float64}, plain::Bool) -> Vector{Any}
+
+Labels of linear ticks on a logarithmic axis, with as many decimals as tell the ticks
+apart: plain decimals when `plain`, otherwise mantissas of the power of ten of the
+largest tick, `m×10ⁿ`.
+"""
+function linear_labels(positions::Vector{Float64}, plain::Bool)
+    (plain || isempty(positions)) && return Any[scaled_labels(positions, 1.0)...]
+    k = last(decompose(maximum(positions)))
+    exponent = minus_sign(string(k))
+    labels = Any[]
+    for mantissa in scaled_labels(positions, 10.0^k)
+        base = mantissa == "1" ? "10" : mantissa * "×10"
+        push!(labels, rich(base, superscript(exponent)))
+    end
+    return labels
+end
+
+"""
     multiplier_format(exponent::Integer) -> Function
 
 Tick format of a linear axis whose labels carry the common factor 10^`exponent`, for
 `Axis(...; ytickformat = multiplier_format(n))`. The returned function maps the tick
 values to labels: each value divided by 10^`exponent`, all printed with the fewest
-decimals (at most six) that represent every one of them, the minus sign U+2212, and no
+decimals (at most nine) that represent every one of them, the minus sign U+2212, and no
 sign on zero.
 
 Throws `ArgumentError` for `exponent = 1`, which is folded into the tick values.

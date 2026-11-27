@@ -86,9 +86,11 @@ pads 2 and 4, the patches, gaps and padding of the legend, the width 12 and the 
 the colour bar) are Makie's defaults, written out. Every length is multiplied by
 `fontsize / 26`, so a canvas and its font size scale together into the same picture.
 With only the named lengths scaled, the rectangles of two axes, a colour bar and a legend
-drift by up to 78 units between the font sizes 26 and 13; with all of them scaled they
-agree to one unit, the rounding of a rectangle to whole units. The test suite holds both
-numbers.
+drift by up to 78 units between the font sizes 26 and 13 in the figure of the test
+suite; with all of them scaled they agree to the rounding of a rectangle to whole units.
+The suite asserts both: at most two units with the theme, more than ten without the
+open lengths. It also compares the open lengths with the defaults of the Makie it runs
+on, so a release that changes one of them shows.
 
 The colour cycle is Makie's `wong_colors()`, the palette of Wong without black, and
 `Scatter` and `ScatterLines` step through the seven `MARKERS` together with it, so two
@@ -130,6 +132,10 @@ At a single column the layout falls under the 7 pt that `figure-audit` asks of t
 smallest text. `legible_fontsize(width_mm; canvas_width = 900, min_font_pt = 7)` returns
 the font size at which the annotations print at that floor, and never less than 26:
 32.3 for 86 mm, where the base text then prints at 8.7 pt and the tick labels at 7.4 pt.
+Exponents and subscripts are drawn at about two thirds of the text they belong to and
+stay below the floor, at 4.6 to 4.9 pt here. `smallest = 0.8 * 0.66` asks the floor of
+them as well; at 86 mm that is a font size of 48.9, more than a 900-unit canvas carries
+well, and at 178 mm it is met at the base size.
 
 ```julia
 fontsize = legible_fontsize(86)
@@ -147,10 +153,13 @@ from the canvas of the figure and comes out as one.
 The format follows the extension: `.pdf`, `.svg` and `.eps` at `pt_per_unit(fig, width_mm)`,
 `.png` at `px_per_unit(fig, width_mm; dpi = 300)`, which is never below four pixels per
 unit. Cairo sizes a page in whole points, so the exported width lies within half a point
-(0.18 mm) of the target. An existing file is kept the way DrWatson's `safesave` keeps
-it: `name.pdf` becomes `name_#1.pdf`, and earlier backups move up by one; `backup = false`
-replaces it. The figure is written to a temporary file first, and a failed export leaves
-the target and its backups untouched. Within a DrWatson pipeline,
+(0.18 mm) of the target. CairoMakie stamps a PNG with the size of its canvas at 96 units
+per inch, 238 mm for 900 units whatever the scale; `save_figure` rewrites that entry
+(the pHYs chunk), so the PNG, too, states the printed width. An existing file is kept
+under the numbering of DrWatson's `safesave`: `name.pdf` becomes `name_#1.pdf`, and
+earlier backups move up by one; `backup = false` replaces it. A directory at the target
+is refused. The figure is written to a temporary file first, and a failed export leaves
+the target untouched and no partial file behind. Within a DrWatson pipeline,
 `safesave(plotsdir("name.pdf"), fig; pt_per_unit = pt_per_unit(fig, 86))` does the same
 with DrWatson's own bookkeeping.
 
@@ -169,8 +178,10 @@ three significant digits:
 
 `log_ticks(low, high)` returns the positions and labels of a logarithmic axis in the
 form `Axis(...; yticks = log_ticks(low, high))` takes. Three decades or more are ticked at
-the decades, thinned evenly to at most seven; a shorter range takes the 1–2–5 ladder, and
-linear ticks where fewer than two of its values fall inside. One style holds for the
+the decades, thinned evenly to at most seven; a shorter range takes the 1–2–5 ladder,
+without its 2× values where there would be more than seven ticks. Where fewer than two
+values of the ladder fall inside, the ticks are linear and labelled with as many digits
+as tell them apart (`1000` to `1005`, or 3.0×10⁻⁷ to 4.0×10⁻⁷). One style holds for the
 whole axis: plain decimals while every tick lies within [10⁻³, 10⁴], powers of ten
 otherwise, where an axis can then show 10⁻¹ next to `1` and `10`.
 
@@ -217,10 +228,9 @@ the axis (`ax.scene.viewport[].widths`).
 Exported as PDF and read by `figure-audit` at the width of their column, the three
 double-column figures pass, with text between 8.7 and 14.7 pt. The single-column figures
 meet the width, embed their fonts as subsets and print their annotations at 7.0 pt, but
-`figure-audit` counts every glyph: an exponent or a subscript is drawn at about two
-thirds of the text it belongs to and reads 4.7 to 5.0 pt there, under the default floor
-of 7 pt. The colour bar of `field` is embedded as an image one pixel wide, which the
-audit reports as a raster of low resolution.
+`figure-audit` counts every glyph: an exponent or a subscript reads 4.7 to 5.0 pt
+there, under the default floor of 7 pt. The colour bar of `field` is embedded as an image
+one pixel wide, which the audit reports as a raster of low resolution.
 
 `config.toml`, with the default of each key:
 
@@ -228,7 +238,7 @@ audit reports as a raster of low resolution.
 [print]
 single_mm = 86.0  # single-column width [mm]; in [40, 400]
 double_mm = 178.0  # double-column width [mm]; in [40, 400]
-min_font_pt = 7.0  # smallest text of the theme at the printed size [pt]; in (0, 72]
+min_font_pt = 7.0  # annotation text at the printed size [pt]; in (0, 24]; with the widths: font size of every figure at most 34 units
 dpi = 300  # resolution of a PNG at the printed width [dpi]; integer in [72, 2400]
 
 [data]
@@ -239,7 +249,9 @@ format = "pdf"  # one of: "pdf" | "png" | "svg"
 ```
 
 Unknown tables and keys, values of the wrong type and values outside the bounds are
-errors naming the key.
+errors naming the key. The figures are placed and inspected for font sizes up to 34
+canvas units; a narrower column or a higher floor that asks for more is refused, since
+labels would begin to touch (a 60 mm column asks for 46).
 
 ## Tests
 

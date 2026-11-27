@@ -58,7 +58,7 @@ end
             ("[print]\nsingle_mm = 39.9", "[print].single_mm"),
             ("[print]\ndouble_mm = 400.1", "[print].double_mm"),
             ("[print]\nmin_font_pt = 0", "[print].min_font_pt"),
-            ("[print]\nmin_font_pt = 72.5", "[print].min_font_pt"),
+            ("[print]\nmin_font_pt = 24.5", "[print].min_font_pt"),
             ("[print]\ndpi = 300.5", "[print].dpi"),
             ("[print]\ndpi = 71", "[print].dpi"),
             ("[print]\ndpi = 2401", "[print].dpi"),
@@ -80,10 +80,33 @@ end
             err isa ArgumentError && @test occursin(key, err.msg)
         end
         # the bounds themselves are allowed
-        @test gallery_settings("[print]\nsingle_mm = 40\ndouble_mm = 400").double_mm ==
-              400.0
-        @test gallery_settings("[print]\nmin_font_pt = 72\ndpi = 72").dpi == 72
-        @test gallery_settings("[print]\ndpi = 2400\n[data]\nseed = 0").seed == 0
+        wide = "[print]\nsingle_mm = 400\ndouble_mm = 400"
+        @test gallery_settings(wide).double_mm == 400.0
+        @test gallery_settings(wide * "\nmin_font_pt = 24").min_font_pt == 24.0
+        @test gallery_settings("[print]\nsingle_mm = 40\nmin_font_pt = 3").single_mm == 40.0
+        @test gallery_settings("[print]\ndpi = 72\n[data]\nseed = 0").seed == 0
+        @test gallery_settings("[print]\ndpi = 2400").dpi == 2400
+
+        # widths and floor together: the figures are drawn for a font size of at most 34
+        # canvas units, and a configuration that asks for more is refused
+        for text in (
+            "[print]\nsingle_mm = 60",
+            "[print]\nmin_font_pt = 7.5",
+            "[print]\ndouble_mm = 100",
+            "[print]\nsingle_mm = 40",
+            "[print]\nmin_font_pt = 24",
+        )
+            err = try
+                gallery_settings(text)
+                nothing
+            catch caught
+                caught
+            end
+            @test err isa ArgumentError
+            err isa ArgumentError && @test occursin("font size", err.msg)
+        end
+        @test gallery_settings("[print]\nsingle_mm = 82").single_mm == 82.0
+        @test gallery_settings("[print]\nmin_font_pt = 5").min_font_pt == 5.0
 
         mktempdir() do dir
             @test_throws ArgumentError Gallery.load_settings(joinpath(dir, "missing.toml"))
@@ -116,6 +139,28 @@ end
             fontsize = Gallery.fontsize_of(figure, settings)
             @test fontsize >= 26
             @test 0.8 * fontsize * pt_per_unit(figure.canvas[1], width_mm) >= 7 - 1.0e-9
+        end
+    end
+
+    @testset "Equal scales fill the axis" begin
+        # the x-range of the two planes follows from the shape of the axis: one unit of
+        # x is as long as one unit of y
+        settings = Gallery.load_settings(shipped)
+        for figure in Gallery.FIGURES
+            figure.name in ("parameter-plane", "field") || continue
+            fontsize = Gallery.fontsize_of(figure, settings)
+            with_theme(theme_standard(; fontsize)) do
+                fig = figure.draw(
+                    Gallery.StableRNG(settings.seed),
+                    standard_sizes(; fontsize),
+                )
+                ax = first(block for block in fig.content if block isa Axis)
+                width, height = ax.scene.viewport[].widths
+                limits = ax.finallimits[]
+                @test width / height ≈ limits.widths[1] / limits.widths[2] rtol = 1.0e-3
+                # and the axis takes most of the canvas
+                @test width * height > 0.45 * prod(figure.canvas)
+            end
         end
     end
 

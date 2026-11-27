@@ -80,28 +80,43 @@ function px_per_unit(fig::Figure, width_mm::Real; dpi::Real = 300)
 end
 
 """
-    legible_fontsize(width_mm::Real; canvas_width::Real = 900, min_font_pt::Real = 7.0)
-        -> Float64
+    legible_fontsize(width_mm::Real; canvas_width::Real = 900, min_font_pt::Real = 7.0,
+                     smallest::Real = 0.8) -> Float64
 
-Font size in canvas units at which the smallest text of [`theme_standard`](@ref), the
-annotations at 0.8 of the font size, prints at `min_font_pt` points when a canvas
-`canvas_width` units wide is exported `width_mm` millimetres wide; never below the base
-size 26: `max(26, min_font_pt / 0.8 * canvas_width / (width_mm / 25.4 * 72))`.
+Font size in canvas units at which text drawn at `smallest` times the font size prints
+at `min_font_pt` points when a canvas `canvas_width` units wide is exported `width_mm`
+millimetres wide; never below the base size 26:
+`max(26, min_font_pt / smallest * canvas_width / (width_mm / 25.4 * 72))`.
 
-Throws `ArgumentError` when an argument is not positive and finite.
+The default `smallest = 0.8` is the size of the annotations of
+[`theme_standard`](@ref), its smallest text. Exponents and subscripts are drawn smaller
+still, at about two thirds of the text they belong to (0.66 in Makie's rich text, 0.7 in
+its LaTeX strings): with the default they print at about `0.66 * min_font_pt`. A floor
+that is to hold for them as well takes `smallest = 0.8 * 0.66`.
+
+Throws `ArgumentError` when an argument is not positive and finite, or when `smallest`
+exceeds 1.
 
 # Example
 ```julia
 legible_fontsize(86)   # 32.3: a single column needs a larger font
 legible_fontsize(178)  # 26.0
+legible_fontsize(86; smallest = 0.8 * 0.66)  # 48.9: exponents at 7 pt as well
 ```
 """
-function legible_fontsize(width_mm::Real; canvas_width::Real = 900, min_font_pt::Real = 7.0)
+function legible_fontsize(
+    width_mm::Real;
+    canvas_width::Real = 900,
+    min_font_pt::Real = 7.0,
+    smallest::Real = ANNOTATION_SCALE,
+)
     check_positive_finite("width_mm", width_mm)
     check_positive_finite("canvas_width", canvas_width)
     check_positive_finite("min_font_pt", min_font_pt)
+    check_positive_finite("smallest", smallest)
+    smallest <= 1 || throw(ArgumentError("smallest must not exceed 1, got $smallest"))
     printed_pt = Float64(width_mm) / MM_PER_INCH * PT_PER_INCH
-    fontsize = Float64(min_font_pt) / ANNOTATION_SCALE * Float64(canvas_width) / printed_pt
+    fontsize = Float64(min_font_pt) / Float64(smallest) * Float64(canvas_width) / printed_pt
     return max(Float64(BASE_FONTSIZE), fontsize)
 end
 
@@ -119,6 +134,62 @@ function move_to_backup(source::AbstractString, target::AbstractString, k::Int)
     return nothing
 end
 
+"CRC-32 of `bytes` as PNG defines it (polynomial 0xedb88320, bit by bit)."
+function png_crc(bytes::AbstractVector{UInt8})
+    crc = 0xffffffff
+    for byte in bytes
+        crc ⊻= byte
+        for _ in 1:8
+            crc = (crc >> 1) ⊻ (0xedb88320 * (crc & 0x00000001))
+        end
+    end
+    return crc ⊻ 0xffffffff
+end
+
+"Four bytes of `value`, most significant first."
+big_endian(value::UInt32) = UInt8[(value >> shift) % UInt8 for shift in (24, 16, 8, 0)]
+
+"The `UInt32` stored most significant byte first at `bytes[at:(at + 3)]`."
+function big_endian(bytes::Vector{UInt8}, at::Int)
+    return reduce(
+        (word, byte) -> (word << 8) | byte,
+        view(bytes, at:(at + 3));
+        init = 0x00000000,
+    )
+end
+
+"""
+    set_png_width!(path::AbstractString, width_mm::Real)
+
+State the printed width of the PNG at `path` in its pHYs chunk, as pixels per metre in
+both directions, so that a reader which honours the chunk (LaTeX does) places the image
+`width_mm` millimetres wide. CairoMakie writes the chunk for a canvas unit of 1/96 inch,
+whatever the export scale; an existing chunk is replaced, a missing one is put before
+the image data.
+"""
+function set_png_width!(path::AbstractString, width_mm::Real)
+    bytes = read(path)
+    # signature (8 bytes), then the IHDR chunk, whose data begin with the pixel width
+    density = round(UInt32, big_endian(bytes, 17) / (Float64(width_mm) / 1000))
+    body = vcat(codeunits("pHYs"), big_endian(density), big_endian(density), 0x01)
+    chunk = vcat(big_endian(UInt32(9)), body, big_endian(png_crc(body)))
+    at = 9
+    while at + 11 <= length(bytes)
+        len = Int(big_endian(bytes, at))
+        type = String(bytes[(at + 4):(at + 7)])
+        if type == "pHYs"
+            splice!(bytes, at:(at + 11 + len), chunk)
+            break
+        elseif type == "IDAT"
+            splice!(bytes, at:(at - 1), chunk)
+            break
+        end
+        at += 12 + len
+    end
+    write(path, bytes)
+    return nothing
+end
+
 """
     save_figure(path::AbstractString, fig::Figure; width_mm::Real, dpi::Real = 300,
                 backup::Bool = true) -> String
@@ -128,17 +199,19 @@ Export `fig` to `path` so that it is `width_mm` millimetres wide in print, and r
 [`pt_per_unit`](@ref)`(fig, width_mm)`, `.png` at [`px_per_unit`](@ref)`(fig, width_mm;
 dpi)`, which carries at least four pixels per unit, `max(4, …)`, and so may exceed `dpi`.
 Cairo sizes a page in whole points, so the exported width lies within half a point
-(0.18 mm) of `width_mm`.
+(0.18 mm) of `width_mm`. A PNG states its printed width in its pHYs chunk.
 
 A backend, CairoMakie, must be loaded by the caller. The directory of `path` is created
 when missing. The figure is first written to a temporary file next to `path`, so that a
-failed export leaves the target and its backups untouched. With `backup = true` an
-existing target is kept as DrWatson's `safesave` keeps it: `name.ext` becomes
-`name_#1.ext`, earlier backups move up by one, and the newest backup is always number
-one. With `backup = false` an existing target is replaced.
+failed export leaves the target untouched and no partial file behind. With
+`backup = true` an existing target is kept under the numbering of DrWatson's `safesave`:
+`name.ext` becomes `name_#1.ext`, earlier backups move up by one, and the newest backup
+is always number one. A target whose own name ends in `_#k` is treated like any other
+name. With `backup = false` an existing file is replaced.
 
 Throws `ArgumentError`, before anything is written, for an extension other than the four
-above or none, and when `width_mm` or `dpi` is not positive and finite.
+above or none, when `width_mm` or `dpi` is not positive and finite, and when `path`
+exists and is not a file.
 
 # Example
 ```julia
@@ -164,6 +237,9 @@ function save_figure(
     check_positive_finite("width_mm", width_mm)
     check_positive_finite("dpi", dpi)
     target = abspath(path)
+    # a directory in the way would be moved aside, or removed with all it holds
+    (ispath(target) && !isfile(target)) &&
+        throw(ArgumentError("cannot export to $path: it exists and is not a file"))
     directory = dirname(target)
     mkpath(directory)
     # Makie takes the format from the extension, so the temporary file carries it as well
@@ -171,14 +247,15 @@ function save_figure(
     try
         if ext == ".png"
             Makie.save(temporary, fig; px_per_unit = px_per_unit(fig, width_mm; dpi))
+            set_png_width!(temporary, width_mm)
         else
             Makie.save(temporary, fig; pt_per_unit = pt_per_unit(fig, width_mm))
         end
+        backup && isfile(target) && move_to_backup(target, target, 1)
+        mv(temporary, target; force = true)
     catch
         rm(temporary; force = true)
         rethrow()
     end
-    backup && ispath(target) && move_to_backup(target, target, 1)
-    mv(temporary, target; force = true)
     return String(path)
 end

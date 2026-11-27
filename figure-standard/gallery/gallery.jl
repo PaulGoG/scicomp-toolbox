@@ -26,6 +26,9 @@ const MUTED = :grey40
 # opacity of the raw series beneath their smoothed versions
 const RAW_ALPHA = 0.45
 
+# largest font size [canvas units] the figures are drawn and inspected for
+const MAX_FONTSIZE = 34.0
+
 const FORMATS = ("pdf", "png", "svg")
 const TABLES = ("print", "data", "output")
 
@@ -105,8 +108,10 @@ end
 Enforce the schema of the tables `[print]`, `[data]` and `[output]`: unknown tables and
 keys are rejected, numbers must lie within the bounds stated in `config.toml` and are
 never `Bool`, `dpi` and `seed` must be integers, `format` one of `"pdf"`, `"png"`,
-`"svg"`. Absent keys take the defaults of the shipped `config.toml`. Every failure is an
-`ArgumentError` naming the key as `[table].key` and the offending value.
+`"svg"`. Absent keys take the defaults of the shipped `config.toml`. Widths and text
+floor together must keep the font size of every figure within `MAX_FONTSIZE`
+([`check_font_sizes`](@ref)). Every failure is an `ArgumentError` naming the key as
+`[table].key` and the offending value.
 """
 function validate_settings(raw::AbstractDict)
     for key in keys(raw)
@@ -139,8 +144,8 @@ function validate_settings(raw::AbstractDict)
         "print",
         "min_font_pt",
         7.0,
-        "in (0, 72]",
-        x -> 0 < x <= 72,
+        "in (0, 24]",
+        x -> 0 < x <= 24,
     )
     dpi = bounded_integer(
         print_table,
@@ -158,7 +163,33 @@ function validate_settings(raw::AbstractDict)
             "got $(repr(format))",
         ),
     )
-    return Settings(single_mm, double_mm, min_font_pt, dpi, seed, String(format))
+    settings = Settings(single_mm, double_mm, min_font_pt, dpi, seed, String(format))
+    check_font_sizes(settings)
+    return settings
+end
+
+"""
+    check_font_sizes(settings::Settings)
+
+Throw an `ArgumentError` when a figure of [`FIGURES`](@ref) would need a font size above
+`MAX_FONTSIZE` canvas units to print its annotations at `settings.min_font_pt` in its
+column: the annotations and tick labels are placed for font sizes up to there.
+"""
+function check_font_sizes(settings::Settings)
+    for figure in FIGURES
+        fontsize = fontsize_of(figure, settings)
+        fontsize <= MAX_FONTSIZE && continue
+        key = figure.column == :single ? "single_mm" : "double_mm"
+        throw(
+            ArgumentError(
+                "[print].min_font_pt = $(settings.min_font_pt) at [print].$key = " *
+                "$(column_width(figure, settings)) asks for a font size of " *
+                "$(round(fontsize; digits = 1)) units in the figure '$(figure.name)'; " *
+                "the gallery is drawn for at most $MAX_FONTSIZE",
+            ),
+        )
+    end
+    return nothing
 end
 
 """

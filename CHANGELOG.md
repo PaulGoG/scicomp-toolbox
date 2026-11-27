@@ -14,7 +14,8 @@ a change belongs to it.
   scale together. `canvas_size` gives the canvas for stacked panels and strips,
   `save_figure` exports at the scale that makes a figure a given width in print and
   keeps an existing file as a numbered backup, and `legible_fontsize` returns the font
-  size at which the smallest text still prints at a floor. `power_label`, `log_ticks`
+  size at which the annotations of the theme print at a floor (exponents and subscripts
+  are drawn at about two thirds of that). `power_label`, `log_ticks`
   and the `axis_multiplier` functions write tick labels with 10⁰ and 10¹ written out
   and no computer notation. The tool `figure-standard` renders a gallery of seven
   figures, one per composition type, from synthetic data.
