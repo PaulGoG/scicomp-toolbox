@@ -20,6 +20,9 @@ updates:
       - "/run-provenance"
       - "/run-provenance/test"
       - "/project-scaffold"
+      - "/figure-standard"
+      - "/figure-standard/test"
+      - "/figure-standard/gallery"
       - "/standalone"
     schedule:
       interval: "weekly"

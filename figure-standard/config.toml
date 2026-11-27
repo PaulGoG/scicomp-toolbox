@@ -1,0 +1,13 @@
+# Configuration of the figure-standard gallery
+
+[print]
+single_mm = 86.0  # single-column width [mm]; in [40, 400]
+double_mm = 178.0  # double-column width [mm]; in [40, 400]
+min_font_pt = 7.0  # smallest text of the theme at the printed size [pt]; in (0, 72]
+dpi = 300  # resolution of a PNG at the printed width [dpi]; integer in [72, 2400]
+
+[data]
+seed = 20261127  # seed of the synthetic data; integer >= 0
+
+[output]
+format = "pdf"  # one of: "pdf" | "png" | "svg"

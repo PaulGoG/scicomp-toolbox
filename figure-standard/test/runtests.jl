@@ -1,0 +1,730 @@
+# Tests of the FigureStandard package. The expected values are those of the standard
+# layout, written out below as a literal theme, of Makie's own defaults for the lengths
+# that layout leaves open, of the palette table of Wong, Nature Methods 8, 441
+# (2011), doi:10.1038/nmeth.1618, and of hand arithmetic for the export scales. Exported
+# files are read back independently of Makie: page size and fonts of a PDF with Poppler,
+# the size of an SVG from its root element, of an EPS from its bounding box and of a PNG
+# from its header. Cairo sizes a page in whole points and an SVG in whole pixels, hence
+# the tolerance of half a point on an exported width.
+
+using FigureStandard
+using Test
+using Aqua
+using ExplicitImports
+using JET
+using CairoMakie
+using MathTeXEngine: texfont
+using Poppler_jll: pdffonts, pdfinfo
+using TOML: TOML
+
+# the gallery is a script beside the package; its module is judged with it
+include(joinpath(dirname(@__DIR__), "gallery", "gallery.jl"))
+
+const MM_PER_INCH = 25.4
+const PT_PER_INCH = 72
+
+"Printed width in points of a width in millimetres."
+points(width_mm) = width_mm / MM_PER_INCH * PT_PER_INCH
+
+"Value stored under the keys `path` of a theme."
+value(theme, path...) = Makie.to_value(foldl((node, key) -> node[key], path; init = theme))
+
+"A length or a tuple of lengths as a vector."
+numbers(x) = Float64[x...]
+
+"Rich text written out, with a superscript as `^{...}`."
+flat(text::AbstractString) = String(text)
+function flat(text::Makie.RichText)
+    inner = join(flat.(text.children))
+    return text.type === :sup ? "^{" * inner * "}" : inner
+end
+
+"Bytes of a file as a string of the same length, one character per byte."
+latin1(path) = String(map(Char, read(path)))
+
+"Width and height of the first page of a PDF in points, as `pdfinfo` reports them."
+function pdf_page_size(path)
+    m = match(r"Page size:\s+([0-9.]+) x ([0-9.]+) pts", read(`$(pdfinfo()) $path`, String))
+    return (parse(Float64, m[1]), parse(Float64, m[2]))
+end
+
+"Font rows of `pdffonts`: name, and whether the font is embedded and subset."
+function pdf_fonts(path)
+    rows = split(read(`$(pdffonts()) $path`, String), '\n'; keepempty = false)[3:end]
+    return map(rows) do row
+        m = match(r"^(\S+)\s.*\s(yes|no)\s+(yes|no)\s+(yes|no)\s+\d+\s+\d+\s*$", row)
+        (name = String(m[1]), embedded = m[2] == "yes", subset = m[3] == "yes")
+    end
+end
+
+"Width and height of an SVG in points; Cairo writes them in pixels of 0.75 pt."
+function svg_page_size(path)
+    m = match(r"<svg[^>]*\swidth=\"([0-9.]+)\"[^>]*\sheight=\"([0-9.]+)\"", latin1(path))
+    return (0.75 * parse(Float64, m[1]), 0.75 * parse(Float64, m[2]))
+end
+
+function eps_page_size(path)
+    m = match(r"%%BoundingBox:\s*(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)", latin1(path))
+    x0, y0, x1, y1 = parse.(Int, m.captures)
+    return (x1 - x0, y1 - y0)
+end
+
+"Pixel width and height of a PNG, from its IHDR chunk."
+function png_pixels(path)
+    bytes = read(path)
+    word(at) = Int(ntoh(only(reinterpret(UInt32, bytes[at:(at + 3)]))))
+    return (word(17), word(21))
+end
+
+# The theme of the standard layout written out value by value, with the lengths it names
+# multiplied by `scale`.
+function literal_theme(scale = 1)
+    return Theme(
+        fonts = (;
+            regular = texfont(:text),
+            bold = texfont(:bold),
+            italic = texfont(:italic),
+        ),
+        fontsize = 26 * scale,
+        figure_padding = 10 * scale,
+        linewidth = 3 * scale,
+        markersize = 14 * scale,
+        Axis = (
+            spinewidth = 1.5 * scale,
+            xticklabelsize = 22 * scale,
+            yticklabelsize = 22 * scale,
+            xgridstyle = :dash,
+            ygridstyle = :dash,
+            xgridcolor = (:grey, 0.12),
+            ygridcolor = (:grey, 0.12),
+            xminorticksvisible = false,
+            yminorticksvisible = false,
+            xtickalign = 1,
+            ytickalign = 1,
+        ),
+        Scatter = (strokewidth = 1.5 * scale,),
+        Legend = (framevisible = false, orientation = :horizontal, titlefont = :bold),
+    )
+end
+
+# Lengths of the theme at the base font size 26: those of the layout (first block), its
+# gaps and pads, and Makie's defaults for the blocks the layout leaves open.
+const LENGTHS = [
+    ((:fontsize,), 26),
+    ((:figure_padding,), 10),
+    ((:linewidth,), 3),
+    ((:markersize,), 14),
+    ((:Axis, :spinewidth), 1.5),
+    ((:Axis, :xticklabelsize), 22),
+    ((:Axis, :yticklabelsize), 22),
+    ((:Scatter, :strokewidth), 1.5),
+    ((:ScatterLines, :strokewidth), 1.5),
+    ((:rowgap,), 10),
+    ((:colgap,), 10),
+    ((:Axis, :xlabelpadding), 8),
+    ((:Axis, :ylabelpadding), 8),
+    ((:Colorbar, :labelpadding), 8),
+    ((:Colorbar, :spinewidth), 1.5),
+    ((:Colorbar, :ticklabelsize), 22),
+    ((:Text, :fontsize), 20.8),
+    ((:Axis, :xticksize), 5),
+    ((:Axis, :yticksize), 5),
+    ((:Axis, :xtickwidth), 1),
+    ((:Axis, :ytickwidth), 1),
+    ((:Axis, :xgridwidth), 1),
+    ((:Axis, :ygridwidth), 1),
+    ((:Axis, :xticklabelpad), 2),
+    ((:Axis, :yticklabelpad), 4),
+    ((:Legend, :patchsize), (20, 20)),
+    ((:Legend, :patchlabelgap), 5),
+    ((:Legend, :rowgap), 3),
+    ((:Legend, :colgap), 16),
+    ((:Legend, :groupgap), 16),
+    ((:Legend, :titlegap), 8),
+    ((:Legend, :padding), (6, 6, 6, 6)),
+    ((:Legend, :framewidth), 1),
+    ((:Colorbar, :size), 12),
+    ((:Colorbar, :ticksize), 5),
+    ((:Colorbar, :tickwidth), 1),
+    ((:Colorbar, :ticklabelpad), 3),
+]
+
+"Rectangles of two axes, a colorbar and a legend of one figure, as a flat vector."
+function layout_rectangles(theme, size)
+    return with_theme(theme) do
+        fig = Figure(; size)
+        ax = Axis(fig[2, 1]; xlabel = "Time t [s]", ylabel = "Amplitude A [V]")
+        x = range(0, 2π; length = 40)
+        lines!(ax, x, sin.(x); label = "Sine")
+        scatter!(ax, x[1:4:end], cos.(x[1:4:end]); label = "Cosine")
+        field = Axis(fig[2, 2]; xlabel = "Position x [m]", ylabel = "Position y [m]")
+        hm = heatmap!(field, 1:10, 1:10, [sin(i / 3) * cos(j / 4) for i in 1:10, j in 1:10])
+        colorbar = Colorbar(fig[2, 3], hm; label = "Field B [T]")
+        legend = Legend(fig[1, 1:3], ax)
+        flatten(box) = Float64[box.origin..., box.widths...]
+        vcat(
+            flatten(ax.scene.viewport[]),
+            flatten(field.scene.viewport[]),
+            flatten(colorbar.layoutobservables.computedbbox[]),
+            flatten(legend.layoutobservables.computedbbox[]),
+        )
+    end
+end
+
+"A figure with one axis and one line on the canvas `size`."
+function simple_figure(size = canvas_size())
+    fig = Figure(; size)
+    ax = Axis(fig[1, 1]; xlabel = "Time t [s]", ylabel = "Amplitude A [V]")
+    lines!(ax, 0:0.1:6, sin)
+    return fig
+end
+
+@testset "FigureStandard" begin
+    @testset "Static QA" begin
+        Aqua.test_all(FigureStandard)
+        @test ExplicitImports.check_no_implicit_imports(FigureStandard) === nothing
+        @test ExplicitImports.check_no_stale_explicit_imports(FigureStandard) === nothing
+        report = JET.report_package(FigureStandard; target_modules = (FigureStandard,))
+        reports = JET.get_reports(report)
+        isempty(reports) || show(stdout, MIME"text/plain"(), report)
+        @test isempty(reports)
+    end
+
+    @testset "Loading the package leaves the active theme alone" begin
+        @test Makie.theme(:fontsize)[] != 26
+        @test Makie.theme(:figure_padding)[] != 10
+    end
+
+    @testset "Canvas" begin
+        @test canvas_size() === (900, 600)
+        @test canvas_size(; panels = 2) === (900, 950)
+        @test canvas_size(; strips = 1) === (900, 780)
+        @test canvas_size(; panels = 3, strips = 2) === (900, 1660)
+        @test canvas_size(; wide = true) === (1200, 600)
+        @test canvas_size(; panels = 2, strips = 1, wide = true) === (1200, 1130)
+        @test_throws ArgumentError canvas_size(; panels = 0)
+        @test_throws ArgumentError canvas_size(; strips = -1)
+    end
+
+    @testset "Sizes of the layout" begin
+        sizes = standard_sizes()
+        @test sizes.fontsize == 26
+        @test sizes.ticklabel == 22
+        @test sizes.annotation ≈ 20.8
+        @test sizes.line == 3
+        @test sizes.guide == 1.5
+        @test sizes.marker == 14
+        @test sizes.stroke == 1.5
+        @test sizes.fill_edge == 2.5
+        @test sizes.spine == 1.5
+        @test sizes.padding == 10
+        @test sizes.gap == 10
+        @test sizes.labelpad == 8
+        half = standard_sizes(; fontsize = 13)
+        for key in keys(sizes)
+            @test half[key] ≈ sizes[key] / 2
+        end
+        @test FILL_ALPHA == 0.35
+        @test_throws ArgumentError standard_sizes(; fontsize = 0)
+        @test_throws ArgumentError standard_sizes(; fontsize = NaN)
+    end
+
+    @testset "Theme: the values of the layout" begin
+        theme = theme_standard()
+        @test theme isa Theme
+        @test value(theme, :fonts, :regular) === texfont(:text)
+        @test value(theme, :fonts, :bold) === texfont(:bold)
+        @test value(theme, :fonts, :italic) === texfont(:italic)
+        literal = literal_theme()
+        for key in (:fontsize, :figure_padding, :linewidth, :markersize)
+            @test value(theme, key) == value(literal, key)
+        end
+        for key in keys(literal.Axis)
+            expected = value(literal, :Axis, key)
+            if key in (:xgridcolor, :ygridcolor)
+                @test Makie.to_color(value(theme, :Axis, key)) == Makie.to_color(expected)
+            else
+                @test value(theme, :Axis, key) == expected
+            end
+        end
+        @test value(theme, :Scatter, :strokewidth) == 1.5
+        @test value(theme, :Legend, :framevisible) == false
+        @test value(theme, :Legend, :orientation) == :horizontal
+        @test value(theme, :Legend, :titlefont) == :bold
+        @test value(theme, :Colorbar, :minorticksvisible) == false
+    end
+
+    @testset "Theme: every length follows the font size" begin
+        base = theme_standard()
+        for (path, expected) in LENGTHS
+            @test numbers(value(base, path...)) ≈ numbers(expected)
+        end
+        for fontsize in (13, 39, 9.0)
+            theme = theme_standard(; fontsize)
+            for (path, expected) in LENGTHS
+                @test numbers(value(theme, path...)) ≈ numbers(expected) .* (fontsize / 26)
+            end
+            # ratios, colours and switches stay as they are
+            @test value(theme, :Axis, :xtickalign) == 1
+            @test value(theme, :Axis, :ytickalign) == 1
+            @test Makie.to_color(value(theme, :Axis, :xgridcolor)) ==
+                  Makie.to_color((:grey, 0.12))
+            @test value(theme, :Legend, :orientation) == :horizontal
+        end
+        @test_throws ArgumentError theme_standard(; fontsize = 0)
+        @test_throws ArgumentError theme_standard(; fontsize = -3)
+        @test_throws ArgumentError theme_standard(; fontsize = Inf)
+    end
+
+    @testset "Theme: the layout is the same at every font size" begin
+        base = layout_rectangles(theme_standard(), (900, 600))
+        half = layout_rectangles(theme_standard(; fontsize = 13), (450, 300))
+        double = layout_rectangles(theme_standard(; fontsize = 52), (1800, 1200))
+        # rectangles are rounded to whole units, hence the tolerance of two
+        @test maximum(abs.(base .- 2 .* half)) <= 2
+        @test maximum(abs.(double .- 2 .* base)) <= 2
+        # the named lengths alone, with Makie's absolute defaults around them, do not scale
+        literal = layout_rectangles(literal_theme(), (900, 600))
+        literal_half = layout_rectangles(literal_theme(0.5), (450, 300))
+        @test maximum(abs.(literal .- 2 .* literal_half)) > 10
+    end
+
+    @testset "Theme: palette and cycles" begin
+        theme = theme_standard()
+        # Wong (2011), Figure 2, without black; RGB in 0–255
+        wong = [
+            (0, 114, 178),
+            (230, 159, 0),
+            (0, 158, 115),
+            (204, 121, 167),
+            (86, 180, 233),
+            (213, 94, 0),
+            (240, 228, 66),
+        ]
+        colors = Makie.to_color.(value(theme, :palette, :color))
+        @test length(colors) == 7
+        for (color, (r, g, b)) in zip(colors, wong)
+            @test round.(Int, 255 .* (color.r, color.g, color.b)) == (r, g, b)
+        end
+        @test collect(value(theme, :palette, :marker)) == collect(MARKERS)
+        @test length(MARKERS) == 7
+        @test allunique(MARKERS)
+
+        with_theme(theme) do
+            fig = Figure(; size = canvas_size())
+            ax = Axis(fig[1, 1])
+            cycled = [scatter!(ax, 1:3, fill(k, 3)) for k in 1:3]
+            reference = Axis(fig[1, 2])
+            for (k, plot) in enumerate(cycled)
+                explicit = scatter!(reference, 1:3, fill(k, 3); marker = MARKERS[k])
+                @test Makie.to_color(plot.color[]) == colors[k]
+                @test repr(plot.marker[]) == repr(explicit.marker[])
+                @test plot.strokewidth[] == 1.5
+                @test all(==(14), plot.markersize[])
+                # the stroke colour is not cycled: it stays the default under any colour
+                @test Makie.to_color(plot.strokecolor[]) ==
+                      Makie.to_color(explicit.strokecolor[])
+            end
+            manual = scatter!(ax, 1:3, fill(0, 3); color = :black)
+            @test Makie.to_color(manual.strokecolor[]) ==
+                  Makie.to_color(first(cycled).strokecolor[])
+            paired = [scatterlines!(ax, 1:3, fill(-k, 3)) for k in 1:2]
+            @test repr(paired[1].marker[]) != repr(paired[2].marker[])
+            @test ax.xticklabelsize[] == 22
+            annotation = text!(ax, 1, 1; text = "Slope: 3.98")
+            @test annotation.fontsize[] ≈ 20.8
+            curve = lines!(ax, 1:3, 1:3)
+            @test curve.linewidth[] == 3
+        end
+    end
+
+    @testset "Darker colour of the same hue" begin
+        @test darker(Makie.RGBf(1, 0.5, 0)) ≈ Makie.RGBAf(0.65, 0.325, 0, 1)
+        @test darker(:white) ≈ Makie.RGBAf(0.65, 0.65, 0.65, 1)
+        @test darker("#0072B2") ≈ Makie.RGBAf(0, 0.65 * 114 / 255, 0.65 * 178 / 255, 1)
+        @test darker((:white, 0.5)).alpha ≈ 0.5
+        @test darker(:white; factor = 0.5) ≈ Makie.RGBAf(0.5, 0.5, 0.5, 1)
+        @test darker(:white; factor = 1) ≈ Makie.RGBAf(1, 1, 1, 1)
+        @test_throws ArgumentError darker(:white; factor = 1.5)
+        @test_throws ArgumentError darker(:white; factor = -0.1)
+    end
+
+    @testset "Export scale" begin
+        @test pt_per_unit(900, 86) ≈ points(86) / 900
+        @test pt_per_unit(900, 86) ≈ 0.2708661 atol = 1.0e-7
+        @test pt_per_unit(1200, 178) ≈ 0.4204724 atol = 1.0e-7
+        @test pt_per_unit(points(86), 86) ≈ 1
+        fig = simple_figure()
+        @test pt_per_unit(fig, 86) ≈ pt_per_unit(900, 86)
+        @test pt_per_unit(simple_figure(canvas_size(; wide = true)), 178) ≈
+              pt_per_unit(1200, 178)
+        for (canvas, width) in
+            ((0, 86), (-900, 86), (900, 0), (900, -1), (900, NaN), (Inf, 86))
+            @test_throws ArgumentError pt_per_unit(canvas, width)
+        end
+
+        # 300 dpi at the printed width, and never below four pixels per unit
+        @test px_per_unit(900, 86) == 4
+        @test px_per_unit(900, 178) == 4
+        @test px_per_unit(points(86), 86) ≈ 300 / PT_PER_INCH
+        @test px_per_unit(900, 178; dpi = 600) ≈ 600 * (178 / MM_PER_INCH) / 900
+        @test px_per_unit(fig, 86) == 4
+        @test_throws ArgumentError px_per_unit(900, 86; dpi = 0)
+        @test_throws ArgumentError px_per_unit(0, 86)
+        @test_throws ArgumentError px_per_unit(900, -86)
+    end
+
+    @testset "Font size that stays legible in print" begin
+        # the smallest text of the theme, 0.8 of the font size, at 7 pt
+        @test legible_fontsize(86) ≈ 7 / 0.8 * 900 / points(86)
+        @test legible_fontsize(86) ≈ 32.3038 atol = 1.0e-4
+        @test legible_fontsize(86; canvas_width = 1200) ≈ 7 / 0.8 * 1200 / points(86)
+        @test legible_fontsize(86; min_font_pt = 6) ≈ 6 / 0.8 * 900 / points(86)
+        # never below the base size of the layout
+        @test legible_fontsize(178) == 26
+        @test legible_fontsize(120) == 26
+        @test legible_fontsize(178; canvas_width = 1200) == 26
+        # the printed size of the smallest text is the floor
+        fontsize = legible_fontsize(86)
+        @test 0.8 * fontsize * pt_per_unit(900, 86) ≈ 7
+        @test_throws ArgumentError legible_fontsize(0)
+        @test_throws ArgumentError legible_fontsize(86; canvas_width = 0)
+        @test_throws ArgumentError legible_fontsize(86; min_font_pt = 0)
+    end
+
+    @testset "Export at the printed size" begin
+        mktempdir() do dir
+            with_theme(theme_standard()) do
+                fig = simple_figure()
+                for width_mm in (86, 178)
+                    path = joinpath(dir, "single_$width_mm.pdf")
+                    @test save_figure(path, fig; width_mm) == path
+                    width, height = pdf_page_size(path)
+                    @test width ≈ points(width_mm) atol = 0.5
+                    @test height ≈ points(width_mm) * 600 / 900 atol = 0.5
+                    # Computer Modern, embedded as subsets
+                    fonts = pdf_fonts(path)
+                    @test !isempty(fonts)
+                    @test all(font -> occursin("NewCM", font.name), fonts)
+                    @test all(font -> font.embedded && font.subset, fonts)
+                end
+
+                svg = save_figure(joinpath(dir, "single.svg"), fig; width_mm = 86)
+                @test first(svg_page_size(svg)) ≈ points(86) atol = 0.5
+
+                eps = save_figure(joinpath(dir, "single.eps"), fig; width_mm = 86)
+                @test first(eps_page_size(eps)) ≈ points(86) atol = 1
+
+                png = save_figure(joinpath(dir, "single.png"), fig; width_mm = 86)
+                @test png_pixels(png) == (3600, 2400)
+                fine =
+                    save_figure(joinpath(dir, "fine.png"), fig; width_mm = 178, dpi = 600)
+                @test first(png_pixels(fine)) / (178 / MM_PER_INCH) >= 599.5
+
+                # a canvas in points at the printed size is exported one to one
+                printed = simple_figure((244, 163))
+                native = save_figure(joinpath(dir, "native.pdf"), printed; width_mm = 86)
+                @test first(pdf_page_size(native)) ≈ points(86) atol = 0.5
+                raster = save_figure(joinpath(dir, "native.png"), printed; width_mm = 86)
+                @test first(png_pixels(raster)) / (86 / MM_PER_INCH) >= 299.5
+
+                # the directory is made, the extension decides the format
+                nested = joinpath(dir, "a", "b", "nested.pdf")
+                @test save_figure(nested, fig; width_mm = 86) == nested
+                @test isfile(nested)
+                @test_throws ArgumentError save_figure(
+                    joinpath(dir, "single.jpg"),
+                    fig;
+                    width_mm = 86,
+                )
+                @test_throws ArgumentError save_figure(
+                    joinpath(dir, "single"),
+                    fig;
+                    width_mm = 86,
+                )
+                @test !isfile(joinpath(dir, "single.jpg"))
+                @test_throws ArgumentError save_figure(
+                    joinpath(dir, "bad.pdf"),
+                    fig;
+                    width_mm = 0,
+                )
+                @test_throws ArgumentError save_figure(
+                    joinpath(dir, "bad.png"),
+                    fig;
+                    width_mm = 86,
+                    dpi = -1,
+                )
+                @test !isfile(joinpath(dir, "bad.pdf"))
+                # the resolution is checked for a vector format as well, and a refused
+                # export leaves no directory behind
+                @test_throws ArgumentError save_figure(
+                    joinpath(dir, "bad.pdf"),
+                    fig;
+                    width_mm = 86,
+                    dpi = -1,
+                )
+                @test !isfile(joinpath(dir, "bad.pdf"))
+                for (name, width_mm) in (("refused.pdf", 0), ("refused.jpg", 86))
+                    @test_throws ArgumentError save_figure(
+                        joinpath(dir, "refused", name),
+                        fig;
+                        width_mm,
+                    )
+                end
+                @test !ispath(joinpath(dir, "refused"))
+                # nothing but the figures is left in the directory
+                @test all(
+                    name -> occursin(r"^(single|fine|native)", name) || name == "a",
+                    readdir(dir),
+                )
+                @test_throws UndefKeywordError save_figure(joinpath(dir, "bad.pdf"), fig)
+            end
+        end
+    end
+
+    @testset "Export keeps what was there" begin
+        mktempdir() do dir
+            path = joinpath(dir, "figure.pdf")
+            first_backup = joinpath(dir, "figure_#1.pdf")
+            second_backup = joinpath(dir, "figure_#2.pdf")
+            save_figure(path, simple_figure(); width_mm = 86)
+            first_bytes = read(path)
+            @test !isfile(first_backup)
+
+            save_figure(path, simple_figure(); width_mm = 120)
+            second_bytes = read(path)
+            @test first(pdf_page_size(path)) ≈ points(120) atol = 0.5
+            @test read(first_backup) == first_bytes
+            @test !isfile(second_backup)
+
+            # the newest backup is number one, as with DrWatson's safesave
+            save_figure(path, simple_figure(); width_mm = 178)
+            @test first(pdf_page_size(path)) ≈ points(178) atol = 0.5
+            @test read(first_backup) == second_bytes
+            @test read(second_backup) == first_bytes
+
+            save_figure(path, simple_figure(); width_mm = 86, backup = false)
+            @test first(pdf_page_size(path)) ≈ points(86) atol = 0.5
+            @test read(first_backup) == second_bytes
+            @test read(second_backup) == first_bytes
+            @test !isfile(joinpath(dir, "figure_#3.pdf"))
+
+            # a refused export leaves the file and its backups as they were
+            before = read(path)
+            @test_throws ArgumentError save_figure(path, simple_figure(); width_mm = -5)
+            @test read(path) == before
+            @test read(first_backup) == second_bytes
+
+            # so does one that fails while the figure is drawn, and it leaves no partial
+            # file beside them
+            broken = simple_figure()
+            plot = lines!(Axis(broken[1, 2]), 1:3, 1:3)
+            plot.color = :not_a_colour
+            listing = sort(readdir(dir))
+            @test_throws Exception save_figure(path, broken; width_mm = 86)
+            @test read(path) == before
+            @test read(first_backup) == second_bytes
+            @test sort(readdir(dir)) == listing
+        end
+    end
+
+    @testset "Power-of-ten labels" begin
+        # the rules, case by case
+        @test power_label(1) == "1"
+        @test power_label(10) == "10"
+        @test power_label(5) == "5"
+        @test power_label(20) == "20"
+        @test power_label(0.2) == "0.2"
+        @test flat(power_label(1.0e5)) == "10^{5}"
+        @test flat(power_label(1.0e-4)) == "10^{−4}"
+        # further cases under the same rules
+        @test power_label(0.5) == "0.5"
+        @test power_label(50) == "50"
+        @test power_label(2.5) == "2.5"
+        @test power_label(25) == "25"
+        @test power_label(0.25) == "0.25"
+        @test flat(power_label(100)) == "10^{2}"
+        @test flat(power_label(0.1)) == "10^{−1}"
+        @test flat(power_label(0.01)) == "10^{−2}"
+        @test flat(power_label(2.0e-4)) == "2×10^{−4}"
+        @test flat(power_label(5.0e3)) == "5×10^{3}"
+        @test flat(power_label(2.5e-4)) == "2.5×10^{−4}"
+        @test flat(power_label(200)) == "2×10^{2}"
+        @test flat(power_label(0.02)) == "2×10^{−2}"
+        # a collapsed label is a string, a power is rich text with the exponent raised
+        @test power_label(20) isa String
+        @test power_label(1.0e5) isa Makie.RichText
+        # two to three significant digits
+        @test flat(power_label(1.2345e6)) == "1.23×10^{6}"
+        @test power_label(0.30000000000000004) == "0.3"
+        @test flat(power_label(9.999e5)) == "10^{6}"
+        @test power_label(9.996) == "10"
+        # powers of ten that are not exact in binary
+        @test flat(power_label(1.0e23)) == "10^{23}"
+        @test flat(power_label(10.0^-5)) == "10^{−5}"
+        @test flat(power_label(1.0e-7)) == "10^{−7}"
+        @test flat(power_label(0.1 * 3)) == "0.3"
+        # plain decimals on request
+        @test power_label(0.01; plain = true) == "0.01"
+        @test power_label(0.001; plain = true) == "0.001"
+        @test power_label(100; plain = true) == "100"
+        @test power_label(10000; plain = true) == "10000"
+        @test power_label(0.25; plain = true) == "0.25"
+        # never computer notation
+        for exponent in -12:12, mantissa in (1, 2, 5)
+            label = flat(power_label(mantissa * 10.0^exponent))
+            @test !occursin(r"[eE]", label)
+        end
+        for exponent in -3:4, mantissa in (1, 2, 5)
+            label = power_label(mantissa * 10.0^exponent; plain = true)
+            @test label isa String
+            @test !occursin(r"[eE]", label)
+            @test parse(Float64, label) ≈ mantissa * 10.0^exponent
+        end
+        for bad in (0, -1, NaN, Inf)
+            @test_throws ArgumentError power_label(bad)
+        end
+    end
+
+    @testset "Ticks of a logarithmic axis" begin
+        # few decades: plain decimals throughout
+        positions, labels = log_ticks(0.01, 100)
+        @test positions ≈ [0.01, 0.1, 1, 10, 100]
+        @test labels == ["0.01", "0.1", "1", "10", "100"]
+
+        # sparse decades take the 2× and 5× intermediates
+        positions, labels = log_ticks(1, 50)
+        @test positions ≈ [1, 2, 5, 10, 20, 50]
+        @test labels == ["1", "2", "5", "10", "20", "50"]
+
+        positions, labels = log_ticks(0.8, 60)
+        @test positions ≈ [1, 2, 5, 10, 20, 50]
+
+        # powers of ten outside the range of short decimals
+        positions, labels = log_ticks(1.0e-8, 1.0e-2)
+        @test positions ≈ 10.0 .^ (-8:-2)
+        @test flat.(labels) == ["10^{−$k}" for k in 8:-1:2]
+
+        # 10⁰ and 10¹ read 1 and 10 on an axis of powers as well
+        positions, labels = log_ticks(1.0e-3, 1.0e6)
+        @test all(p -> 1.0e-3 <= p <= 1.0e6, positions)
+        @test length(positions) <= 7
+        @test "1" in flat.(labels) || "10" in flat.(labels)
+        @test all(l -> !occursin(r"10\^\{[01]\}", l), flat.(labels))
+
+        # wide ranges are thinned to at most seven labels, evenly in the exponent
+        positions, labels = log_ticks(1.0e-2, 1.0e6)
+        @test positions ≈ 10.0 .^ (-2:2:6)
+        @test flat.(labels) == ["10^{−2}", "1", "10^{2}", "10^{4}", "10^{6}"]
+
+        positions, labels = log_ticks(1.0e-4, 1.0e3)
+        @test positions ≈ [1.0e-4, 1.0e-2, 1, 100]
+        @test flat.(labels) == ["10^{−4}", "10^{−2}", "1", "10^{2}"]
+
+        # plain decimals hold from 10⁻³ to 10⁴ and end there
+        @test last(log_ticks(1.0e-3, 1)) == ["0.001", "0.01", "0.1", "1"]
+        @test last(log_ticks(10, 1.0e4)) == ["10", "100", "1000", "10000"]
+        @test last(log_ticks(1, 5000)) == ["1", "10", "100", "1000"]
+        @test flat.(last(log_ticks(10, 1.0e5))) ==
+              ["10", "10^{2}", "10^{3}", "10^{4}", "10^{5}"]
+        @test flat.(last(log_ticks(1.0e-4, 1))) ==
+              ["10^{−4}", "10^{−3}", "10^{−2}", "10^{−1}", "1"]
+
+        positions, labels = log_ticks(2.0e-6, 6.0e-5)
+        @test positions ≈ [2.0e-6, 5.0e-6, 1.0e-5, 2.0e-5, 5.0e-5]
+        @test flat.(labels) ==
+              ["2×10^{−6}", "5×10^{−6}", "10^{−5}", "2×10^{−5}", "5×10^{−5}"]
+
+        # a range that the 1–2–5 ladder misses still gets ticks, all of them inside
+        positions, labels = log_ticks(3, 4)
+        @test length(positions) >= 2
+        @test all(p -> 3 <= p <= 4, positions)
+        @test issorted(positions)
+        @test parse.(Float64, labels) ≈ positions
+        # a single value of the ladder inside is not an axis either
+        positions, labels = log_ticks(1.5, 3)
+        @test length(positions) >= 2
+        @test all(p -> 1.5 <= p <= 3, positions)
+        positions, labels = log_ticks(3.0e-7, 4.0e-7)
+        @test length(positions) >= 2
+        @test all(p -> 3.0e-7 <= p <= 4.0e-7, positions)
+        @test all(l -> endswith(l, "×10^{−7}"), flat.(labels))
+
+        for (low, high) in
+            ((0.01, 100), (1, 50), (1.0e-8, 1.0e-2), (2.0e-6, 6.0e-5), (3, 4))
+            positions, labels = log_ticks(low, high)
+            @test length(positions) == length(labels)
+            @test issorted(positions)
+            @test all(p -> low * (1 - 1.0e-9) <= p <= high * (1 + 1.0e-9), positions)
+        end
+        for (low, high) in ((0, 1), (-1, 1), (2, 2), (5, 1), (NaN, 1), (1, Inf))
+            @test_throws ArgumentError log_ticks(low, high)
+        end
+
+        # the pair is what an axis takes
+        with_theme(theme_standard()) do
+            fig = Figure(; size = canvas_size())
+            ax = Axis(fig[1, 1]; yscale = log10, yticks = log_ticks(1.0e-8, 1.0e-2))
+            lines!(ax, 1:7, 10.0 .^ (-8:-2))
+            mktempdir() do dir
+                @test isfile(save_figure(joinpath(dir, "log.pdf"), fig; width_mm = 86))
+            end
+        end
+    end
+
+    @testset "Multiplier of a linear axis" begin
+        @test axis_multiplier(2.0e-4, 8.0e-4) == -4
+        @test axis_multiplier(-3.0e5, 2.0e5) == 5
+        @test axis_multiplier(0, 12000) == 4
+        @test axis_multiplier(0, 9.9e-4) == -4
+        @test axis_multiplier(-2.0e-7, 1.0e-8) == -7
+        # values that read well as they are take none; ×10⁰ and ×10¹ never appear
+        @test axis_multiplier(0, 50) == 0
+        @test axis_multiplier(0, 5) == 0
+        @test axis_multiplier(0.002, 0.009) == 0
+        @test axis_multiplier(0, 9999) == 0
+        @test axis_multiplier(-1, 1) == 0
+        @test axis_multiplier(0, 0) == 0
+        for low in (-3.0e5, 0.0, 1.0e-9), high in (2.0e-4, 0.5, 7.0, 42.0, 3.0e5, 6.0e9)
+            @test !(axis_multiplier(low, high) in (1,))
+        end
+        @test_throws ArgumentError axis_multiplier(NaN, 1)
+        @test_throws ArgumentError axis_multiplier(0, Inf)
+
+        @test flat(multiplier_label(-4)) == "×10^{−4}"
+        @test flat(multiplier_label(5)) == "×10^{5}"
+        @test multiplier_label(-4) isa Makie.RichText
+        @test_throws ArgumentError multiplier_label(0)
+        @test_throws ArgumentError multiplier_label(1)
+
+        @test multiplier_format(-4)([2.0e-4, 4.0e-4, 6.0e-4]) == ["2", "4", "6"]
+        @test multiplier_format(-4)([2.5e-4, 5.0e-4]) == ["2.5", "5.0"]
+        @test multiplier_format(5)([-3.0e5, 0.0, 1.5e5]) == ["−3.0", "0.0", "1.5"]
+        @test multiplier_format(0)([0.0, 0.25, 0.5]) == ["0.00", "0.25", "0.50"]
+        @test multiplier_format(0)([-20.0, 0.0, 20.0]) == ["−20", "0", "20"]
+        @test multiplier_format(-4)(Float64[]) == String[]
+        # a zero carries no sign, whether it is one or rounds to one
+        @test multiplier_format(0)([-0.0, 0.5]) == ["0.0", "0.5"]
+        @test multiplier_format(0)([-1.0e-17, 1.0, 2.0]) == ["0", "1", "2"]
+        @test multiplier_format(-4)([-5.0e-21, 2.5e-4]) == ["0.0", "2.5"]
+        # binary noise in the scaled values does not reach the labels
+        @test multiplier_format(-4)([1.0e-4, 2.0e-4, 3.0000000000000003e-4]) ==
+              ["1", "2", "3"]
+        @test multiplier_format(-1)([0.1, 0.2, 0.30000000000000004]) == ["1", "2", "3"]
+        @test_throws ArgumentError multiplier_format(1)
+
+        # as tick format of an axis
+        with_theme(theme_standard()) do
+            fig = Figure(; size = canvas_size())
+            exponent = axis_multiplier(0, 8.0e-4)
+            ax = Axis(fig[1, 1]; ytickformat = multiplier_format(exponent))
+            lines!(ax, 0:8, (0:8) .* 1.0e-4)
+            Label(fig[1, 1, Top()], multiplier_label(exponent); halign = :left)
+            mktempdir() do dir
+                @test isfile(save_figure(joinpath(dir, "linear.pdf"), fig; width_mm = 86))
+            end
+        end
+    end
+
+    include("gallery_tests.jl")
+end

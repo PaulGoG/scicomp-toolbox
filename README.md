@@ -28,6 +28,7 @@ scicomp-toolbox/
 ├── launch-check/           # tier 1: launch conventions and badge row of a repository
 ├── run-provenance/         # tier 1: provenance record of a run, package RunProvenance
 ├── project-scaffold/       # tier 1: new package with the conventions in place
+├── figure-standard/        # tier 1: figure theme, package FigureStandard, and its gallery
 ├── reference-runs/         # datasets of the eight validation runs
 └── assets/                 # figures of this README
 ```
@@ -108,6 +109,7 @@ julia run.jl launch-check ~/projects/Spectra.jl         # launch conventions of 
 julia run.jl launch-check badges ~/projects/Spectra.jl  # its badge row, ready to paste
 julia run.jl run-provenance --input data/catalogue.csv  # host, environment, commit and input digests of the project here
 julia run.jl project-scaffold Spectra --dir ~/projects/spectra --user USER --authors "Name"  # new package
+julia run.jl figure-standard --out-dir plots/gallery    # the gallery of the figure theme
 julia run.jl --threads 8 hardware-diagnostics           # Julia threads of the child process
 julia test.jl                                           # every test suite
 julia test.jl hardware-diagnostics                      # one suite
@@ -142,6 +144,7 @@ julia -i hardware-diagnostics/activate.jl
 | [`launch-check`](launch-check/) | 1 | A repository against the conventions of a public launch: licence holder line, citation metadata, untracked manifests, bounded `[compat]`, Dependabot, workflows pinned by commit SHA with permissions and a cancelling concurrency group, CI matrix on `min` and `1`, formatter, changelog, README tree and badge row, documentation build, coverage upload, self-containment, commit history; prints the badge row the repository supports; waivers with their reasons in a file of the repository | `launch-check/launch-check.jl` |
 | [`run-provenance`](run-provenance/) | 1 | Provenance of a run as one flat record: host and CPU, Julia, thread, worker and BLAS configuration, project file and SHA-256 of the resolved manifest, commit of the source, size and SHA-256 of every input, active GPU device; merges into a DrWatson result dictionary and prints as TOML; usable as the package `RunProvenance` | `run-provenance/run-provenance.jl` |
 | [`project-scaffold`](project-scaffold/) | 1 | A new Julia package from PkgTemplates, completed to the conventions: an activation script in every environment, test, documentation and benchmark environments that take the package by path with bounded `[compat]`, an optional DrWatson pipeline layer, README with both trees, `CITATION.cff`, workflows pinned by commit SHA whose jobs are skipped while the repository is private, Dependabot switched off until the launch, the commit-guard hook, a first conventional commit | `project-scaffold/project-scaffold.jl` |
+| [`figure-standard`](figure-standard/) | 1 | Makie theme of a publication figure layout, package `FigureStandard`: every length follows the font size, so canvas and type scale together; the canvas rule for stacked panels and strips; export at a printed width, to the nearest point, with backups of what was there; power-of-ten tick labels, logarithmic ticks and the common factor of a linear axis. The tool renders a gallery of seven figures, one per composition type | `figure-standard/figure-standard.jl` |
 
 ## Workspace layout
 
@@ -275,6 +278,7 @@ and rebases, where `commit-guard log` is the check.
 | `launch-check` | new; every check tested on repositories written at test time, the badge row against the markup written out by hand; run on this repository only, not yet on a package before its launch |
 | `run-provenance` | new; digests tested against the FIPS 180-4 vectors, the commit against the git command line, static QA with Aqua, JET and ExplicitImports; the oneAPI extension run on an Intel Arc integrated GPU, the CUDA, AMDGPU and Metal extensions written from the calls of `hardware-diagnostics` and not yet loaded |
 | `project-scaffold` | new; a package generated at test time passes its own suite, runs its entry points and builds its documentation, and fails the launch check on the three launch steps only; the generated suite also run on Julia 1.10; the visibility guard of the workflows has not yet run on a private remote |
+| `figure-standard` | new; the theme tested against the layout written out as a literal, the layout of a figure compared at three font sizes, exported files read back with Poppler, static QA with Aqua, JET and ExplicitImports; the seven gallery figures inspected by eye and read by `figure-audit`; not yet used for the figures of a manuscript |
 
 The accelerator runs were made with `HardwareDiagnostics` 0.3. Since the restructuring of
 0.4.0 the package has run on the host and on the Intel Arc GPU; the CUDA and AMDGPU
@@ -389,14 +393,23 @@ scicomp-toolbox/
 │   ├── ext/                       # RunProvenance{CUDA,AMDGPU,Metal,oneAPI}Ext
 │   ├── src/
 │   └── test/                      # FIPS vectors, repositories and projects made at test time, static QA
-└── project-scaffold/              # tier 1: new package with the conventions in place
+├── project-scaffold/              # tier 1: new package with the conventions in place
+│   ├── activate.jl
+│   ├── config.toml
+│   ├── project-scaffold.jl        # entry point
+│   ├── Project.toml
+│   ├── README.md
+│   ├── templates/                 # files rendered into a generated package
+│   └── test/                      # packages generated at test time, action repositories made with git
+└── figure-standard/               # tier 1: FigureStandard package, figure theme and gallery
     ├── activate.jl
-    ├── config.toml
-    ├── project-scaffold.jl        # entry point
+    ├── config.toml                # gallery settings
+    ├── figure-standard.jl         # entry point of the gallery
     ├── Project.toml
     ├── README.md
-    ├── templates/                 # files rendered into a generated package
-    └── test/                      # packages generated at test time, action repositories made with git
+    ├── gallery/                   # the seven figures and their environment
+    ├── src/                       # theme, canvas and export, tick labels
+    └── test/                      # theme against the layout, exported files read back, gallery, static QA
 ```
 
 </details>

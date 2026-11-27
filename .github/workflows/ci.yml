@@ -63,6 +63,10 @@ jobs:
         run: julia --color=yes run.jl run-provenance --project run-provenance
       - name: project-scaffold smoke test
         run: julia --color=yes run.jl project-scaffold --help
+      - name: figure-standard smoke test
+        run: >
+          julia --color=yes run.jl figure-standard
+          --out-dir "$RUNNER_TEMP/figure-standard" --only scaling
       - name: Dispatcher smoke test (CPU only, reduced sampling)
         run: >
           julia --color=yes run.jl hardware-diagnostics

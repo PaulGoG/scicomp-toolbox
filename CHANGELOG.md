@@ -4,6 +4,21 @@ Notable changes to the workbench. The repository itself carries no version; the
 `HardwareDiagnostics` package follows semantic versioning and its version is given where
 a change belongs to it.
 
+## 2026-11-27
+
+### Added
+
+- `FigureStandard` 0.1.0, a package in `figure-standard/`: a Makie theme for publication
+  figures in which every length follows the font size, including the tick sizes, pads
+  and legend lengths that Makie otherwise keeps fixed, so that a canvas and its type
+  scale together. `canvas_size` gives the canvas for stacked panels and strips,
+  `save_figure` exports at the scale that makes a figure a given width in print and
+  keeps an existing file as a numbered backup, and `legible_fontsize` returns the font
+  size at which the smallest text still prints at a floor. `power_label`, `log_ticks`
+  and the `axis_multiplier` functions write tick labels with 10⁰ and 10¹ written out
+  and no computer notation. The tool `figure-standard` renders a gallery of seven
+  figures, one per composition type, from synthetic data.
+
 ## 2026-11-26
 
 ### Added
