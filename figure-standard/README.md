@@ -92,13 +92,14 @@ Around these the theme sets the lengths Makie would otherwise fix at its own fon
 
 | Block | Set by the theme |
 | :--- | :--- |
-| Figure | padding 28 on the right: half of the last tick label of the x-axis reaches past the frame, and the layout does not measure it |
+| Figure | padding 28 on the right: half of the last tick label of the x-axis reaches past the frame, and the layout does not measure it. That holds a label up to 56 units wide, such as `10000` or `10⁻⁵`; a wider one at the very end of the axis, such as `5×10⁻⁵`, needs the limit moved beyond the last tick or more padding |
 | Axis | ticks 9 long and 1.5 wide, the weight of the spines; tick-label pads 5 (x) and 6 (y) |
 | Legend | no padding, patches 35 × 20 (long enough to tell a dashed line from a solid one), row gap 4, group gap 30, the title of a group to its left |
 | Colour bar | 18 wide, ticks 1.5 wide |
 
-Grid width, the patch-label, column and title gaps of the legend, its frame width, and
-the tick size and tick-label pad of the colour bar are Makie's defaults, written out.
+Grid width and the title gap of an axis, the patch-label, column and title gaps of the
+legend, its frame width, and the tick size and tick-label pad of the colour bar are
+Makie's defaults, written out.
 Every length is multiplied by `fontsize / 26`, so a canvas and its font size scale
 together into the same picture. With only the named lengths scaled, the rectangles of two
 axes, a colour bar and a legend drift by tens of units between the font sizes 26 and 13
@@ -110,8 +111,9 @@ the defaults of the Makie it runs on, so a release that changes one of them show
 `PALETTE` holds eight colours: the seven of Wong without black, in the order of Makie's
 `wong_colors()`, and a dark grey. Black stays out of the cycle, for model curves and
 thresholds. `Scatter` and `ScatterLines` step through the palette and the seven `MARKERS`
-together, so two series differ in shape as well as in hue; eight against seven gives 56
-distinct pairs before one repeats. The stroke colour is not part of the cycle: a cycled
+together. Among the first seven series every colour and every marker occurs once, so
+they differ in shape as well as in hue; eight against seven gives 56 distinct pairs
+before one repeats. The stroke colour is not part of the cycle: a cycled
 stroke would keep its own hue under a colour set by hand. `darker(color)` gives the
 stroke of a marker or the edge of a fill in the same hue, and `FILL_ALPHA` is the opacity
 of a fill:
@@ -140,7 +142,10 @@ for each auxiliary strip.
 A panel whose shape is prescribed, such as a plane with equal scales on both axes, does
 not fit a canvas chosen beforehand: inside a fixed canvas the panel shrinks and leaves
 the rest empty. `size_to_panels!(fig, row => height, ...)` fixes the height of the listed
-layout rows and resizes the canvas to what its layout then measures, at the width it has:
+layout rows and resizes the canvas to what its layout then measures, at the width it has.
+Every row of axes is listed, since a row left open would take up the change in place of
+the canvas, and such a call is refused; rows of legends and labels have the height of
+their content and are left out:
 
 ```julia
 limits!(ax, -3, 3, -2, 2)                    # equal scales: six units by four
@@ -217,7 +222,7 @@ axis in the form `Axis(...; yticks = log_ticks(low, high))` takes:
 | :--- | :--- |
 | three or more decades inside | the decades, thinned evenly in the exponent to at most seven |
 | at most two decades inside | 1, 2 and 5 times the decades, at most eight ticks: `2, 5, 10, 20, 50, 100, 200, 500` |
-| fewer than two of those inside | linear ticks, labelled with as many digits as tell them apart (`1000` to `1005`, or 3.0×10⁻⁷ to 4.0×10⁻⁷) |
+| fewer than three of those inside | linear ticks, labelled with as many digits as tell them apart (`1000` to `1005`, or 3.0×10⁻⁷ to 4.0×10⁻⁷) |
 
 One style holds for the whole axis: plain decimals when every tick lies within
 [10⁻³, 10⁴] and the ticks span at most four decades (`0.01, 0.1, 1, 10, 100`), powers of
@@ -277,6 +282,7 @@ wide, which the audit reports as a raster of low resolution.
 [print]
 width_mm = 165.0  # printed width of every figure [mm]; in [40, 400]
 dpi = 300  # resolution of a PNG at the printed width [dpi]; integer in [72, 2400]
+max_megapixels = 100.0  # largest PNG the gallery writes [megapixels]; in (0, 1000]
 
 [data]
 seed = 20261127  # seed of the synthetic data; integer >= 0
@@ -286,7 +292,10 @@ format = "pdf"  # one of: "pdf" | "png" | "svg"
 ```
 
 Unknown tables and keys, values of the wrong type and values outside the bounds are
-errors naming the key.
+errors naming the key. A PNG holds four bytes per pixel in memory while it is drawn, so
+with the format `png` a width and a resolution that ask for more than `max_megapixels`
+are refused before anything is drawn: at the defaults the largest image is 25
+megapixels, at 400 mm and 2400 dpi it would be 1571.
 
 ## Tests
 

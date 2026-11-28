@@ -97,8 +97,8 @@ Tick positions, ascending, and labels of a logarithmic axis holding `[low, high]
 the form `Axis(...; xticks = log_ticks(low, high))` takes. With three or more decades
 inside the range, the ticks are its decades, thinned evenly in the exponent to at most
 seven. With at most two, they are 1, 2 and 5 times the decades, at most eight ticks.
-When fewer than two of those fall inside, the ticks are linear (Wilkinson's algorithm,
-three to about five of them) and their labels carry as many digits as tell them apart,
+When fewer than three of those fall inside, the ticks are linear (Wilkinson's algorithm,
+three to six of them) and their labels carry as many digits as tell them apart,
 with a common power of ten unless that factor would be 10⁻¹, 10⁰ or 10¹.
 
 The labels keep one style for the whole axis. Under `style = :auto` they are plain
@@ -127,7 +127,8 @@ function log_ticks(low::Real, high::Real; style::Symbol = :auto)
     )
     lo = Float64(low)
     hi = Float64(high)
-    inside(v) = lo * (1 - TICK_TOLERANCE) <= v <= hi * (1 + TICK_TOLERANCE)
+    # the tolerance carries the upper end of the range to infinity near `floatmax()`
+    inside(v) = isfinite(v) && lo * (1 - TICK_TOLERANCE) <= v <= hi * (1 + TICK_TOLERANCE)
     in_plain_window(v) = 1.0e-3 * (1 - TICK_TOLERANCE) <= v <= 1.0e4 * (1 + TICK_TOLERANCE)
     function plain_style(positions)
         style == :plain && return true
@@ -151,9 +152,11 @@ function log_ticks(low::Real, high::Real; style::Symbol = :auto)
             v = mantissa * 10.0^k
             inside(v) && push!(ticks, (v, mantissa, k))
         end
-        if length(ticks) < 2
+        # two labels do not make a scale
+        if length(ticks) < 3
             # binary noise of the linear ticks, such as 1.2000000000000002, is dropped
-            linear = Makie.get_tickvalues(Makie.WilkinsonTicks(5; k_min = 3), lo, hi)
+            locator = Makie.WilkinsonTicks(5; k_min = 3, k_max = 6)
+            linear = Makie.get_tickvalues(locator, lo, hi)
             positions = Float64[round(v; sigdigits = 12) for v in linear]
             sort!(filter!(inside, positions))
             return (positions, linear_labels(positions, plain_style(positions)))
@@ -245,28 +248,59 @@ function signed_label(text::String)
     return minus_sign(text)
 end
 
+"Labels of `values`, all with the same decimals: the fewest that represent every value."
+function decimal_labels(values::Vector{Float64})
+    d = label_decimals(values)
+    return String[signed_label(@sprintf("%.*f", d, c)) for c in values]
+end
+
 "Labels of the tick values `values` divided by `scale`, all with the same decimals."
-function scaled_labels(values, scale::Float64)
-    scaled = Float64[Float64(v) / scale for v in values]
-    d = label_decimals(scaled)
-    return String[signed_label(@sprintf("%.*f", d, c)) for c in scaled]
+scaled_labels(values, scale::Float64) =
+    decimal_labels(Float64[Float64(v) / scale for v in values])
+
+"""
+    shift_decimal(text::AbstractString, places::Integer) -> String
+
+The unsigned decimal number `text` multiplied by 10^`places`, by moving its point and
+filling with zeros. No arithmetic is involved, so a large or small value keeps the
+digits of `text` instead of the binary expansion a float would print.
+"""
+function shift_decimal(text::AbstractString, places::Integer)
+    whole, fraction = occursin('.', text) ? split(text, '.') : (text, "")
+    digits = whole * fraction
+    # digits to the left of the point after the shift
+    point = length(whole) + places
+    point <= 0 && return "0." * "0"^(-point) * digits
+    if point >= length(digits)
+        number = lstrip(digits * "0"^(point - length(digits)), '0')
+        return isempty(number) ? "0" : String(number)
+    end
+    left = lstrip(digits[1:point], '0')
+    return (isempty(left) ? "0" : left) * "." * digits[(point + 1):end]
 end
 
 """
     linear_labels(positions::Vector{Float64}, plain::Bool) -> Vector{Any}
 
-Labels of linear ticks on a logarithmic axis, with as many decimals as tell the ticks
+Labels of linear ticks on a logarithmic axis, with as many digits as tell the ticks
 apart: plain decimals when `plain`, otherwise mantissas of the power of ten of the
 largest tick, `m×10ⁿ`. A power of ten of 10⁻¹, 10⁰ or 10¹ gives plain decimals as well,
-so that such a factor is never shown.
+so that such a factor is never shown. The digits are those of the mantissas at every
+magnitude: a plain decimal is the mantissa with its point moved.
 """
 function linear_labels(positions::Vector{Float64}, plain::Bool)
     isempty(positions) && return Any[]
     k = last(decompose(maximum(positions)))
-    (plain || k in (-1, 0, 1)) && return Any[scaled_labels(positions, 1.0)...]
+    scale = 10.0^k
+    # in two steps where the power of ten itself leaves the range of a float
+    half = k ÷ 2
+    scaled =
+        0 < scale < Inf ? positions ./ scale : positions ./ 10.0^half ./ 10.0^(k - half)
+    mantissas = decimal_labels(scaled)
+    (plain || k in (-1, 0, 1)) && return Any[shift_decimal(m, k) for m in mantissas]
     exponent = minus_sign(string(k))
     labels = Any[]
-    for mantissa in scaled_labels(positions, 10.0^k)
+    for mantissa in mantissas
         base = mantissa == "1" ? "10" : mantissa * "×10"
         push!(labels, rich(base, superscript(exponent)))
     end

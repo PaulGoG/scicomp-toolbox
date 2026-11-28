@@ -35,6 +35,7 @@ module FigureStandard
 
 using Makie:
     Makie, Cycle, Figure, Fixed, Theme, resize_to_layout!, rich, rowsize!, superscript
+using Makie.GridLayoutBase: Row, determinedirsize
 using Printf: @sprintf
 
 export theme_standard, standard_sizes, canvas_size, size_to_panels!, legible_fontsize

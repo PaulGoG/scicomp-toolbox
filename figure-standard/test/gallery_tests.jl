@@ -1,6 +1,6 @@
 # Tests of the gallery: its configuration, its registry, the command line, an export of
-# every figure, read back with Poppler, and the images of the documentation page against
-# their record. The module is included by runtests.jl.
+# every figure, read back with Poppler, and the images of a documentation page with the
+# record written beside them. The module is included by runtests.jl.
 
 "Gallery settings of a configuration written as TOML text."
 gallery_settings(text) = Gallery.validate_settings(TOML.parse(text))
@@ -17,6 +17,24 @@ gallery_figure(name) = only(figure for figure in Gallery.FIGURES if figure.name 
 
 "The first axis of a figure."
 first_axis(fig) = first(block for block in fig.content if block isa Axis)
+
+"""
+Font sizes of every text plot of a scene and of the scenes and plots below it that is
+visible and holds text; the label plot of a contour without labels is neither.
+"""
+function text_sizes!(sizes::Vector{Float64}, plot::Makie.AbstractPlot)
+    if plot isa Makie.Text && plot.visible[] && !isempty(plot.text[])
+        append!(sizes, Float64[plot.fontsize[]...])
+    end
+    foreach(child -> text_sizes!(sizes, child), plot.plots)
+    return sizes
+end
+function text_sizes!(sizes::Vector{Float64}, scene::Makie.Scene)
+    foreach(plot -> text_sizes!(sizes, plot), scene.plots)
+    foreach(child -> text_sizes!(sizes, child), scene.children)
+    return sizes
+end
+text_sizes(fig) = text_sizes!(Float64[], fig.scene)
 
 @testset "Gallery" begin
     tool = dirname(@__DIR__)
@@ -35,9 +53,11 @@ first_axis(fig) = first(block for block in fig.content if block isa Axis)
 
     @testset "Configuration" begin
         defaults = Gallery.validate_settings(Dict{String, Any}())
-        @test fieldnames(Gallery.Settings) == (:width_mm, :dpi, :seed, :format)
+        @test fieldnames(Gallery.Settings) ==
+              (:width_mm, :dpi, :max_megapixels, :seed, :format)
         @test defaults.width_mm == 165.0
         @test defaults.dpi == 300
+        @test defaults.max_megapixels == 100.0
         @test defaults.seed == 20261127
         @test defaults.format == "pdf"
         # the shipped file states the defaults
@@ -71,6 +91,18 @@ first_axis(fig) = first(block for block in fig.content if block isa Axis)
             ("[print]\ndpi = 71", "[print].dpi"),
             ("[print]\ndpi = 2401", "[print].dpi"),
             ("[print]\ndpi = false", "[print].dpi"),
+            ("[print]\nmax_megapixels = 0", "[print].max_megapixels"),
+            ("[print]\nmax_megapixels = 1000.5", "[print].max_megapixels"),
+            ("[print]\nmax_megapixels = \"100\"", "[print].max_megapixels"),
+            # a PNG larger than the threshold: 37795 px across at 400 mm and 2400 dpi
+            (
+                "[print]\nwidth_mm = 400\ndpi = 2400\n[output]\nformat = \"png\"",
+                "[print].max_megapixels",
+            ),
+            (
+                "[print]\nwidth_mm = 300\ndpi = 2400\n[output]\nformat = \"png\"",
+                "[print].max_megapixels",
+            ),
             ("[data]\nseed = -1", "[data].seed"),
             ("[data]\nseed = 1.5", "[data].seed"),
             ("[output]\nformat = \"jpg\"", "[output].format"),
@@ -92,6 +124,18 @@ first_axis(fig) = first(block for block in fig.content if block isa Axis)
         @test gallery_settings("[print]\nwidth_mm = 400").width_mm == 400.0
         @test gallery_settings("[print]\ndpi = 72\n[data]\nseed = 0").seed == 0
         @test gallery_settings("[print]\ndpi = 2400").dpi == 2400
+        @test gallery_settings("[print]\nmax_megapixels = 1000").max_megapixels == 1000.0
+
+        # the size of a PNG: the widest canvas, 1200 units, at four pixels per unit or at
+        # the resolution over the printed width, with a height of 1.1 times the width
+        @test Gallery.raster_megapixels(defaults) ≈ 1.1 * 4800^2 / 1.0e6
+        large = "[print]\nwidth_mm = 300\ndpi = 2400\n"
+        @test Gallery.raster_megapixels(gallery_settings(large)) ≈
+              1.1 * (300 / 25.4 * 2400)^2 / 1.0e6
+        # a vector format is not bound by it, and the threshold can be raised
+        @test gallery_settings(large).dpi == 2400
+        raised = large * "max_megapixels = 1000\n[output]\nformat = \"png\""
+        @test gallery_settings(raised).format == "png"
 
         mktempdir() do dir
             @test_throws ArgumentError Gallery.load_settings(joinpath(dir, "missing.toml"))
@@ -134,8 +178,11 @@ first_axis(fig) = first(block for block in fig.content if block isa Axis)
                 # unless the canvas follows a panel with equal scales
                 @test width == figure.canvas[1]
                 figure.name in fitted || @test height == figure.canvas[2]
-                # base text at the font size of the layout, nothing set below the
-                # annotation size
+                # the bound the size check of a PNG relies on
+                @test height <= Gallery.MAX_ASPECT * width
+                # no text below the annotation size
+                @test minimum(text_sizes(fig)) >= 21
+                # base text at the font size of the layout
                 axes = [block for block in fig.content if block isa Axis]
                 @test !isempty(axes)
                 if figure.name != "corner"
@@ -231,6 +278,17 @@ first_axis(fig) = first(block for block in fig.content if block isa Axis)
             end
             # a refused call has drawn nothing
             @test isempty(readdir(dir))
+            # a configuration that holds for a vector format is checked again for PNG
+            mktempdir() do other
+                config = joinpath(other, "config.toml")
+                write(config, "[print]\nwidth_mm = 400\ndpi = 2400\n")
+                args = ("--out-dir", dir, "--only", "scaling", "--config", config)
+                @test_throws ArgumentError gallery_main(args..., "--format", "png")
+                @test isempty(readdir(dir))
+                status, _ = gallery_main(args...)
+                @test status == 0
+                @test readdir(dir) == ["scaling.pdf"]
+            end
         end
     end
 
@@ -303,8 +361,49 @@ first_axis(fig) = first(block for block in fig.content if block isa Axis)
         end
     end
 
-    @testset "Image of a documentation page" begin
+    @testset "Images of a documentation page and their record" begin
         settings = Gallery.load_settings(shipped)
+        mktempdir() do dir
+            assets = joinpath(dir, "assets")
+            commit = "0123456789abcdef0123456789abcdef01234567"
+            path = Gallery.render_documentation(assets, settings; commit, dirty = true)
+            @test path == joinpath(assets, "PROVENANCE.toml")
+            @test sort(readdir(assets)) == sort(vcat(names .* ".png", "PROVENANCE.toml"))
+            @test startswith(read(path, String), "# Record of the images")
+            record = TOML.parsefile(path)
+            @test sort(collect(keys(record["assets"]))) == sort(names .* ".png")
+            for figure in Gallery.FIGURES
+                file = joinpath(assets, figure.name * ".png")
+                entry = record["assets"][figure.name * ".png"]
+                @test entry["bytes"] == filesize(file)
+                @test entry["sha256"] == bytes2hex(open(sha256, file))
+                @test (entry["width_px"], entry["height_px"]) == png_pixels(file)
+                # four thirds of a pixel per canvas unit
+                @test entry["width_px"] == 4 * figure.canvas[1] ÷ 3
+            end
+            render = record["render"]
+            @test render["commit"] == commit
+            @test render["dirty"] == true
+            @test render["seed"] == settings.seed
+            @test render["px_per_unit"] ≈ 4 / 3
+            @test render["julia"] == string(VERSION)
+            @test sort(collect(keys(render["packages"]))) ==
+                  ["CairoMakie", "FigureStandard", "Makie", "PairPlots"]
+            @test render["packages"]["FigureStandard"] == "0.1.0"
+            # a second run replaces what is there and records it again
+            first_digest = record["assets"]["scaling.png"]["sha256"]
+            Gallery.render_documentation(assets, settings; commit, dirty = false)
+            again = TOML.parsefile(path)
+            @test again["render"]["dirty"] == false
+            @test again["assets"]["scaling.png"]["sha256"] == first_digest
+            @test length(readdir(assets)) == 8
+        end
+        mktempdir() do dir
+            short = joinpath(dir, "short.png")
+            write(short, "not a PNG")
+            @test_throws ArgumentError Gallery.png_size(short)
+        end
+
         # the requested width in pixels, an existing file replaced
         mktempdir() do dir
             figure = gallery_figure("scaling")

@@ -25,9 +25,10 @@ const PALETTE = map(
 
 Markers of the series cycle: `:circle`, `:rect`, `:utriangle`, `:diamond`, `:dtriangle`,
 `:pentagon`, `:star5`. Seven markers against the eight colours of [`PALETTE`](@ref):
-colour and marker, cycled together in [`theme_standard`](@ref), give 56 distinct pairs,
-so that two series differ in shape as well as in hue and a figure survives greyscale
-printing.
+colour and marker, cycled together in [`theme_standard`](@ref), give 56 distinct pairs.
+Among the first seven series every colour and every marker occurs once, so that a figure
+survives greyscale printing; the eighth series takes the first marker again, with the
+eighth colour.
 """
 const MARKERS = (:circle, :rect, :utriangle, :diamond, :dtriangle, :pentagon, :star5)
 
@@ -99,8 +100,11 @@ Beyond the lengths of [`standard_sizes`](@ref), the theme sets ticks 9 long and 
 as the spines, tick-label pads of 5 (x) and 6 (y), a right-hand figure padding of 28, a
 legend without padding with patches 35 × 20, a row gap of 4, a group gap of 30 and the
 title of a group to its left, and a colour bar 18 wide. The remaining lengths (grid
-width, patch-label gap, column and title gaps of the legend, frame width, tick size and
-tick-label pad of the colour bar) are Makie's defaults at font size 26. All of them scale
+width and title gap of an axis, patch-label gap, column and title gaps of the legend,
+frame width, tick size and tick-label pad of the colour bar) are Makie's defaults at
+font size 26. The padding on the right holds half of a tick label up to 56 units wide,
+such as `10000` or `10⁻⁵`; a wider label at the very end of the x-axis, such as
+`5×10⁻⁵`, needs the limit moved beyond the last tick or more padding. All of them scale
 with the font size, so that a figure is the same picture at every font size on a canvas
 scaled by the same factor. Colours, line styles, alignments and switches are not scaled.
 The stroke colour of a marker is not cycled: a cycled stroke colour would keep its own
@@ -147,6 +151,7 @@ function theme_standard(; fontsize::Real = BASE_FONTSIZE)
             ygridwidth = 1 * s,
             xticklabelpad = 5 * s,
             yticklabelpad = 6 * s,
+            titlegap = 4 * s,
             xgridstyle = :dash,
             ygridstyle = :dash,
             xgridcolor = (:grey, 0.12),

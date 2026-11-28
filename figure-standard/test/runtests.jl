@@ -176,6 +176,7 @@ const LENGTHS = [
     ((:Axis, :ygridwidth), 1),
     ((:Axis, :xticklabelpad), 5),
     ((:Axis, :yticklabelpad), 6),
+    ((:Axis, :titlegap), 4),
     ((:Legend, :patchsize), (35, 20)),
     ((:Legend, :patchlabelgap), 5),
     ((:Legend, :rowgap), 4),
@@ -326,7 +327,7 @@ end
         # they scale with the rest; a Makie release that changes one of them shows here
         theme = theme_standard()
         open_lengths = (
-            Axis => (:xgridwidth, :ygridwidth),
+            Axis => (:xgridwidth, :ygridwidth, :titlegap),
             Legend => (:patchlabelgap, :colgap, :titlegap, :framewidth),
             Colorbar => (:ticksize, :ticklabelpad),
         )
@@ -514,15 +515,55 @@ end
             @test width ≈ box_width atol = 1
             @test size(fig.scene)[1] == 900
 
-            # a refused call changes nothing
+            # a refused call changes nothing: afterwards the call that set the present
+            # heights gives the present canvas again
             before = size(fig.scene)
             for height in (0, -5, NaN, Inf)
                 @test_throws ArgumentError size_to_panels!(fig, 2 => height)
             end
-            @test_throws ArgumentError size_to_panels!(fig, 1 => 50, 2 => -1)
-            @test_throws ArgumentError size_to_panels!(fig)
-            @test size(fig.scene) == before
+            for rows in (
+                (1 => 50, 2 => -1),      # the second height is refused after the first row
+                (2 => 300, 9 => 100),    # no such row
+                (2 => 300, 0 => 100),
+                (2 => 300, 2 => 400),    # a row listed twice
+                (),
+            )
+                @test_throws ArgumentError size_to_panels!(fig, rows...)
+                @test size(fig.scene) == before
+                size_to_panels!(fig, 2 => height)
+                @test size(fig.scene) == before
+            end
             @test ax.scene.viewport[].widths[2] ≈ height atol = 1
+
+            # a row of axes that is left out would take up the change in place of the
+            # canvas: refused, with nothing changed
+            open = Figure(; size = canvas_size(; strips = 1))
+            upper = Axis(open[1, 1])
+            lower = Axis(open[2, 1])
+            Makie.update_state_before_display!(open)
+            lower_height = lower.scene.viewport[].widths[2]
+            @test_throws ArgumentError size_to_panels!(open, 1 => 700)
+            @test size(open.scene) == (900, 780)
+            @test lower.scene.viewport[].widths[2] == lower_height
+            size_to_panels!(open, 1 => 700, 2 => 180)
+            @test upper.scene.viewport[].widths[2] ≈ 700 atol = 1
+            @test lower.scene.viewport[].widths[2] ≈ 180 atol = 1
+            @test size(open.scene)[2] > 880
+
+            # rows are counted as in fig[row, column]: a legend added above is row 0
+            grown = Figure(; size = canvas_size())
+            panel = Axis(grown[1, 1])
+            Legend(grown[0, 1], [LineElement(; color = :black)], ["Trajectory"])
+            size_to_panels!(grown, 1 => 420)
+            @test panel.scene.viewport[].widths[2] ≈ 420 atol = 1
+            @test_throws ArgumentError size_to_panels!(grown, 2 => 420)
+            @test_throws ArgumentError size_to_panels!(grown, -1 => 420)
+
+            # the width of the canvas stays where the layout settles a width of its own
+            narrow = Figure(; size = canvas_size())
+            Axis(narrow[1, 1]; width = 500)
+            size_to_panels!(narrow, 1 => 300)
+            @test size(narrow.scene)[1] == 900
 
             # two panels and a strip, each at its own height
             stacked = Figure(; size = canvas_size(; panels = 2, strips = 1))
@@ -915,6 +956,41 @@ end
         for (low, high) in ((0, 1), (-1, 1), (2, 2), (5, 1), (NaN, 1), (1, Inf))
             @test_throws ArgumentError log_ticks(low, high)
         end
+
+        # two values of the ladder do not make a scale: such a range is ticked linearly
+        @test first(log_ticks(1, 5)) ≈ [1, 2, 5]
+        @test first(log_ticks(5, 20)) ≈ [5, 10, 20]
+        for (low, high) in ((1.5, 6), (2, 5), (4, 12), (0.15, 0.6), (1.2, 1.9), (3, 4))
+            positions, labels = log_ticks(low, high)
+            # three to six linear ticks
+            @test 3 <= length(positions) <= 6
+            @test all(p -> low <= p <= high, positions)
+            @test parse.(Float64, labels) ≈ positions rtol = 1.0e-12
+        end
+
+        # plain decimals of linear ticks far from unity: the digits of the ticks, every
+        # label once, no binary expansion
+        positions, labels = log_ticks(3.0e-10, 4.0e-10; style = :plain)
+        @test positions ≈ [3.0e-10, 3.5e-10, 4.0e-10]
+        @test labels == ["0.00000000030", "0.00000000035", "0.00000000040"]
+        positions, labels = log_ticks(3.01e-7, 3.02e-7; style = :plain)
+        @test allunique(labels)
+        @test all(l -> startswith(l, "0.00000030"), labels)
+        @test parse.(Float64, labels) ≈ positions rtol = 1.0e-12
+        positions, labels = log_ticks(3.0e25, 4.0e25; style = :plain)
+        @test allunique(labels)
+        @test all(l -> occursin(r"^[34][0-9]0{24}$", l), labels)
+        @test parse.(BigFloat, labels) ≈ positions rtol = 1.0e-12
+        @test last(log_ticks(1000, 1005; style = :plain)) == last(log_ticks(1000, 1005))
+
+        # an end within the tolerance of a power of ten keeps that decade
+        @test first(log_ticks(1.0000000001e-3, 1)) ≈ [1.0e-3, 0.01, 0.1, 1]
+        @test first(log_ticks(1, 999.9999999)) ≈ [1, 10, 100, 1000]
+        @test first(log_ticks(1.0e20, 1.0e23)) ≈ [1.0e20, 1.0e21, 1.0e22, 1.0e23]
+        # and the range may end at the largest float
+        positions, labels = log_ticks(1.0e300, floatmax())
+        @test positions ≈ 10.0 .^ (300:2:308)
+        @test length(labels) == 5
 
         # the pair is what an axis takes
         with_theme(theme_standard()) do

@@ -13,6 +13,7 @@ using CairoMakie: Makie
 using FigureStandard
 using StableRNGs: StableRNG
 using PairPlots: PairPlots, pairplot
+using SHA: sha256
 using TOML: TOML
 using Printf: @sprintf
 using Statistics: mean, std
@@ -26,21 +27,28 @@ const MUTED = :grey40
 # opacity of the raw series beneath their smoothed versions
 const RAW_ALPHA = 0.45
 
+# pixels per canvas unit of an image of the documentation page: 1200 px for 900 units
+const PAGE_PX_PER_UNIT = 4 / 3
+
+# no figure of the gallery is higher than this multiple of its width
+const MAX_ASPECT = 1.1
+
 const FORMATS = ("pdf", "png", "svg")
 const TABLES = ("print", "data", "output")
 
 # --- settings --------------------------------------------------------------------------
 
 """
-    Settings(width_mm, dpi, seed, format)
+    Settings(width_mm, dpi, max_megapixels, seed, format)
 
 Validated configuration of the gallery: printed width of every figure [mm], resolution
-of a PNG at the printed width [dpi], seed of the synthetic data, and export format
-(`"pdf"`, `"png"` or `"svg"`).
+of a PNG at the printed width [dpi], largest PNG the gallery writes [megapixels], seed
+of the synthetic data, and export format (`"pdf"`, `"png"` or `"svg"`).
 """
 struct Settings
     width_mm::Float64
     dpi::Int
+    max_megapixels::Float64
     seed::Int
     format::String
 end
@@ -103,8 +111,10 @@ end
 Enforce the schema of the tables `[print]`, `[data]` and `[output]`: unknown tables and
 keys are rejected, numbers must lie within the bounds stated in `config.toml` and are
 never `Bool`, `dpi` and `seed` must be integers, `format` one of `"pdf"`, `"png"`,
-`"svg"`. Absent keys take the defaults of the shipped `config.toml`. Every failure is an
-`ArgumentError` naming the key as `[table].key` and the offending value.
+`"svg"`. Absent keys take the defaults of the shipped `config.toml`. With the format
+`"png"`, width and resolution together must stay within `[print].max_megapixels`
+([`check_raster`](@ref)). Every failure is an `ArgumentError` naming the key as
+`[table].key` and the offending value.
 """
 function validate_settings(raw::AbstractDict)
     for key in keys(raw)
@@ -114,7 +124,7 @@ function validate_settings(raw::AbstractDict)
     print_table = section(raw, "print")
     data = section(raw, "data")
     output = section(raw, "output")
-    reject_unknown_keys(print_table, ("width_mm", "dpi"), "print")
+    reject_unknown_keys(print_table, ("width_mm", "dpi", "max_megapixels"), "print")
     reject_unknown_keys(data, ("seed",), "data")
     reject_unknown_keys(output, ("format",), "output")
 
@@ -134,6 +144,14 @@ function validate_settings(raw::AbstractDict)
         "in [72, 2400]",
         x -> 72 <= x <= 2400,
     )
+    max_megapixels = bounded_real(
+        print_table,
+        "print",
+        "max_megapixels",
+        100.0,
+        "in (0, 1000]",
+        x -> 0 < x <= 1000,
+    )
     seed = bounded_integer(data, "data", "seed", 20261127, ">= 0", x -> x >= 0)
     format = get(output, "format", "pdf")
     (format isa AbstractString && format in FORMATS) || throw(
@@ -142,7 +160,45 @@ function validate_settings(raw::AbstractDict)
             "got $(repr(format))",
         ),
     )
-    return Settings(width_mm, dpi, seed, String(format))
+    settings = Settings(width_mm, dpi, max_megapixels, seed, String(format))
+    check_raster(settings)
+    return settings
+end
+
+"""
+    raster_megapixels(settings::Settings) -> Float64
+
+Upper bound of the size [megapixels] of a PNG of the gallery under `settings`: the widest
+canvas of [`FIGURES`](@ref) at `px_per_unit` of the printed width and resolution, with a
+height of `MAX_ASPECT` times the width.
+"""
+function raster_megapixels(settings::Settings)
+    widths = (figure.canvas[1] for figure in FIGURES)
+    pixels = maximum(
+        width * px_per_unit(width, settings.width_mm; dpi = settings.dpi) for
+        width in widths
+    )
+    return MAX_ASPECT * pixels^2 / 1.0e6
+end
+
+"""
+    check_raster(settings::Settings)
+
+Throw an `ArgumentError` when the format is `"png"` and the largest image the gallery
+would write exceeds `settings.max_megapixels` ([`raster_megapixels`](@ref)): four bytes
+per pixel are held in memory while a figure is drawn.
+"""
+function check_raster(settings::Settings)
+    settings.format == "png" || return nothing
+    megapixels = raster_megapixels(settings)
+    megapixels <= settings.max_megapixels || throw(
+        ArgumentError(
+            "[print].width_mm = $(settings.width_mm) at [print].dpi = $(settings.dpi) " *
+            "asks for a PNG of up to $(round(Int, megapixels)) megapixels, above " *
+            "[print].max_megapixels = $(settings.max_megapixels)",
+        ),
+    )
+    return nothing
 end
 
 """
@@ -718,7 +774,7 @@ function draw_parameter_plane(rng, sizes, canvas)
         text = "Prior bound",
         color = MUTED,
         align = (:left, :bottom),
-        offset = (0, 0.25 * fs),
+        offset = (0, 0.45 * fs),
     )
     scatter!(
         ax,
@@ -1087,6 +1143,79 @@ function render_page_image(
     return path
 end
 
+"""
+    png_size(path::AbstractString) -> Tuple{Int, Int}
+
+Width and height in pixels of the PNG at `path`, read from its IHDR chunk: bytes 17 to 24
+of the file, two big-endian `UInt32`. Throws an `ArgumentError` for a file shorter than
+that.
+"""
+function png_size(path::AbstractString)
+    bytes = open(io -> read(io, 24), path)
+    length(bytes) == 24 || throw(ArgumentError("$path is too short to be a PNG"))
+    word(at) = Int(ntoh(only(reinterpret(UInt32, bytes[at:(at + 3)]))))
+    return (word(17), word(21))
+end
+
+"""
+    render_documentation(assets_dir::AbstractString, settings::Settings;
+                         commit::AbstractString, dirty::Bool) -> String
+
+Draw every figure of [`FIGURES`](@ref) into `assets_dir/<name>.png` at
+`PAGE_PX_PER_UNIT` pixels per canvas unit ([`render_page_image`](@ref)) and write the
+record `assets_dir/PROVENANCE.toml`: under `[render]` the `commit` of the source and
+whether its working tree was `dirty`, as the caller found them, the seed, the pixels per
+unit, the Julia version and the versions of FigureStandard, CairoMakie, Makie and
+PairPlots; under `[assets]` the size in bytes, the SHA-256 and the pixel size of every
+image. Existing images and an existing record are replaced. Returns the path of the
+record.
+"""
+function render_documentation(
+    assets_dir::AbstractString,
+    settings::Settings;
+    commit::AbstractString,
+    dirty::Bool,
+)
+    assets = Dict{String, Any}()
+    for figure in FIGURES
+        width_px = round(Int, PAGE_PX_PER_UNIT * figure.canvas[1])
+        path = render_page_image(figure, settings, assets_dir; width_px)
+        width, height = png_size(path)
+        assets[basename(path)] = Dict{String, Any}(
+            "bytes" => filesize(path),
+            "sha256" => bytes2hex(open(sha256, path)),
+            "width_px" => width,
+            "height_px" => height,
+        )
+    end
+    packages = Dict{String, Any}(
+        "FigureStandard" => string(pkgversion(FigureStandard)),
+        "CairoMakie" => string(pkgversion(CairoMakie)),
+        "Makie" => string(pkgversion(Makie)),
+        "PairPlots" => string(pkgversion(PairPlots)),
+    )
+    record = Dict{String, Any}(
+        "render" => Dict{String, Any}(
+            "commit" => String(commit),
+            "dirty" => dirty,
+            "seed" => settings.seed,
+            "px_per_unit" => PAGE_PX_PER_UNIT,
+            "julia" => string(VERSION),
+            "packages" => packages,
+        ),
+        "assets" => assets,
+    )
+    path = joinpath(assets_dir, "PROVENANCE.toml")
+    open(path, "w") do io
+        println(io, "# Record of the images of gallery.md, written by docs/render.jl: the")
+        println(io, "# commit and the seed they were drawn from, the versions of the")
+        println(io, "# packages that drew them, and each file.")
+        println(io)
+        TOML.print(io, record; sorted = true)
+    end
+    return path
+end
+
 # --- command line ----------------------------------------------------------------------
 
 "Print the usage to `io`."
@@ -1200,7 +1329,15 @@ function main(
     selected = select_figures(only)
     settings = load_settings(config_path)
     if format !== nothing
-        settings = Settings(settings.width_mm, settings.dpi, settings.seed, format)
+        settings = Settings(
+            settings.width_mm,
+            settings.dpi,
+            settings.max_megapixels,
+            settings.seed,
+            format,
+        )
+        # the size of a PNG is checked for the format that is written
+        check_raster(settings)
     end
     directory = abspath(out_dir)
     mkpath(directory)
