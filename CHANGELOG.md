@@ -22,7 +22,8 @@ a change belongs to it.
   computer notation; `log_ticks` takes the 2× and 5× values where at most two decades
   lie inside the range and keeps one style per axis, which `style` can fix. The tool
   `figure-standard` renders a gallery of seven figures, one per composition type, from
-  synthetic data.
+  synthetic data; `figure-standard/docs/gallery.md` shows them with the rules each one
+  follows.
 
 ## 2026-11-26
 

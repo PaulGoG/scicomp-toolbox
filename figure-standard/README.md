@@ -3,12 +3,13 @@
 A Makie theme for publication figures in which every length follows the font size, with
 the canvas rule, the export at a printed width and the tick labels that go with it. The
 package `FigureStandard` holds the theme; the tool renders a gallery of seven figures, one
-per composition type, from synthetic data. The layout is the one I use for my own
-figures: a 900 × 600 canvas with a base font size of 26, Computer Modern text, boxed axes
-with inward ticks, a faint dashed grid, a frameless horizontal legend above the axes, and
-the palette of Wong (2011, [doi:10.1038/nmeth.1618](https://doi.org/10.1038/nmeth.1618)).
-A figure is composed once on that canvas and exported at the width it has in print; a
-narrower print is the same picture, smaller.
+per composition type, from synthetic data: [docs/gallery.md](docs/gallery.md). The layout
+is the one I use for my own figures: a 900 × 600 canvas with a base font size of 26,
+Computer Modern text, boxed axes with inward ticks, a faint dashed grid, a frameless
+horizontal legend above the axes, and the palette of Wong (2011,
+[doi:10.1038/nmeth.1618](https://doi.org/10.1038/nmeth.1618)). A figure is composed once
+on that canvas and exported at the width it has in print; a narrower print is the same
+picture, smaller.
 
 ```
 figure-standard/
@@ -18,7 +19,9 @@ figure-standard/
 ├── Project.toml                 # package; Makie and Printf
 ├── README.md
 ├── docs/
-│   └── render.jl                # draws the gallery as images for a documentation page
+│   ├── gallery.md               # the seven figures with their composition rules
+│   ├── render.jl                # redraws the images of the page and writes their record
+│   └── assets/                  # the images and PROVENANCE.toml
 ├── gallery/
 │   ├── activate.jl
 │   ├── gallery.jl               # the seven figures, settings and command line
@@ -31,7 +34,7 @@ figure-standard/
 │   └── ticks.jl                 # power-of-ten labels, logarithmic ticks, axis multiplier
 └── test/
     ├── Project.toml             # CairoMakie, MathTeXEngine, Poppler_jll, the gallery's packages, Aqua, ExplicitImports, JET
-    ├── gallery_tests.jl         # configuration, command line and an export of every gallery figure
+    ├── gallery_tests.jl         # configuration, command line, an export of every gallery figure, the images of the page
     └── runtests.jl              # theme, canvas, export, tick labels, static QA
 ```
 
@@ -244,6 +247,9 @@ Angular axes take Makie's own `MultiplesTicks(4, π, "π")`.
 
 ## Gallery
 
+The seven figures, with the rules each one follows, are shown in
+[docs/gallery.md](docs/gallery.md).
+
 ```bash
 julia run.jl figure-standard --out-dir plots/gallery
 julia run.jl figure-standard --out-dir plots/gallery --format png --only scaling --only field
@@ -297,6 +303,11 @@ with the format `png` a width and a resolution that ask for more than `max_megap
 are refused before anything is drawn: at the defaults the largest image is 25
 megapixels, at 400 mm and 2400 dpi it would be 1571.
 
+`julia figure-standard/docs/render.jl` redraws the images of the gallery page at 4/3
+pixel per canvas unit and writes `docs/assets/PROVENANCE.toml` with the commit and seed
+they were drawn from, the versions of the packages that drew them, and the size and
+SHA-256 of every file. The test suite compares the images with that record.
+
 ## Tests
 
 ```bash
@@ -311,5 +322,6 @@ their headers (SVG, EPS, PNG). The suite also checks that the layout of a figure
 same at three font sizes, and that it is not when only the named lengths are scaled.
 The gallery is part of the suite: its configuration and command line, every figure drawn
 at the standard layout with its legend inside the canvas, the equal scales of the two
-fitted figures, and an export of every figure whose page width and fonts are read back.
-Static QA runs with Aqua, ExplicitImports and JET.
+fitted figures, an export of every figure whose page width and fonts are read back, and
+the images of the gallery page against their record. Static QA runs with Aqua,
+ExplicitImports and JET.

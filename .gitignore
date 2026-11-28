@@ -4,8 +4,8 @@ plots/
 *.log
 hardware_benchmark_*
 
-# generated data and figure formats, except test fixtures, README figures and
-# reference runs
+# generated data and figure formats, except test fixtures, README figures, the images
+# of a documentation page and reference runs
 *.csv
 *.h5
 *.jld2
@@ -14,6 +14,7 @@ hardware_benchmark_*
 *.svg
 !**/test/fixtures/**
 !assets/**
+!**/docs/assets/**
 !reference-runs/**
 
 # manifests are not tracked: an environment is resolved where it runs, within the

@@ -1,0 +1,58 @@
+# Record of the images of gallery.md, written by docs/render.jl: the
+# commit and the seed they were drawn from, the versions of the
+# packages that drew them, and each file.
+
+
+[assets."corner.png"]
+bytes = 251840
+height_px = 1200
+sha256 = "4761e37d6e5dca96fe00c51f2bb0e76126f10c87736c274961afbd67b8c12450"
+width_px = 1200
+
+[assets."field.png"]
+bytes = 122383
+height_px = 729
+sha256 = "aab5b72e420466a09b582b15bbc66ff7d8ff1e48ac78851908cb996dd526d3c5"
+width_px = 1200
+
+[assets."parameter-plane.png"]
+bytes = 209870
+height_px = 1255
+sha256 = "d4cf2926cfc5d9e8ba63fdf41db1e13a838592910b3df12856a907258fd6e763"
+width_px = 1200
+
+[assets."scaling.png"]
+bytes = 132133
+height_px = 1040
+sha256 = "df0822a1e6b1a91b42eb3782bcd49193a1b685f9c5df04a12971c6282a05f3cc"
+width_px = 1200
+
+[assets."spectrum.png"]
+bytes = 259320
+height_px = 1040
+sha256 = "1b8c2210e0a10c424230454d72c8262cfef6cafdec1e5f1b7503a84b9704d427"
+width_px = 1200
+
+[assets."state-chart.png"]
+bytes = 126814
+height_px = 800
+sha256 = "2d15dd700516677d8c7973cc4f26ba94b89c506dc7e5d13b6b8c4716f08926d2"
+width_px = 1600
+
+[assets."time-series.png"]
+bytes = 477879
+height_px = 1507
+sha256 = "5be67cbd8bbf0cc7c0d1d4eb71ea0472b51cc44db18dce0a2d73fdc6070c41d6"
+width_px = 1600
+[render]
+commit = "bf4ad8dab1bc138cd753b6b9a51ac11a6007e3d5"
+dirty = false
+julia = "1.13.4"
+px_per_unit = 1.3333333333333333
+seed = 20261127
+
+    [render.packages]
+    CairoMakie = "0.15.17"
+    FigureStandard = "0.1.0"
+    Makie = "0.24.17"
+    PairPlots = "3.0.8"

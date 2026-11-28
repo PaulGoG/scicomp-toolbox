@@ -1,6 +1,7 @@
 # Tests of the gallery: its configuration, its registry, the command line, an export of
-# every figure, read back with Poppler, and the images of a documentation page with the
-# record written beside them. The module is included by runtests.jl.
+# every figure, read back with Poppler, the images of the gallery page against their
+# record, and the function that draws them and writes the record. The module is included
+# by runtests.jl.
 
 "Gallery settings of a configuration written as TOML text."
 gallery_settings(text) = Gallery.validate_settings(TOML.parse(text))
@@ -359,6 +360,34 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             @test first(pdf_page_size(joinpath(chosen, "scaling.pdf"))) ≈ points(120) atol =
                 0.5
         end
+    end
+
+    @testset "Images of the gallery page against their record" begin
+        docs = joinpath(tool, "docs")
+        assets = joinpath(docs, "assets")
+        record = TOML.parsefile(joinpath(assets, "PROVENANCE.toml"))
+        page = read(joinpath(docs, "gallery.md"), String)
+        settings = Gallery.load_settings(shipped)
+        # one image per figure, each as its record states it, each shown on the page
+        @test sort(filter(endswith(".png"), readdir(assets))) == sort(names .* ".png")
+        @test sort(collect(keys(record["assets"]))) == sort(names .* ".png")
+        for figure in Gallery.FIGURES
+            file = figure.name * ".png"
+            path = joinpath(assets, file)
+            entry = record["assets"][file]
+            @test entry["bytes"] == filesize(path)
+            @test entry["sha256"] == bytes2hex(open(sha256, path))
+            @test (entry["width_px"], entry["height_px"]) == png_pixels(path)
+            @test occursin("](assets/$file)", page)
+        end
+        render = record["render"]
+        @test render["seed"] == settings.seed
+        @test occursin(r"^[0-9a-f]{40}$", render["commit"])
+        @test render["dirty"] == false
+        @test haskey(render["packages"], "FigureStandard")
+        @test haskey(render["packages"], "CairoMakie")
+        # the page gives every image an alternative text
+        @test length(collect(eachmatch(r"!\[[^\]]{20,}\]\(assets/", page))) == 7
     end
 
     @testset "Images of a documentation page and their record" begin

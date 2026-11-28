@@ -144,7 +144,7 @@ julia -i hardware-diagnostics/activate.jl
 | [`launch-check`](launch-check/) | 1 | A repository against the conventions of a public launch: licence holder line, citation metadata, untracked manifests, bounded `[compat]`, Dependabot, workflows pinned by commit SHA with permissions and a cancelling concurrency group, CI matrix on `min` and `1`, formatter, changelog, README tree and badge row, documentation build, coverage upload, self-containment, commit history; prints the badge row the repository supports; waivers with their reasons in a file of the repository | `launch-check/launch-check.jl` |
 | [`run-provenance`](run-provenance/) | 1 | Provenance of a run as one flat record: host and CPU, Julia, thread, worker and BLAS configuration, project file and SHA-256 of the resolved manifest, commit of the source, size and SHA-256 of every input, active GPU device; merges into a DrWatson result dictionary and prints as TOML; usable as the package `RunProvenance` | `run-provenance/run-provenance.jl` |
 | [`project-scaffold`](project-scaffold/) | 1 | A new Julia package from PkgTemplates, completed to the conventions: an activation script in every environment, test, documentation and benchmark environments that take the package by path with bounded `[compat]`, an optional DrWatson pipeline layer, README with both trees, `CITATION.cff`, workflows pinned by commit SHA whose jobs are skipped while the repository is private, Dependabot switched off until the launch, the commit-guard hook, a first conventional commit | `project-scaffold/project-scaffold.jl` |
-| [`figure-standard`](figure-standard/) | 1 | Makie theme of a publication figure layout, package `FigureStandard`: every length follows the font size, so canvas and type scale together; a palette of eight colours cycled with seven markers; the canvas rule for stacked panels and strips, and a canvas that follows a panel of prescribed shape; export at a printed width, 165 mm unless one is given, to the nearest point, with backups of what was there; power-of-ten tick labels, logarithmic ticks and the common factor of a linear axis. The tool renders a gallery of seven figures, one per composition type | `figure-standard/figure-standard.jl` |
+| [`figure-standard`](figure-standard/) | 1 | Makie theme of a publication figure layout, package `FigureStandard`: every length follows the font size, so canvas and type scale together; a palette of eight colours cycled with seven markers; the canvas rule for stacked panels and strips, and a canvas that follows a panel of prescribed shape; export at a printed width, 165 mm unless one is given, to the nearest point, with backups of what was there; power-of-ten tick labels, logarithmic ticks and the common factor of a linear axis. The tool renders a gallery of seven figures, one per composition type, shown in [`docs/gallery.md`](figure-standard/docs/gallery.md) | `figure-standard/figure-standard.jl` |
 
 ## Workspace layout
 
@@ -407,7 +407,7 @@ scicomp-toolbox/
     ├── figure-standard.jl         # entry point of the gallery
     ├── Project.toml
     ├── README.md
-    ├── docs/                      # render script of the gallery images
+    ├── docs/                      # gallery page, its images with their record, the script that draws them
     ├── gallery/                   # the seven figures and their environment
     ├── src/                       # theme, canvas, layout and export, tick labels
     └── test/                      # theme against the layout, exported files read back, gallery, static QA
