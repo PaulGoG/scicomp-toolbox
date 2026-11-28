@@ -5,24 +5,29 @@ the canvas rule, the export at a printed width and the tick labels that go with 
 package `FigureStandard` holds the theme; the tool renders a gallery of seven figures, one
 per composition type, from synthetic data. The layout is the one I use for my own
 figures: a 900 × 600 canvas with a base font size of 26, Computer Modern text, boxed axes
-with inward ticks, a faint dashed grid, a frameless horizontal legend, and the palette of
-Wong (2011, [doi:10.1038/nmeth.1618](https://doi.org/10.1038/nmeth.1618)).
+with inward ticks, a faint dashed grid, a frameless horizontal legend above the axes, and
+the palette of Wong (2011, [doi:10.1038/nmeth.1618](https://doi.org/10.1038/nmeth.1618)).
+A figure is composed once on that canvas and exported at the width it has in print; a
+narrower print is the same picture, smaller.
 
 ```
 figure-standard/
 ├── activate.jl                  # environment activation
-├── config.toml                  # gallery: column widths, text floor, seed, format; validated on load
+├── config.toml                  # gallery: printed width, resolution, seed, format; validated on load
 ├── figure-standard.jl           # entry point of the gallery
 ├── Project.toml                 # package; Makie and Printf
 ├── README.md
+├── docs/
+│   └── render.jl                # draws the gallery as images for a documentation page
 ├── gallery/
 │   ├── activate.jl
 │   ├── gallery.jl               # the seven figures, settings and command line
 │   └── Project.toml             # CairoMakie, PairPlots, StableRNGs and the package by path
 ├── src/
 │   ├── FigureStandard.jl        # module, exports, shared constants
-│   ├── theme.jl                 # sizes, theme, markers, darker
+│   ├── theme.jl                 # sizes, theme, palette, markers, darker
 │   ├── export.jl                # canvas, export scale, save_figure
+│   ├── layout.jl                # canvas that follows its panels
 │   └── ticks.jl                 # power-of-ten labels, logarithmic ticks, axis multiplier
 └── test/
     ├── Project.toml             # CairoMakie, MathTeXEngine, Poppler_jll, the gallery's packages, Aqua, ExplicitImports, JET
@@ -58,7 +63,8 @@ fig = with_theme(theme_standard()) do
     # ...
     fig
 end
-save_figure("convergence.pdf", fig; width_mm = 178)
+save_figure("convergence.pdf", fig)                 # 165 mm wide
+save_figure("convergence.pdf", fig; width_mm = 86)  # a journal column
 ```
 
 ## Theme
@@ -68,10 +74,11 @@ save_figure("convergence.pdf", fig; width_mm = 178)
 
 | Quantity | Value | In `standard_sizes()` |
 | :--- | ---: | :--- |
-| Base text | 26 | `fontsize` |
+| Base text: axis labels, legends | 26 | `fontsize` |
 | Tick labels | 22 | `ticklabel` |
-| In-axis annotations, the default of `text!` | 20.8 | `annotation` |
+| In-axis annotations, the default of `text!` | 21 | `annotation` |
 | Data lines | 3 | `line` |
+| Fitted and model curves beside their data | 2 | `fit` |
 | Reference and guide lines | 1.5 | `guide` |
 | Markers | 14 | `marker` |
 | Marker stroke | 1.5 | `stroke` |
@@ -81,29 +88,41 @@ save_figure("convergence.pdf", fig; width_mm = 178)
 | Row and column gap | 10 | `gap` |
 | Axis and colour bar label padding | 8 | `labelpad` |
 
-The lengths the layout does not name (tick size 5 and width 1, grid width 1, tick label
-pads 2 and 4, the patches, gaps and padding of the legend, the width 12 and the ticks of
-the colour bar) are Makie's defaults, written out. Every length is multiplied by
-`fontsize / 26`, so a canvas and its font size scale together into the same picture.
-With only the named lengths scaled, the rectangles of two axes, a colour bar and a legend
-drift by up to 78 units between the font sizes 26 and 13 in the figure of the test
-suite; with all of them scaled they agree to the rounding of a rectangle to whole units.
-The suite asserts both: at most two units with the theme, more than ten without the
-open lengths. It also compares the open lengths with the defaults of the Makie it runs
-on, so a release that changes one of them shows.
+Around these the theme sets the lengths Makie would otherwise fix at its own font size:
 
-The colour cycle is Makie's `wong_colors()`, the palette of Wong without black, and
-`Scatter` and `ScatterLines` step through the seven `MARKERS` together with it, so two
-series differ in shape as well as in hue. The stroke colour is not part of the cycle: a
-cycled stroke would keep its own hue under a colour set by hand. `darker(color)` gives
-the stroke of a marker or the edge of a fill in the same hue, and `FILL_ALPHA` is the
-opacity of a fill:
+| Block | Set by the theme |
+| :--- | :--- |
+| Figure | padding 28 on the right: half of the last tick label of the x-axis reaches past the frame, and the layout does not measure it |
+| Axis | ticks 9 long and 1.5 wide, the weight of the spines; tick-label pads 5 (x) and 6 (y) |
+| Legend | no padding, patches 35 × 20 (long enough to tell a dashed line from a solid one), row gap 4, group gap 30, the title of a group to its left |
+| Colour bar | 18 wide, ticks 1.5 wide |
+
+Grid width, the patch-label, column and title gaps of the legend, its frame width, and
+the tick size and tick-label pad of the colour bar are Makie's defaults, written out.
+Every length is multiplied by `fontsize / 26`, so a canvas and its font size scale
+together into the same picture. With only the named lengths scaled, the rectangles of two
+axes, a colour bar and a legend drift by tens of units between the font sizes 26 and 13
+in the figure of the test suite; with all of them scaled they agree to the rounding of a
+rectangle to whole units. The suite asserts both: at most two units with the theme, more
+than ten with the named lengths alone. It also compares the lengths left to Makie with
+the defaults of the Makie it runs on, so a release that changes one of them shows.
+
+`PALETTE` holds eight colours: the seven of Wong without black, in the order of Makie's
+`wong_colors()`, and a dark grey. Black stays out of the cycle, for model curves and
+thresholds. `Scatter` and `ScatterLines` step through the palette and the seven `MARKERS`
+together, so two series differ in shape as well as in hue; eight against seven gives 56
+distinct pairs before one repeats. The stroke colour is not part of the cycle: a cycled
+stroke would keep its own hue under a colour set by hand. `darker(color)` gives the
+stroke of a marker or the edge of a fill in the same hue, and `FILL_ALPHA` is the opacity
+of a fill:
 
 ```julia
 sizes = standard_sizes()
-scatter!(ax, x, y; color, strokecolor = darker(color))
-band!(ax, x, low, high; color = (color, FILL_ALPHA))
-lines!(ax, x, high; color = darker(color), linewidth = sizes.fill_edge)
+blue, orange = PALETTE
+scatter!(ax, x, y; color = blue, strokecolor = darker(blue))
+lines!(ax, x, model; color = darker(blue), linestyle = :dash, linewidth = sizes.fit)
+band!(ax, x, low, high; color = (orange, FILL_ALPHA))
+lines!(ax, x, high; color = darker(orange), linewidth = sizes.fill_edge)
 hlines!(ax, [1.0]; color = :grey40, linestyle = :dash, linewidth = sizes.guide)
 ```
 
@@ -118,24 +137,39 @@ the stroke of `Scatter` and `ScatterLines`, and the size of `text!`. Other block
 1200 for a wide overview; 600 high, plus 350 for each further stacked main panel and 180
 for each auxiliary strip.
 
+A panel whose shape is prescribed, such as a plane with equal scales on both axes, does
+not fit a canvas chosen beforehand: inside a fixed canvas the panel shrinks and leaves
+the rest empty. `size_to_panels!(fig, row => height, ...)` fixes the height of the listed
+layout rows and resizes the canvas to what its layout then measures, at the width it has:
+
+```julia
+limits!(ax, -3, 3, -2, 2)                    # equal scales: six units by four
+width = ax.scene.viewport[].widths[1]
+size_to_panels!(fig, 2 => width * 4 / 6)     # the axis is in row 2
+```
+
 Makie exports a vector figure at 0.75 pt per canvas unit, which makes a 900-unit canvas
-238 mm wide. `save_figure(path, fig; width_mm)` exports at the scale that makes the
-figure `width_mm` wide, so that it enters LaTeX at its natural size:
+238 mm wide. `save_figure(path, fig; width_mm = 165)` exports at the scale that makes the
+figure `width_mm` wide, so that it enters LaTeX at its natural size. The default,
+`PRINT_WIDTH_MM`, is 6.5 in, the text width of a single-column manuscript, and the width
+the layout is composed for. A journal column is a narrower width given explicitly. The
+layout is not changed for it: text, lines and markers keep their proportions, and the
+figure is the same picture, smaller.
 
 | Canvas width | Printed width | pt per unit | Base text | Tick labels | Annotations |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 900 | 86 mm | 0.271 | 7.0 pt | 6.0 pt | 5.6 pt |
-| 900 | 178 mm | 0.561 | 14.6 pt | 12.3 pt | 11.7 pt |
-| 1200 | 178 mm | 0.420 | 10.9 pt | 9.3 pt | 8.7 pt |
+| 900 | 165 mm | 0.520 | 13.5 pt | 11.4 pt | 10.9 pt |
+| 1200 | 165 mm | 0.390 | 10.1 pt | 8.6 pt | 8.2 pt |
+| 1200 | 178 mm | 0.420 | 10.9 pt | 9.3 pt | 8.8 pt |
+| 900 | 86 mm | 0.271 | 7.0 pt | 6.0 pt | 5.7 pt |
 
-At a single column the layout falls under the 7 pt that `figure-audit` asks of the
-smallest text. `legible_fontsize(width_mm; canvas_width = 900, min_font_pt = 7)` returns
-the font size at which the annotations print at that floor, and never less than 26:
-32.3 for 86 mm, where the base text then prints at 8.7 pt and the tick labels at 7.4 pt.
-Exponents and subscripts are drawn at about two thirds of the text they belong to and
-stay below the floor, at 4.6 to 4.9 pt here. `smallest = 0.8 * 0.66` asks the floor of
-them as well; at 86 mm that is a font size of 48.9, more than a 900-unit canvas carries
-well, and at 178 mm it is met at the base size.
+Exponents and subscripts are drawn at about two thirds of the text they belong to. At
+165 mm they stay above 7 pt on the 900-unit canvas; at a single column of 86 mm the tick
+labels are at 6 pt and their exponents near 4 pt. Where a journal states a smallest type
+size, `legible_fontsize(width_mm; canvas_width = 900, min_font_pt = 7)` returns the font
+size at which the annotations print at that size, never less than 26: 32.0 for 86 mm.
+The theme at that font size is the same layout with larger type on the same canvas, and
+a figure drawn for it needs its own check for collisions.
 
 ```julia
 fontsize = legible_fontsize(86)
@@ -176,14 +210,21 @@ three significant digits:
 | 10⁻¹, 10², 2×10² | 10⁻¹, 10², 2×10² | exponent as a superscript, minus sign U+2212 |
 | `plain = true` | `0.001`, `0.25`, `10000` | plain decimal, never computer notation |
 
-`log_ticks(low, high)` returns the positions and labels of a logarithmic axis in the
-form `Axis(...; yticks = log_ticks(low, high))` takes. Three decades or more are ticked at
-the decades, thinned evenly to at most seven; a shorter range takes the 1–2–5 ladder,
-without its 2× values where there would be more than seven ticks. Where fewer than two
-values of the ladder fall inside, the ticks are linear and labelled with as many digits
-as tell them apart (`1000` to `1005`, or 3.0×10⁻⁷ to 4.0×10⁻⁷). One style holds for the
-whole axis: plain decimals while every tick lies within [10⁻³, 10⁴], powers of ten
-otherwise, where an axis can then show 10⁻¹ next to `1` and `10`.
+`log_ticks(low, high; style = :auto)` returns the positions and labels of a logarithmic
+axis in the form `Axis(...; yticks = log_ticks(low, high))` takes:
+
+| Range | Ticks |
+| :--- | :--- |
+| three or more decades inside | the decades, thinned evenly in the exponent to at most seven |
+| at most two decades inside | 1, 2 and 5 times the decades, at most eight ticks: `2, 5, 10, 20, 50, 100, 200, 500` |
+| fewer than two of those inside | linear ticks, labelled with as many digits as tell them apart (`1000` to `1005`, or 3.0×10⁻⁷ to 4.0×10⁻⁷) |
+
+One style holds for the whole axis: plain decimals when every tick lies within
+[10⁻³, 10⁴] and the ticks span at most four decades (`0.01, 0.1, 1, 10, 100`), powers of
+ten otherwise. On an axis of decades in powers, 10⁻¹ keeps its exponent beside `1` and
+`10`; where the axis also carries `0.2` and `0.5`, it reads `0.1` like them. The sibling
+figures of a set share one style whatever their data: `style = :plain` or `:power` fixes
+it.
 
 A linear axis far from unity takes a common factor out of its labels. The factor goes to
 the end of the axis as a label of its own:
@@ -210,35 +251,31 @@ be repeated, `--config PATH` replaces `config.toml`. Existing files are kept as 
 The exit status is 0 after a render, `--list` or `--help`, and 2 for an invalid argument
 or configuration.
 
-| Name | Composition | Canvas | Column | Font size |
-| :--- | :--- | :--- | :--- | ---: |
-| `time-series` | stacked dashboard: two panels and a strip, twin axis, event band, grouped legend | 1200 × 1130 | double | 26 |
-| `scaling` | log–log data with theory line, fit and floor; ratio strip | 900 × 780 | single | 32.3 |
-| `spectrum` | two families of curves, data and fit; result line between the panels; residual strip | 900 × 780 | single | 32.3 |
-| `parameter-plane` | two classes in a plane with equal scales, axis multipliers, class fractions | 900 × 600 | single | 32.3 |
-| `state-chart` | categories against an index; shape and colour as separate encodings | 1200 × 600 | double | 26 |
-| `field` | heat map with colour bar, contours and a trajectory | 900 × 600 | single | 32.3 |
-| `corner` | posterior corner plot with injected values (PairPlots) | 900 × 900 | double | 26 |
+| Name | Composition | Canvas |
+| :--- | :--- | :--- |
+| `time-series` | stacked dashboard: two panels and a strip, twin axis, event band, grouped legend | 1200 × 1130 |
+| `scaling` | log–log data with theory line, fit and floor; ratio strip | 900 × 780 |
+| `spectrum` | two families of curves, data and fit; result line between the panels; residual strip | 900 × 780 |
+| `parameter-plane` | two classes in a square plane with equal scales, axis multipliers, class fractions in the legend | 900 × 941, from the panel |
+| `state-chart` | categories against an index; shape and colour as separate encodings | 1200 × 600 |
+| `field` | heat map with colour bar, contours and a trajectory, equal scales | 900 × 547, from the panel |
+| `corner` | posterior corner plot with injected values (PairPlots) | 900 × 900 |
 
-The data are synthetic and drawn from `StableRNG(seed)`. The two figures with equal
-scales on both axes do not use `DataAspect()`, which would leave a third of the canvas
-empty: the y-range is set, and the x-range follows from the shape the layout has given
-the axis (`ax.scene.viewport[].widths`).
+The data are synthetic and drawn from `StableRNG(seed)`. Every figure is drawn at the
+base font size and exported at the one printed width of the configuration. The two
+figures with equal scales start on the 900 × 600 canvas and take their height from the
+panel through `size_to_panels!`.
 
-Exported as PDF and read by `figure-audit` at the width of their column, the three
-double-column figures pass, with text between 8.7 and 14.7 pt. The single-column figures
-meet the width, embed their fonts as subsets and print their annotations at 7.0 pt, but
-`figure-audit` counts every glyph: an exponent or a subscript reads 4.7 to 5.0 pt
-there, under the default floor of 7 pt. The colour bar of `field` is embedded as an image
-one pixel wide, which the audit reports as a raster of low resolution.
+Exported as PDF and read by `figure-audit --width 165`, six of the seven figures pass:
+the width is met, the fonts are embedded as subsets, and no glyph is below 7 pt. `field`
+passes with a warning: Makie embeds the gradient of a colour bar as an image one pixel
+wide, which the audit reports as a raster of low resolution.
 
 `config.toml`, with the default of each key:
 
 ```toml
 [print]
-single_mm = 86.0  # single-column width [mm]; in [40, 400]
-double_mm = 178.0  # double-column width [mm]; in [40, 400]
-min_font_pt = 7.0  # annotation text at the printed size [pt]; in (0, 24]; with the widths: font size of every figure at most 34 units
+width_mm = 165.0  # printed width of every figure [mm]; in [40, 400]
 dpi = 300  # resolution of a PNG at the printed width [dpi]; integer in [72, 2400]
 
 [data]
@@ -249,9 +286,7 @@ format = "pdf"  # one of: "pdf" | "png" | "svg"
 ```
 
 Unknown tables and keys, values of the wrong type and values outside the bounds are
-errors naming the key. The figures are placed and inspected for font sizes up to 34
-canvas units; a narrower column or a higher floor that asks for more is refused, since
-labels would begin to touch (a 60 mm column asks for 46).
+errors naming the key.
 
 ## Tests
 
@@ -259,11 +294,13 @@ labels would begin to touch (a 60 mm column asks for 46).
 julia test.jl figure-standard
 ```
 
-The expected values come from outside the package: the theme of the layout written out
-as a literal, the RGB table of Wong (2011), hand arithmetic for the export scales, and
+The expected values come from outside the package: the base of the layout written out as
+a literal theme and a table of lengths, the RGB table of Wong (2011), hand arithmetic for
+the export scales, tick positions and labels worked out by hand from the rules above, and
 the exported files read back with Poppler (page size, font names, embedding) and from
 their headers (SVG, EPS, PNG). The suite also checks that the layout of a figure is the
 same at three font sizes, and that it is not when only the named lengths are scaled.
-The gallery is part of the suite: its configuration and command line, and an export of
-every figure whose page width and fonts are read back. Static QA runs with Aqua,
-ExplicitImports and JET.
+The gallery is part of the suite: its configuration and command line, every figure drawn
+at the standard layout with its legend inside the canvas, the equal scales of the two
+fitted figures, and an export of every figure whose page width and fonts are read back.
+Static QA runs with Aqua, ExplicitImports and JET.

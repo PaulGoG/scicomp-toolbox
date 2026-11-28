@@ -1,7 +1,8 @@
 # Tests of the FigureStandard package. The expected values are those of the standard
-# layout, written out below as a literal theme, of Makie's own defaults for the lengths
-# that layout leaves open, of the palette table of Wong, Nature Methods 8, 441
-# (2011), doi:10.1038/nmeth.1618, and of hand arithmetic for the export scales. Exported
+# layout, written out below as a literal theme and as a table of lengths, of Makie's own
+# defaults for the few lengths the theme leaves to it, of the palette table of Wong,
+# Nature Methods 8, 441 (2011), doi:10.1038/nmeth.1618, and of hand arithmetic for the
+# export scales. Exported
 # files are read back independently of Makie: page size and fonts of a PDF with Poppler,
 # the size of an SVG from its root element, of an EPS from its bounding box and of a PNG
 # from its header. Cairo sizes a page in whole points and an SVG in whole pixels, hence
@@ -15,6 +16,7 @@ using JET
 using CairoMakie
 using MathTeXEngine: texfont
 using Poppler_jll: pdffonts, pdfinfo
+using SHA: sha256
 using TOML: TOML
 
 # the gallery is a script beside the package; its module is judged with it
@@ -112,8 +114,8 @@ function png_pixels(path)
     return (word(17), word(21))
 end
 
-# The theme of the standard layout written out value by value, with the lengths it names
-# multiplied by `scale`.
+# The base of the standard layout written out value by value, with the lengths it names
+# multiplied by `scale`. The package adds the lengths of the table below.
 function literal_theme(scale = 1)
     return Theme(
         fonts = (;
@@ -143,11 +145,14 @@ function literal_theme(scale = 1)
     )
 end
 
-# Lengths of the theme at the base font size 26: those of the layout (first block), its
-# gaps and pads, and Makie's defaults for the blocks the layout leaves open.
+# Lengths of the theme at the base font size 26, in canvas units: the base of the layout,
+# its gaps and pads, the tick, legend and colour-bar lengths the package sets, and the
+# lengths left at Makie's defaults (grid width, patch-label gap, column and title gaps,
+# frame width, ticks and tick-label pad of the colour bar).
 const LENGTHS = [
     ((:fontsize,), 26),
-    ((:figure_padding,), 10),
+    # left, right, bottom, top: the right side holds half of the last tick label
+    ((:figure_padding,), (10, 28, 10, 10)),
     ((:linewidth,), 3),
     ((:markersize,), 14),
     ((:Axis, :spinewidth), 1.5),
@@ -162,26 +167,26 @@ const LENGTHS = [
     ((:Colorbar, :labelpadding), 8),
     ((:Colorbar, :spinewidth), 1.5),
     ((:Colorbar, :ticklabelsize), 22),
-    ((:Text, :fontsize), 20.8),
-    ((:Axis, :xticksize), 5),
-    ((:Axis, :yticksize), 5),
-    ((:Axis, :xtickwidth), 1),
-    ((:Axis, :ytickwidth), 1),
+    ((:Text, :fontsize), 21),
+    ((:Axis, :xticksize), 9),
+    ((:Axis, :yticksize), 9),
+    ((:Axis, :xtickwidth), 1.5),
+    ((:Axis, :ytickwidth), 1.5),
     ((:Axis, :xgridwidth), 1),
     ((:Axis, :ygridwidth), 1),
-    ((:Axis, :xticklabelpad), 2),
-    ((:Axis, :yticklabelpad), 4),
-    ((:Legend, :patchsize), (20, 20)),
+    ((:Axis, :xticklabelpad), 5),
+    ((:Axis, :yticklabelpad), 6),
+    ((:Legend, :patchsize), (35, 20)),
     ((:Legend, :patchlabelgap), 5),
-    ((:Legend, :rowgap), 3),
+    ((:Legend, :rowgap), 4),
     ((:Legend, :colgap), 16),
-    ((:Legend, :groupgap), 16),
+    ((:Legend, :groupgap), 30),
     ((:Legend, :titlegap), 8),
-    ((:Legend, :padding), (6, 6, 6, 6)),
+    ((:Legend, :padding), (0, 0, 0, 0)),
     ((:Legend, :framewidth), 1),
-    ((:Colorbar, :size), 12),
+    ((:Colorbar, :size), 18),
     ((:Colorbar, :ticksize), 5),
-    ((:Colorbar, :tickwidth), 1),
+    ((:Colorbar, :tickwidth), 1.5),
     ((:Colorbar, :ticklabelpad), 3),
 ]
 
@@ -246,8 +251,9 @@ end
         sizes = standard_sizes()
         @test sizes.fontsize == 26
         @test sizes.ticklabel == 22
-        @test sizes.annotation ≈ 20.8
+        @test sizes.annotation == 21
         @test sizes.line == 3
+        @test sizes.fit == 2
         @test sizes.guide == 1.5
         @test sizes.marker == 14
         @test sizes.stroke == 1.5
@@ -272,9 +278,11 @@ end
         @test value(theme, :fonts, :bold) === texfont(:bold)
         @test value(theme, :fonts, :italic) === texfont(:italic)
         literal = literal_theme()
-        for key in (:fontsize, :figure_padding, :linewidth, :markersize)
+        for key in (:fontsize, :linewidth, :markersize)
             @test value(theme, key) == value(literal, key)
         end
+        # the padding of the layout on three sides, room for a tick label on the right
+        @test numbers(value(theme, :figure_padding)) == [10, 28, 10, 10]
         for key in keys(literal.Axis)
             expected = value(literal, :Axis, key)
             if key in (:xgridcolor, :ygridcolor)
@@ -287,6 +295,7 @@ end
         @test value(theme, :Legend, :framevisible) == false
         @test value(theme, :Legend, :orientation) == :horizontal
         @test value(theme, :Legend, :titlefont) == :bold
+        @test value(theme, :Legend, :titleposition) == :left
         @test value(theme, :Colorbar, :minorticksvisible) == false
     end
 
@@ -313,31 +322,13 @@ end
     end
 
     @testset "Theme: the open lengths are those of the resolved Makie" begin
-        # the lengths the layout leaves open are written out in the package; a Makie
-        # release that changes one of its defaults shows here
+        # the lengths the theme leaves to Makie are written out in the package, so that
+        # they scale with the rest; a Makie release that changes one of them shows here
         theme = theme_standard()
         open_lengths = (
-            Axis => (
-                :xticksize,
-                :yticksize,
-                :xtickwidth,
-                :ytickwidth,
-                :xgridwidth,
-                :ygridwidth,
-                :xticklabelpad,
-                :yticklabelpad,
-            ),
-            Legend => (
-                :patchsize,
-                :patchlabelgap,
-                :rowgap,
-                :colgap,
-                :groupgap,
-                :titlegap,
-                :padding,
-                :framewidth,
-            ),
-            Colorbar => (:size, :ticksize, :tickwidth, :ticklabelpad),
+            Axis => (:xgridwidth, :ygridwidth),
+            Legend => (:patchlabelgap, :colgap, :titlegap, :framewidth),
+            Colorbar => (:ticksize, :ticklabelpad),
         )
         for (block, keys) in open_lengths
             defaults = Makie.default_attribute_values(block, nothing)
@@ -362,8 +353,8 @@ end
 
     @testset "Theme: palette and cycles" begin
         theme = theme_standard()
-        # Wong (2011), Figure 2, without black; RGB in 0–255
-        wong = [
+        # Wong (2011), Figure 2, without black, and a dark grey; RGB in 0–255
+        table = [
             (0, 114, 178),
             (230, 159, 0),
             (0, 158, 115),
@@ -371,15 +362,21 @@ end
             (86, 180, 233),
             (213, 94, 0),
             (240, 228, 66),
+            (89, 89, 89),
         ]
         colors = Makie.to_color.(value(theme, :palette, :color))
-        @test length(colors) == 7
-        for (color, (r, g, b)) in zip(colors, wong)
+        @test length(colors) == 8
+        for (color, (r, g, b)) in zip(colors, table)
             @test round.(Int, 255 .* (color.r, color.g, color.b)) == (r, g, b)
+            @test color.alpha == 1
         end
+        @test Makie.to_color.(collect(PALETTE)) == colors
+        @test PALETTE isa Tuple
+        @test MARKERS ==
+              (:circle, :rect, :utriangle, :diamond, :dtriangle, :pentagon, :star5)
         @test collect(value(theme, :palette, :marker)) == collect(MARKERS)
-        @test length(MARKERS) == 7
-        @test allunique(MARKERS)
+        # eight colours against seven markers: no pair comes twice in 56 series
+        @test gcd(length(PALETTE), length(MARKERS)) == 1
 
         with_theme(theme) do
             fig = Figure(; size = canvas_size())
@@ -402,10 +399,34 @@ end
             paired = [scatterlines!(ax, 1:3, fill(-k, 3)) for k in 1:2]
             @test repr(paired[1].marker[]) != repr(paired[2].marker[])
             @test ax.xticklabelsize[] == 22
+            @test ax.xtickwidth[] == 1.5
+            @test ax.yticksize[] == 9
             annotation = text!(ax, 1, 1; text = "Slope: 3.98")
-            @test annotation.fontsize[] ≈ 20.8
+            @test annotation.fontsize[] == 21
             curve = lines!(ax, 1:3, 1:3)
             @test curve.linewidth[] == 3
+
+            many = Axis(fig[2, 1])
+            series = [scatter!(many, 1:2, fill(k, 2)) for k in 1:57]
+            pairs = [(Makie.to_color(p.color[]), repr(p.marker[])) for p in series]
+            @test allunique(pairs[1:56])
+            @test pairs[57] == pairs[1]
+            @test first(pairs[8]) == colors[8]
+            @test last(pairs[8]) == last(pairs[1])
+
+            # a legend of two families: titles to the left, no padding around it
+            legend = Legend(
+                fig[0, 1:2],
+                [[LineElement(; color = colors[1])], [LineElement(; color = colors[2])]],
+                [["Data"], ["Data"]],
+                ["Channel A", "Channel B"],
+            )
+            @test legend.titleposition[] == :left
+            @test legend.orientation[] == :horizontal
+            @test numbers(legend.padding[]) == zeros(4)
+            @test numbers(legend.patchsize[]) == [35, 20]
+            bar = Colorbar(fig[2, 2]; limits = (0, 1))
+            @test bar.size[] == 18
         end
     end
 
@@ -446,18 +467,19 @@ end
     end
 
     @testset "Font size that stays legible in print" begin
-        # the smallest text of the theme, 0.8 of the font size, at 7 pt
-        @test legible_fontsize(86) ≈ 7 / 0.8 * 900 / points(86)
-        @test legible_fontsize(86) ≈ 32.3038 atol = 1.0e-4
-        @test legible_fontsize(86; canvas_width = 1200) ≈ 7 / 0.8 * 1200 / points(86)
-        @test legible_fontsize(86; min_font_pt = 6) ≈ 6 / 0.8 * 900 / points(86)
+        # the smallest text of the theme, the annotations at 21/26 of the font size, at 7 pt
+        @test legible_fontsize(86) ≈ 7 / (21 / 26) * 900 / points(86)
+        @test legible_fontsize(86) ≈ 31.9961 atol = 1.0e-4
+        @test legible_fontsize(86; canvas_width = 1200) ≈ 7 / (21 / 26) * 1200 / points(86)
+        @test legible_fontsize(86; min_font_pt = 6) ≈ 6 / (21 / 26) * 900 / points(86)
         # never below the base size of the layout
+        @test legible_fontsize(165) == 26
         @test legible_fontsize(178) == 26
         @test legible_fontsize(120) == 26
         @test legible_fontsize(178; canvas_width = 1200) == 26
         # the printed size of the smallest text is the floor
         fontsize = legible_fontsize(86)
-        @test 0.8 * fontsize * pt_per_unit(900, 86) ≈ 7
+        @test standard_sizes(; fontsize).annotation * pt_per_unit(900, 86) ≈ 7
         # scripts are drawn at about two thirds of their text; a floor for them as well
         @test legible_fontsize(86; smallest = 0.8 * 0.66) ≈
               7 / (0.8 * 0.66) * 900 / points(86)
@@ -468,6 +490,47 @@ end
         @test_throws ArgumentError legible_fontsize(0)
         @test_throws ArgumentError legible_fontsize(86; canvas_width = 0)
         @test_throws ArgumentError legible_fontsize(86; min_font_pt = 0)
+    end
+
+    @testset "Canvas that follows its panels" begin
+        with_theme(theme_standard()) do
+            fig = Figure(; size = canvas_size())
+            ax = Axis(fig[2, 1]; xlabel = "Position x [m]", ylabel = "Position y [m]")
+            Legend(fig[1, 1], [LineElement(; color = :black)], ["Trajectory"])
+            limits!(ax, -3, 3, -2, 2)
+            @test size_to_panels!(fig, 2 => 400) === fig
+            @test size(fig.scene)[1] == 900
+            @test ax.scene.viewport[].widths[2] ≈ 400 atol = 1
+            taller = size(fig.scene)[2]
+            @test taller > 400
+            size_to_panels!(fig, 2 => 300)
+            @test size(fig.scene)[2] ≈ taller - 100 atol = 2
+
+            # equal scales: six units of x by four of y on a box of the same shape
+            box_width = ax.scene.viewport[].widths[1]
+            size_to_panels!(fig, 2 => box_width * 4 / 6)
+            width, height = ax.scene.viewport[].widths
+            @test width / height ≈ 6 / 4 rtol = 5.0e-3
+            @test width ≈ box_width atol = 1
+            @test size(fig.scene)[1] == 900
+
+            # a refused call changes nothing
+            before = size(fig.scene)
+            for height in (0, -5, NaN, Inf)
+                @test_throws ArgumentError size_to_panels!(fig, 2 => height)
+            end
+            @test_throws ArgumentError size_to_panels!(fig, 1 => 50, 2 => -1)
+            @test_throws ArgumentError size_to_panels!(fig)
+            @test size(fig.scene) == before
+            @test ax.scene.viewport[].widths[2] ≈ height atol = 1
+
+            # two panels and a strip, each at its own height
+            stacked = Figure(; size = canvas_size(; panels = 2, strips = 1))
+            axes = [Axis(stacked[row, 1]) for row in 1:3]
+            size_to_panels!(stacked, 1 => 380, 2 => 380, 3 => 150)
+            @test [a.scene.viewport[].widths[2] for a in axes] ≈ [380, 380, 150] atol = 1
+            @test size(stacked.scene)[1] == 900
+        end
     end
 
     @testset "Export at the printed size" begin
@@ -565,7 +628,10 @@ end
                     name -> occursin(r"^(single|fine|native)", name) || name == "a",
                     readdir(dir),
                 )
-                @test_throws UndefKeywordError save_figure(joinpath(dir, "bad.pdf"), fig)
+                # without a width, the text width of a single-column manuscript: 6.5 in
+                @test PRINT_WIDTH_MM == 165
+                text_width = save_figure(joinpath(dir, "single_default.pdf"), fig)
+                @test first(pdf_page_size(text_width)) ≈ points(165) atol = 0.5
             end
         end
     end
@@ -704,13 +770,25 @@ end
         @test positions ≈ [0.01, 0.1, 1, 10, 100]
         @test labels == ["0.01", "0.1", "1", "10", "100"]
 
-        # sparse decades take the 2× and 5× intermediates
+        # sparse decades, at most two inside the range, take the 2× and 5× intermediates
         positions, labels = log_ticks(1, 50)
         @test positions ≈ [1, 2, 5, 10, 20, 50]
         @test labels == ["1", "2", "5", "10", "20", "50"]
+        @test first(log_ticks(0.8, 60)) ≈ [1, 2, 5, 10, 20, 50]
+        @test first(log_ticks(1, 99)) ≈ [1, 2, 5, 10, 20, 50]
+        positions, labels = log_ticks(1.5, 900)
+        @test positions ≈ [2, 5, 10, 20, 50, 100, 200, 500]
+        @test labels == ["2", "5", "10", "20", "50", "100", "200", "500"]
+        @test first(log_ticks(0.002, 0.25)) ≈ [0.002, 0.005, 0.01, 0.02, 0.05, 0.1, 0.2]
 
-        positions, labels = log_ticks(0.8, 60)
-        @test positions ≈ [1, 2, 5, 10, 20, 50]
+        # three decades inside are an axis of decades, whatever lies between them
+        @test first(log_ticks(1, 100)) ≈ [1, 10, 100]
+        @test first(log_ticks(1, 150)) ≈ [1, 10, 100]
+        @test first(log_ticks(1, 999)) ≈ [1, 10, 100]
+        @test first(log_ticks(0.5, 500)) ≈ [1, 10, 100]
+        for high in (40, 60, 99, 150, 400, 700, 999), low in (0.7, 1, 1.6)
+            @test 2 <= length(first(log_ticks(low, high))) <= 8
+        end
 
         # powers of ten outside the range of short decimals
         positions, labels = log_ticks(1.0e-8, 1.0e-2)
@@ -719,9 +797,8 @@ end
 
         # 10⁰ and 10¹ read 1 and 10 on an axis of powers as well
         positions, labels = log_ticks(1.0e-3, 1.0e6)
-        @test all(p -> 1.0e-3 <= p <= 1.0e6, positions)
-        @test length(positions) <= 7
-        @test "1" in flat.(labels) || "10" in flat.(labels)
+        @test positions ≈ 10.0 .^ (-2:2:6)
+        @test flat.(labels) == ["10^{−2}", "1", "10^{2}", "10^{4}", "10^{6}"]
         @test all(l -> !occursin(r"10\^\{[01]\}", l), flat.(labels))
 
         # wide ranges are thinned to at most seven labels, evenly in the exponent
@@ -732,13 +809,23 @@ end
         positions, labels = log_ticks(1.0e-4, 1.0e3)
         @test positions ≈ [1.0e-4, 1.0e-2, 1, 100]
         @test flat.(labels) == ["10^{−4}", "10^{−2}", "1", "10^{2}"]
+        @test length(first(log_ticks(1.0e-30, 1.0e30))) <= 7
 
-        # plain decimals hold from 10⁻³ to 10⁴ and end there
+        # plain decimals hold from 10⁻³ to 10⁴ and over four decades at most
         @test last(log_ticks(1.0e-3, 1)) == ["0.001", "0.01", "0.1", "1"]
+        @test last(log_ticks(1.0e-3, 10)) == ["0.001", "0.01", "0.1", "1", "10"]
         @test last(log_ticks(10, 1.0e4)) == ["10", "100", "1000", "10000"]
+        @test last(log_ticks(1, 1.0e4)) == ["1", "10", "100", "1000", "10000"]
         @test last(log_ticks(1, 5000)) == ["1", "10", "100", "1000"]
         @test flat.(last(log_ticks(10, 1.0e5))) ==
               ["10", "10^{2}", "10^{3}", "10^{4}", "10^{5}"]
+        # five decades inside the window are written as powers; 10⁻¹ keeps its exponent
+        # on an axis of decades
+        @test flat.(last(log_ticks(1.0e-3, 100))) ==
+              ["10^{−3}", "10^{−2}", "10^{−1}", "1", "10", "10^{2}"]
+        @test flat.(last(log_ticks(0.1, 1.0e4))) ==
+              ["10^{−1}", "1", "10", "10^{2}", "10^{3}", "10^{4}"]
+        @test flat.(last(log_ticks(1.0e-3, 1.0e4))) == ["10^{−2}", "1", "10^{2}", "10^{4}"]
         @test flat.(last(log_ticks(1.0e-4, 1))) ==
               ["10^{−4}", "10^{−3}", "10^{−2}", "10^{−1}", "1"]
 
@@ -746,6 +833,27 @@ end
         @test positions ≈ [2.0e-6, 5.0e-6, 1.0e-5, 2.0e-5, 5.0e-5]
         @test flat.(labels) ==
               ["2×10^{−6}", "5×10^{−6}", "10^{−5}", "2×10^{−5}", "5×10^{−5}"]
+
+        # one style on request, for the sibling figures of a set
+        @test flat.(last(log_ticks(0.01, 100; style = :power))) ==
+              ["10^{−2}", "10^{−1}", "1", "10", "10^{2}"]
+        @test last(log_ticks(1.0e-3, 100; style = :plain)) ==
+              ["0.001", "0.01", "0.1", "1", "10", "100"]
+        @test last(log_ticks(2.0e-6, 6.0e-5; style = :plain)) ==
+              ["0.000002", "0.000005", "0.00001", "0.00002", "0.00005"]
+        @test last(log_ticks(1.0e-6, 1.0e-4; style = :plain)) ==
+              ["0.000001", "0.00001", "0.0001"]
+        @test last(log_ticks(1, 50; style = :power)) == ["1", "2", "5", "10", "20", "50"]
+        @test last(log_ticks(0.01, 100; style = :auto)) == last(log_ticks(0.01, 100))
+        # beside 0.2 and 0.5 the decade 10⁻¹ is written out as well
+        positions, labels = log_ticks(0.05, 5; style = :power)
+        @test positions ≈ [0.05, 0.1, 0.2, 0.5, 1, 2, 5]
+        @test flat.(labels) == ["5×10^{−2}", "0.1", "0.2", "0.5", "1", "2", "5"]
+        @test flat.(last(log_ticks(0.02, 0.5; style = :power))) ==
+              ["2×10^{−2}", "5×10^{−2}", "0.1", "0.2", "0.5"]
+        for style in (:decimal, :powers, :none)
+            @test_throws ArgumentError log_ticks(1, 100; style)
+        end
 
         # a range that the 1–2–5 ladder misses still gets ticks, all of them inside
         positions, labels = log_ticks(3, 4)
@@ -761,6 +869,18 @@ end
         @test length(positions) >= 2
         @test all(p -> 3.0e-7 <= p <= 4.0e-7, positions)
         @test all(l -> endswith(l, "×10^{−7}"), flat.(labels))
+        # and takes the style asked for; a factor of 10⁻¹, 10⁰ or 10¹ is never shown
+        @test parse.(Float64, last(log_ticks(3.0e-7, 4.0e-7; style = :plain))) ≈
+              first(log_ticks(3.0e-7, 4.0e-7))
+        @test all(
+            l -> endswith(l, "×10^{2}"),
+            flat.(last(log_ticks(300, 400; style = :power))),
+        )
+        for (low, high) in ((3, 4), (30, 40), (0.3, 0.4))
+            positions, labels = log_ticks(low, high; style = :power)
+            @test all(l -> l isa String, labels)
+            @test parse.(Float64, labels) ≈ positions rtol = 1.0e-12
+        end
 
         # linear ticks are labelled to their last digit, every label once
         for (low, high) in
@@ -785,16 +905,8 @@ end
             @test all(p -> isapprox(log10(p), round(log10(p)); atol = 1.0e-9), positions)
         end
 
-        # never more than seven labels: a long ladder gives up its 2× values
-        @test first(log_ticks(1, 999)) ≈ [1, 5, 10, 50, 100, 500]
-        @test first(log_ticks(1, 300)) ≈ [1, 5, 10, 50, 100]
-        @test first(log_ticks(1, 150)) ≈ [1, 2, 5, 10, 20, 50, 100]
-        for high in (40, 60, 150, 400, 700, 999), low in (0.7, 1, 1.6)
-            @test 2 <= length(first(log_ticks(low, high))) <= 7
-        end
-
         for (low, high) in
-            ((0.01, 100), (1, 50), (1.0e-8, 1.0e-2), (2.0e-6, 6.0e-5), (3, 4))
+            ((0.01, 100), (1, 50), (1.0e-8, 1.0e-2), (2.0e-6, 6.0e-5), (3, 4), (1.5, 900))
             positions, labels = log_ticks(low, high)
             @test length(positions) == length(labels)
             @test issorted(positions)

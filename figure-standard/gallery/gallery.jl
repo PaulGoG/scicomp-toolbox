@@ -2,8 +2,8 @@
     Gallery
 
 Gallery of the `FigureStandard` package: seven figures, one per composition type of the
-standard layout, drawn from synthetic data under `theme_standard` and exported
-at the printed width of their column. The registry is [`FIGURES`](@ref), the command line
+standard layout, drawn from synthetic data under `theme_standard` and exported at the
+printed width of the configuration. The registry is [`FIGURES`](@ref), the command line
 [`main`](@ref).
 """
 module Gallery
@@ -17,8 +17,8 @@ using TOML: TOML
 using Printf: @sprintf
 using Statistics: mean, std
 
-# palette of Wong (2011), doi:10.1038/nmeth.1618, by name; one colour per quantity
-const BLUE, ORANGE, GREEN, PURPLE, SKY, VERMILLION, YELLOW = Makie.wong_colors()
+# colours of the series palette of FigureStandard by name; one colour per quantity
+const BLUE, ORANGE, GREEN, PURPLE, SKY, VERMILLION, YELLOW, GREY = FigureStandard.PALETTE
 
 # muted annotations and guide lines
 const MUTED = :grey40
@@ -26,25 +26,20 @@ const MUTED = :grey40
 # opacity of the raw series beneath their smoothed versions
 const RAW_ALPHA = 0.45
 
-# largest font size [canvas units] the figures are drawn and inspected for
-const MAX_FONTSIZE = 34.0
-
 const FORMATS = ("pdf", "png", "svg")
 const TABLES = ("print", "data", "output")
 
 # --- settings --------------------------------------------------------------------------
 
 """
-    Settings(single_mm, double_mm, min_font_pt, dpi, seed, format)
+    Settings(width_mm, dpi, seed, format)
 
-Validated configuration of the gallery: single- and double-column widths [mm], smallest
-text of the theme at the printed size [pt], resolution of a PNG at the printed width
-[dpi], seed of the synthetic data, and export format (`"pdf"`, `"png"` or `"svg"`).
+Validated configuration of the gallery: printed width of every figure [mm], resolution
+of a PNG at the printed width [dpi], seed of the synthetic data, and export format
+(`"pdf"`, `"png"` or `"svg"`).
 """
 struct Settings
-    single_mm::Float64
-    double_mm::Float64
-    min_font_pt::Float64
+    width_mm::Float64
     dpi::Int
     seed::Int
     format::String
@@ -108,10 +103,8 @@ end
 Enforce the schema of the tables `[print]`, `[data]` and `[output]`: unknown tables and
 keys are rejected, numbers must lie within the bounds stated in `config.toml` and are
 never `Bool`, `dpi` and `seed` must be integers, `format` one of `"pdf"`, `"png"`,
-`"svg"`. Absent keys take the defaults of the shipped `config.toml`. Widths and text
-floor together must keep the font size of every figure within `MAX_FONTSIZE`
-([`check_font_sizes`](@ref)). Every failure is an `ArgumentError` naming the key as
-`[table].key` and the offending value.
+`"svg"`. Absent keys take the defaults of the shipped `config.toml`. Every failure is an
+`ArgumentError` naming the key as `[table].key` and the offending value.
 """
 function validate_settings(raw::AbstractDict)
     for key in keys(raw)
@@ -121,31 +114,17 @@ function validate_settings(raw::AbstractDict)
     print_table = section(raw, "print")
     data = section(raw, "data")
     output = section(raw, "output")
-    reject_unknown_keys(
-        print_table,
-        ("single_mm", "double_mm", "min_font_pt", "dpi"),
-        "print",
-    )
+    reject_unknown_keys(print_table, ("width_mm", "dpi"), "print")
     reject_unknown_keys(data, ("seed",), "data")
     reject_unknown_keys(output, ("format",), "output")
 
-    width(key, default) = bounded_real(
+    width_mm = bounded_real(
         print_table,
         "print",
-        key,
-        default,
+        "width_mm",
+        165.0,
         "in [40, 400]",
         x -> 40 <= x <= 400,
-    )
-    single_mm = width("single_mm", 86.0)
-    double_mm = width("double_mm", 178.0)
-    min_font_pt = bounded_real(
-        print_table,
-        "print",
-        "min_font_pt",
-        7.0,
-        "in (0, 24]",
-        x -> 0 < x <= 24,
     )
     dpi = bounded_integer(
         print_table,
@@ -163,33 +142,7 @@ function validate_settings(raw::AbstractDict)
             "got $(repr(format))",
         ),
     )
-    settings = Settings(single_mm, double_mm, min_font_pt, dpi, seed, String(format))
-    check_font_sizes(settings)
-    return settings
-end
-
-"""
-    check_font_sizes(settings::Settings)
-
-Throw an `ArgumentError` when a figure of [`FIGURES`](@ref) would need a font size above
-`MAX_FONTSIZE` canvas units to print its annotations at `settings.min_font_pt` in its
-column: the annotations and tick labels are placed for font sizes up to there.
-"""
-function check_font_sizes(settings::Settings)
-    for figure in FIGURES
-        fontsize = fontsize_of(figure, settings)
-        fontsize <= MAX_FONTSIZE && continue
-        key = figure.column == :single ? "single_mm" : "double_mm"
-        throw(
-            ArgumentError(
-                "[print].min_font_pt = $(settings.min_font_pt) at [print].$key = " *
-                "$(column_width(figure, settings)) asks for a font size of " *
-                "$(round(fontsize; digits = 1)) units in the figure '$(figure.name)'; " *
-                "the gallery is drawn for at most $MAX_FONTSIZE",
-            ),
-        )
-    end
-    return nothing
+    return Settings(width_mm, dpi, seed, String(format))
 end
 
 """
@@ -269,6 +222,26 @@ function quantity(name, symbol, unit)
     return rich(name, " ", rich(symbol; font = :italic), " [", unit, "]")
 end
 
+"""
+    marker_patch(sizes) -> Tuple{Float64, Float64}
+
+Legend patch of an entry that shows a marker alone: a square of 1.5 marker sizes. The
+wider patch of the theme is for a line sample.
+"""
+marker_patch(sizes) = (1.5 * sizes.marker, 1.5 * sizes.marker)
+
+"""
+    typographic_minus(text) -> typeof(text)
+
+`text`, a string or rich text, with every hyphen-minus replaced by the minus sign U+2212,
+through all levels of rich text.
+"""
+typographic_minus(text::AbstractString) = replace(text, "-" => "−")
+function typographic_minus(text::Makie.RichText)
+    children = map(typographic_minus, text.children)
+    return Makie.RichText(text.type, children...; text.attributes...)
+end
+
 "Rich text `name: f₀ = … Hz` in `color`, with the peak frequency `f0` [Hz]."
 function peak_text(name::AbstractString, f0::Real, color)
     return rich(
@@ -287,9 +260,9 @@ end
 
 Stacked dashboard over 48 h on a canvas of size `canvas`: temperatures of channels A and
 B [°C], raw and smoothed over 2 h, with the mean of each smoothed channel at the end of
-its line; pressure [hPa] with relative humidity [%] on a twin axis; samples lost per hour
-in a strip. A maintenance window from 18 h to 22 h spans the three panels. Lengths come
-from `sizes` (`standard_sizes`).
+its line; pressure anomaly [hPa] with relative humidity [%] on a twin axis; samples lost
+per hour in a strip. A maintenance window from 18 h to 22 h spans the three panels.
+Lengths come from `sizes` (`standard_sizes`).
 """
 function draw_time_series(rng, sizes, canvas)
     t = 0:0.1:48
@@ -300,7 +273,7 @@ function draw_time_series(rng, sizes, canvas)
     ε_h = randn(rng, n)
     temperature_a = @. 20 + 3 * sin(2π * t / 24) + 0.4 * ε_a
     temperature_b = @. 18 + 2 * sin(2π * (t - 3) / 24) + 0.4 * ε_b
-    pressure = @. 1013 + 4 * sin(2π * t / 12) + 0.5 * ε_p
+    anomaly = @. 4 * sin(2π * t / 12) + 0.5 * ε_p
     humidity = @. 55 - 10 * sin(2π * t / 24) + 1.5 * ε_h
     lost = floor.(Int, -2 .* log.(rand(rng, 48)))
     # half-width of the 2 h window in samples
@@ -317,7 +290,7 @@ function draw_time_series(rng, sizes, canvas)
     ax_t = Axis(fig[2, 1]; ylabel = quantity("Temperature", "T", "°C"), xticks)
     ax_p = Axis(
         fig[3, 1];
-        ylabel = quantity("Pressure", "p", "hPa"),
+        ylabel = quantity("Pressure anomaly", "Δp", "hPa"),
         ylabelcolor = GREEN,
         yticklabelcolor = GREEN,
         xticks,
@@ -381,9 +354,9 @@ function draw_time_series(rng, sizes, canvas)
         align = (:right, :center),
     )
 
-    lines!(ax_p, t, pressure; color = GREEN, linewidth = sizes.line)
+    lines!(ax_p, t, anomaly; color = GREEN, linewidth = sizes.line)
     lines!(ax_h, t, humidity; color = PURPLE, linewidth = sizes.line)
-    ylims!(ax_p, padded_extrema(pressure, 0.08)...)
+    ylims!(ax_p, padded_extrema(anomaly, 0.08)...)
     ylims!(ax_h, padded_extrema(humidity, 0.08)...)
 
     stairs!(
@@ -421,8 +394,7 @@ function draw_time_series(rng, sizes, canvas)
             [raw_element(ORANGE), smooth_element(ORANGE)],
         ],
         [["Raw", "Smoothed"], ["Raw", "Smoothed"]],
-        ["Channel A", "Channel B"];
-        titleposition = :left,
+        ["Channel A", "Channel B"],
     )
     rowsize!(fig.layout, 4, Auto(180 / 350))
     return fig
@@ -505,7 +477,7 @@ function draw_scaling(rng, sizes, canvas)
         C .* h_fit .^ p;
         color = BLUE,
         linestyle = :dash,
-        linewidth = sizes.line,
+        linewidth = sizes.fit,
     )
     scatter!(ax, h, ε; color = BLUE, marker = :circle, strokecolor = darker(BLUE))
     xlims!(ax, x_low, x_high)
@@ -536,7 +508,7 @@ function draw_scaling(rng, sizes, canvas)
                 strokewidth = sizes.stroke,
                 markersize = sizes.marker,
             ),
-            LineElement(; color = BLUE, linestyle = :dash, linewidth = sizes.line),
+            LineElement(; color = BLUE, linestyle = :dash, linewidth = sizes.fit),
         ],
         ["Error", @sprintf("Slope: %.2f ± %.2f", p, σ_p)],
     )
@@ -613,7 +585,7 @@ function draw_spectrum(rng, sizes, canvas)
             model;
             color = darker(c.color),
             linestyle = :dash,
-            linewidth = sizes.guide,
+            linewidth = sizes.fit,
         )
         lines!(ax_r, f, r; color = c.color, linewidth = 0.5 * sizes.line)
     end
@@ -645,13 +617,12 @@ function draw_spectrum(rng, sizes, canvas)
                 LineElement(;
                     color = darker(c.color),
                     linestyle = :dash,
-                    linewidth = sizes.guide,
+                    linewidth = sizes.fit,
                 ),
             ] for c in channels
         ],
         [["Data", "Fit"] for _ in channels],
-        [c.name for c in channels];
-        titleposition = :left,
+        [c.name for c in channels],
     )
     rowsize!(fig.layout, 4, Auto(180 / 600))
     return fig
@@ -660,16 +631,19 @@ end
 """
     draw_parameter_plane(rng, sizes, canvas) -> Figure
 
-Plane of two correlated offsets `δ₁`, `δ₂` (400 samples, standard deviation 1.2×10⁻⁴,
-dimensionless) on a canvas of size `canvas`, with a square prior bound at ±2.5×10⁻⁴:
-samples beyond it are clamped to the bound and classed prior-limited. Both axes carry
-the common factor 10⁻⁴ at their end; the class fractions stand beside the plane.
+Square plane of two correlated offsets `δ₁`, `δ₂` (400 samples, standard deviation
+1.2×10⁻⁴, dimensionless) over ±3.2×10⁻⁴ on both axes, with a square prior bound at
+±2.5×10⁻⁴: samples beyond it are clamped to the bound and classed prior-limited. The
+canvas is `canvas[1]` units wide and takes its height from the square panel. Both axes
+carry the common factor 10⁻⁴ at their end; the class fractions stand in the legend.
 """
 function draw_parameter_plane(rng, sizes, canvas)
     n_samples = 400
     ε₁ = randn(rng, n_samples)
     ε₂ = randn(rng, n_samples)
     bound = 2.5e-4
+    # the limits lie beyond the last tick, whose label would otherwise stand beside the
+    # common factor at the end of the axis
     limit = 3.2e-4
     δ₁ = 1.2e-4 .* ε₁
     δ₂ = 1.2e-4 .* (0.5 .* ε₁ .+ 0.87 .* ε₂)
@@ -677,12 +651,14 @@ function draw_parameter_plane(rng, sizes, canvas)
     interior = .!limited
     δ₁ = clamp.(δ₁, -bound, bound)
     δ₂ = clamp.(δ₂, -bound, bound)
+    interior_percent = round(Int, 100 * count(interior) / n_samples)
+    limited_percent = round(Int, 100 * count(limited) / n_samples)
     n = axis_multiplier(-limit, limit)
     fs = sizes.fontsize
     # a dense cloud takes smaller markers
     markersize = 0.7 * sizes.marker
     # commensurate quantities: the same tick spacing on both axes
-    ticks = -6.0e-4:2.0e-4:6.0e-4
+    ticks = -3.0e-4:1.0e-4:3.0e-4
 
     fig = Figure(size = canvas)
     ax = Axis(
@@ -704,7 +680,11 @@ function draw_parameter_plane(rng, sizes, canvas)
     Legend(
         fig[1, 1],
         [marker_element(BLUE, :circle), marker_element(VERMILLION, :rect)],
-        ["Interior", "Prior-limited"],
+        [
+            @sprintf("Interior: %d %%", interior_percent),
+            @sprintf("Prior-limited: %d %%", limited_percent),
+        ];
+        patchsize = marker_patch(sizes),
     )
     Label(
         fig[2, 1, Top()],
@@ -720,13 +700,7 @@ function draw_parameter_plane(rng, sizes, canvas)
         halign = :right,
         valign = :bottom,
     )
-    # Equal scales on both axes without an unused part of the canvas: the y-range is
-    # given, and the x-range follows from the shape the layout has given the axis. The
-    # regions beside the prior bound hold the annotations.
-    ylims!(ax, -limit, limit)
-    width, height = ax.scene.viewport[].widths
-    half_width = limit * width / height
-    xlims!(ax, -half_width, half_width)
+    limits!(ax, -limit, limit, -limit, limit)
 
     lines!(
         ax,
@@ -736,14 +710,15 @@ function draw_parameter_plane(rng, sizes, canvas)
         linestyle = :dash,
         linewidth = sizes.guide,
     )
+    # above the upper-left corner of the bound
     text!(
         ax,
         -bound,
         bound;
         text = "Prior bound",
         color = MUTED,
-        align = (:right, :top),
-        offset = (-0.4 * fs, 0),
+        align = (:left, :bottom),
+        offset = (0, 0.25 * fs),
     )
     scatter!(
         ax,
@@ -764,23 +739,9 @@ function draw_parameter_plane(rng, sizes, canvas)
         strokecolor = darker(VERMILLION),
     )
 
-    interior_percent = round(Int, 100 * count(interior) / n_samples)
-    limited_percent = round(Int, 100 * count(limited) / n_samples)
-    notes = (
-        (@sprintf("%d %% interior", interior_percent), BLUE),
-        (@sprintf("%d %% prior-limited", limited_percent), VERMILLION),
-    )
-    for (line, (text, color)) in enumerate(notes)
-        text!(
-            ax,
-            half_width,
-            limit;
-            text,
-            color,
-            align = (:right, :top),
-            offset = (-0.4 * fs, -0.4 * fs - (line - 1) * 1.2 * sizes.annotation),
-        )
-    end
+    # the plane is square: the axis, in row 2, is as high as it is wide
+    width = ax.scene.viewport[].widths[1]
+    size_to_panels!(fig, 2 => width)
     return fig
 end
 
@@ -866,7 +827,7 @@ function draw_state_chart(rng, sizes, canvas)
         [state_elements, discipline_elements],
         [states, disciplines],
         ["State", "Discipline"];
-        titleposition = :left,
+        patchsize = marker_patch(sizes),
     )
     return fig
 end
@@ -875,12 +836,12 @@ end
     draw_field(rng, sizes, canvas) -> Figure
 
 Heat map of the potential φ [V] of two opposite line charges at x = ±0.8 m on a grid of
-161 × 161 points over [−2, 2] m², on a canvas of size `canvas`, with equipotential
-contours and a circular trajectory of radius 1.2 m from 0.25π to 1.75π, its start
-marked. `rng` is not used: the field is deterministic.
+241 × 161 points over [−3, 3] × [−2, 2] m, with equipotential contours and a circular
+trajectory of radius 1.2 m from 0.25π to 1.75π, its start marked. The scales of both
+axes are equal: the canvas is `canvas[1]` units wide and takes its height from the
+panel. `rng` is not used: the field is deterministic.
 """
 function draw_field(rng, sizes, canvas)
-    half_height = 2.0
     half_separation = 0.8
     core = 0.05
     function potential(x, y)
@@ -907,15 +868,10 @@ function draw_field(rng, sizes, canvas)
         limits = (-φ_max, φ_max),
         label = L"Potential $\varphi$ [V]",
     )
-    # Equal scales on both axes without an unused part of the canvas: the y-range is
-    # given, and the x-range follows from the shape the layout has given the axis.
-    ylims!(ax, -half_height, half_height)
-    width, height = ax.scene.viewport[].widths
-    half_width = half_height * width / height
-    xlims!(ax, -half_width, half_width)
+    limits!(ax, -3, 3, -2, 2)
 
-    y = range(-half_height, half_height; length = 161)
-    x = range(-half_width, half_width; length = round(Int, 160 * width / height) + 1)
+    x = range(-3, 3; length = 241)
+    y = range(-2, 2; length = 161)
     φ = [potential(xi, yj) for xi in x, yj in y]
     heatmap!(ax, x, y, φ; colormap = :viridis, colorrange = (-φ_max, φ_max))
     contour!(
@@ -946,6 +902,9 @@ function draw_field(rng, sizes, canvas)
         align = (:left, :bottom),
         offset = (0.4 * fs, 0.4 * fs),
     )
+    # equal scales: six units of x by four of y; axis and colour bar are in row 1
+    width = ax.scene.viewport[].widths[1]
+    size_to_panels!(fig, 1 => width * 4 / 6)
     return fig
 end
 
@@ -954,7 +913,8 @@ end
 
 Corner plot of 4000 posterior samples of three correlated parameters, chirp mass 𝓜
 [M☉], mass ratio q and effective spin χ_eff (both dimensionless), with the injected
-values marked, on a canvas of size `canvas`. PairPlots defaults otherwise.
+values marked, on a canvas of size `canvas`. The layers are the defaults of PairPlots;
+the minus signs of the marginal titles are set as U+2212.
 """
 function draw_corner(rng, sizes, canvas)
     n_samples = 4000
@@ -986,6 +946,12 @@ function draw_corner(rng, sizes, canvas)
         ),
         axis,
     )
+    # PairPlots writes the lower limit in the title of a marginal with a hyphen-minus
+    for block in fig.content
+        block isa Axis || continue
+        title = block.title[]
+        title isa Makie.RichText && (block.title = typographic_minus(title))
+    end
     # the legend takes the free triangle above the diagonal
     Legend(
         fig[1, 1],
@@ -1002,17 +968,16 @@ end
 # --- registry --------------------------------------------------------------------------
 
 """
-    GalleryFigure(name, description, column, canvas, draw)
+    GalleryFigure(name, description, canvas, draw)
 
 One figure of the gallery: its name (file stem and name on the command line), its
-composition type in one line, the column whose width it is printed at (`:single` or
-`:double`), its canvas in canvas units, and `draw(rng, sizes) -> Figure`, called under
-the theme.
+composition type in one line, the canvas it is drawn on in canvas units, and
+`draw(rng, sizes) -> Figure`, called under the theme. A figure with equal scales on both
+axes keeps the width of its canvas and takes its height from the panel.
 """
 struct GalleryFigure
     name::String
     description::String
-    column::Symbol
     canvas::Tuple{Int, Int}
     draw::Function
 end
@@ -1021,14 +986,11 @@ end
 function gallery_figure(
     name::AbstractString,
     description::AbstractString,
-    column::Symbol,
     canvas::Tuple{Int, Int},
     draw_canvas::Function,
 )
-    column in (:single, :double) ||
-        throw(ArgumentError("column must be :single or :double, got $(repr(column))"))
     draw = (rng, sizes) -> draw_canvas(rng, sizes, canvas)
-    return GalleryFigure(String(name), String(description), column, canvas, draw)
+    return GalleryFigure(String(name), String(description), canvas, draw)
 end
 
 """
@@ -1041,43 +1003,37 @@ const FIGURES = GalleryFigure[
     gallery_figure(
         "time-series",
         "Time series, stacked dashboard",
-        :double,
         canvas_size(; panels = 2, strips = 1, wide = true),
         draw_time_series,
     ),
     gallery_figure(
         "scaling",
         "Log–log scaling with theory",
-        :single,
         canvas_size(; strips = 1),
         draw_scaling,
     ),
     gallery_figure(
         "spectrum",
         "Spectra and residuals, families of curves",
-        :single,
         canvas_size(; strips = 1),
         draw_spectrum,
     ),
     gallery_figure(
         "parameter-plane",
         "Two-dimensional parameter plane",
-        :single,
         canvas_size(),
         draw_parameter_plane,
     ),
     gallery_figure(
         "state-chart",
         "Categorical state chart",
-        :double,
         canvas_size(; wide = true),
         draw_state_chart,
     ),
-    gallery_figure("field", "Heat map of a field", :single, canvas_size(), draw_field),
+    gallery_figure("field", "Heat map of a field", canvas_size(), draw_field),
     gallery_figure(
         "corner",
         "Posterior corner plot",
-        :double,
         (first(canvas_size()), first(canvas_size())),
         draw_corner,
     ),
@@ -1086,45 +1042,47 @@ const FIGURES = GalleryFigure[
 # --- rendering -------------------------------------------------------------------------
 
 """
-    column_width(figure::GalleryFigure, settings::Settings) -> Float64
-
-Printed width [mm] of `figure`: the single- or double-column width of `settings`.
-"""
-column_width(figure::GalleryFigure, settings::Settings) =
-    figure.column == :single ? settings.single_mm : settings.double_mm
-
-"""
-    fontsize_of(figure::GalleryFigure, settings::Settings) -> Float64
-
-Font size [canvas units] at which the smallest text of the theme prints at
-`settings.min_font_pt` when the canvas of `figure` is exported at its column width:
-`legible_fontsize` of that width for the canvas width of `figure`.
-"""
-function fontsize_of(figure::GalleryFigure, settings::Settings)
-    return legible_fontsize(
-        column_width(figure, settings);
-        canvas_width = figure.canvas[1],
-        min_font_pt = settings.min_font_pt,
-    )
-end
-
-"""
     render(figure::GalleryFigure, settings::Settings, out_dir::AbstractString) -> String
 
 Draw `figure` from a `StableRNG` seeded with `settings.seed` under `theme_standard` at
-[`fontsize_of`](@ref)`(figure, settings)`, and export it with `save_figure` to
-`out_dir/<name>.<format>` at its column width [mm] and `settings.dpi`. An existing file
-is kept as a numbered backup. The active theme is left as it was. Returns the path.
+the base font size, and export it with `save_figure` to `out_dir/<name>.<format>` at the
+printed width `settings.width_mm` [mm] and `settings.dpi`. An existing file is kept as a
+numbered backup. The active theme is left as it was. Returns the path.
 """
 function render(figure::GalleryFigure, settings::Settings, out_dir::AbstractString)
     rng = StableRNG(settings.seed)
-    fontsize = fontsize_of(figure, settings)
-    sizes = standard_sizes(; fontsize)
-    width_mm = column_width(figure, settings)
     path = joinpath(out_dir, figure.name * "." * settings.format)
-    with_theme(theme_standard(; fontsize)) do
-        fig = figure.draw(rng, sizes)
-        save_figure(path, fig; width_mm, dpi = settings.dpi)
+    with_theme(theme_standard()) do
+        fig = figure.draw(rng, standard_sizes())
+        save_figure(path, fig; width_mm = settings.width_mm, dpi = settings.dpi)
+    end
+    return path
+end
+
+"""
+    render_page_image(figure::GalleryFigure, settings::Settings, out_dir::AbstractString;
+                      width_px::Integer) -> String
+
+Draw `figure` as [`render`](@ref) does and write it as a PNG `width_px` pixels wide to
+`out_dir/<name>.png`, for the documentation page. `out_dir` is created when missing and
+an existing file is replaced, without backup: the images of the documentation are under
+version control. The active theme is left as it was. Returns the path.
+
+Throws `ArgumentError` unless `width_px >= 1`.
+"""
+function render_page_image(
+    figure::GalleryFigure,
+    settings::Settings,
+    out_dir::AbstractString;
+    width_px::Integer,
+)
+    width_px >= 1 || throw(ArgumentError("width_px must be at least 1, got $width_px"))
+    rng = StableRNG(settings.seed)
+    path = joinpath(out_dir, figure.name * ".png")
+    mkpath(out_dir)
+    with_theme(theme_standard()) do
+        fig = figure.draw(rng, standard_sizes())
+        Makie.save(path, fig; px_per_unit = width_px / size(fig.scene)[1])
     end
     return path
 end
@@ -1137,7 +1095,8 @@ function usage(io::IO = stdout)
         io,
         """
         figure-standard — gallery of the FigureStandard package: one figure per
-        composition type of the standard layout, from synthetic data
+        composition type of the standard layout, from synthetic data, exported at one
+        printed width
 
         Usage:
           julia run.jl figure-standard --out-dir DIR [--format pdf|png|svg] [--only NAME]...
@@ -1149,22 +1108,21 @@ function usage(io::IO = stdout)
           --format FORMAT   pdf, png or svg (default: [output].format)
           --only NAME       render the figure NAME only; may be repeated (see --list)
           --config PATH     configuration file (default: config.toml next to the tool)
-          --list            list the figures: name, column, canvas, composition type
+          --list            list the figures: name, canvas, composition type
           -h, --help
         """,
     )
     return nothing
 end
 
-"Print one line per figure to `io`: name, column, canvas and composition type."
+"Print one line per figure to `io`: name, canvas and composition type."
 function print_list(io::IO = stdout)
     for figure in FIGURES
         println(
             io,
             @sprintf(
-                "%-16s %-6s %4d × %-4d  %s",
+                "%-16s %4d × %-4d  %s",
                 figure.name,
-                String(figure.column),
                 figure.canvas[1],
                 figure.canvas[2],
                 figure.description
@@ -1191,8 +1149,8 @@ end
 
 Parse the command line and render the selected figures into `--out-dir`, which is
 created when missing (a relative path resolves against the working directory). Prints
-one line per figure to `io`: name, canvas, font size [canvas units], printed width [mm]
-and path. `--list` and `--help` print and render nothing. Returns 0. An unknown option,
+one line per figure to `io`: name, printed width [mm] and path. `--list` and `--help`
+print and render nothing. Returns 0. An unknown option,
 a missing value, a missing `--out-dir`, an invalid format or an unknown figure name is
 an `ArgumentError`.
 """
@@ -1242,31 +1200,13 @@ function main(
     selected = select_figures(only)
     settings = load_settings(config_path)
     if format !== nothing
-        settings = Settings(
-            settings.single_mm,
-            settings.double_mm,
-            settings.min_font_pt,
-            settings.dpi,
-            settings.seed,
-            format,
-        )
+        settings = Settings(settings.width_mm, settings.dpi, settings.seed, format)
     end
     directory = abspath(out_dir)
     mkpath(directory)
     for figure in selected
         path = render(figure, settings, directory)
-        println(
-            io,
-            @sprintf(
-                "%-16s %4d × %-4d  font %5.1f  %5.1f mm  %s",
-                figure.name,
-                figure.canvas[1],
-                figure.canvas[2],
-                fontsize_of(figure, settings),
-                column_width(figure, settings),
-                path
-            ),
-        )
+        println(io, @sprintf("%-16s %5.1f mm  %s", figure.name, settings.width_mm, path))
     end
     return 0
 end

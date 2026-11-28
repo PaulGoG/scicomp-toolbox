@@ -90,65 +90,90 @@ function power_label(value::Real; plain::Bool = false)
 end
 
 """
-    log_ticks(low::Real, high::Real) -> Tuple{Vector{Float64}, Vector{Any}}
+    log_ticks(low::Real, high::Real; style::Symbol = :auto)
+        -> Tuple{Vector{Float64}, Vector{Any}}
 
 Tick positions, ascending, and labels of a logarithmic axis holding `[low, high]`, in
-the form `Axis(...; xticks = log_ticks(low, high))` takes. A range of three decades or
-more is ticked at its decades, thinned evenly in the exponent to at most seven. A
-shorter range is ticked at 1, 2 and 5 times its decades, without the 2× values when
-there would be more than seven ticks. When fewer than two of those fall inside, the
-ticks are linear (Wilkinson's algorithm, three to about five of them) and their labels
-carry as many digits as tell them apart, with a common power of ten outside the range of
-plain decimals. The labels keep one style for the whole axis: plain decimals while every
-tick lies within `[10⁻³, 10⁴]`, [`power_label`](@ref) otherwise.
+the form `Axis(...; xticks = log_ticks(low, high))` takes. With three or more decades
+inside the range, the ticks are its decades, thinned evenly in the exponent to at most
+seven. With at most two, they are 1, 2 and 5 times the decades, at most eight ticks.
+When fewer than two of those fall inside, the ticks are linear (Wilkinson's algorithm,
+three to about five of them) and their labels carry as many digits as tell them apart,
+with a common power of ten unless that factor would be 10⁻¹, 10⁰ or 10¹.
 
-Throws `ArgumentError` unless `low` and `high` are finite with `0 < low < high`.
+The labels keep one style for the whole axis. Under `style = :auto` they are plain
+decimals when every tick lies within `[10⁻³, 10⁴]` and the ticks span at most four
+decades, and [`power_label`](@ref) otherwise; `style = :plain` or `:power` fixes the
+style, for the sibling figures of a set. On an axis of powers that carries a 2× or 5×
+value, the decade 10⁻¹ is written `0.1`, like its neighbours `0.2` and `0.5`; on an axis
+of decades alone it stays 10⁻¹.
+
+Throws `ArgumentError` unless `low` and `high` are finite with `0 < low < high`, and for
+a `style` other than `:auto`, `:plain` and `:power`.
 
 # Example
 ```julia
-log_ticks(0.01, 100)  # 0.01, 0.1, 1, 10, 100
-log_ticks(1, 50)      # 1, 2, 5, 10, 20, 50
-log_ticks(1e-2, 1e6)  # 10⁻², 1, 10², 10⁴, 10⁶
+log_ticks(0.01, 100)                  # 0.01, 0.1, 1, 10, 100
+log_ticks(1, 50)                      # 1, 2, 5, 10, 20, 50
+log_ticks(1e-2, 1e6)                  # 10⁻², 1, 10², 10⁴, 10⁶
+log_ticks(0.01, 100; style = :power)  # 10⁻², 10⁻¹, 1, 10, 10²
 ```
 """
-function log_ticks(low::Real, high::Real)
+function log_ticks(low::Real, high::Real; style::Symbol = :auto)
     (isfinite(low) && isfinite(high) && 0 < low < high) ||
         throw(ArgumentError("need finite 0 < low < high, got low = $low, high = $high"))
+    style in (:auto, :plain, :power) || throw(
+        ArgumentError("style must be one of :auto, :plain, :power, got $(repr(style))"),
+    )
     lo = Float64(low)
     hi = Float64(high)
     inside(v) = lo * (1 - TICK_TOLERANCE) <= v <= hi * (1 + TICK_TOLERANCE)
     in_plain_window(v) = 1.0e-3 * (1 - TICK_TOLERANCE) <= v <= 1.0e4 * (1 + TICK_TOLERANCE)
-    positions = Float64[]
-    # the tolerance keeps a range of exactly three decades on this side whatever the
-    # last bit of its logarithms
-    if log10(hi) - log10(lo) >= 3 - TICK_TOLERANCE
-        first_decade = ceil(Int, log10(lo) - TICK_TOLERANCE)
-        last_decade = floor(Int, log10(hi) + TICK_TOLERANCE)
-        exponents = first_decade:last_decade
-        step = max(1, ceil(Int, length(exponents) / 7))
-        for k in exponents
-            mod(k, step) == 0 && push!(positions, 10.0^k)
+    function plain_style(positions)
+        style == :plain && return true
+        (style == :auto && !isempty(positions)) || return false
+        all(in_plain_window, positions) || return false
+        return log10(maximum(positions) / minimum(positions)) <= 4 + TICK_TOLERANCE
+    end
+    # the scan covers every decade within the tolerance of either end, whatever the
+    # last bit of the logarithms; `inside` decides
+    scan = floor(Int, log10(lo) - TICK_TOLERANCE):ceil(Int, log10(hi) + TICK_TOLERANCE)
+    decades = Int[k for k in scan if inside(10.0^k)]
+    # value, mantissa and exponent of every tick
+    ticks = Tuple{Float64, Float64, Int}[]
+    if length(decades) >= 3
+        step = max(1, ceil(Int, length(decades) / 7))
+        for k in decades
+            mod(k, step) == 0 && push!(ticks, (10.0^k, 1.0, k))
         end
     else
-        ladder = Tuple{Float64, Float64}[]
         for k in floor(Int, log10(lo)):ceil(Int, log10(hi)), mantissa in (1.0, 2.0, 5.0)
             v = mantissa * 10.0^k
-            inside(v) && push!(ladder, (v, mantissa))
+            inside(v) && push!(ticks, (v, mantissa, k))
         end
-        # at most seven labels here as well: a longer ladder gives up its 2× values
-        length(ladder) > 7 && filter!(entry -> last(entry) != 2.0, ladder)
-        positions = Float64[first(entry) for entry in ladder]
-        if length(positions) < 2
+        if length(ticks) < 2
             # binary noise of the linear ticks, such as 1.2000000000000002, is dropped
             linear = Makie.get_tickvalues(Makie.WilkinsonTicks(5; k_min = 3), lo, hi)
             positions = Float64[round(v; sigdigits = 12) for v in linear]
             sort!(filter!(inside, positions))
-            return (positions, linear_labels(positions, all(in_plain_window, positions)))
+            return (positions, linear_labels(positions, plain_style(positions)))
         end
     end
-    sort!(positions)
-    plain = all(in_plain_window, positions)
-    labels = Any[power_label(v; plain) for v in positions]
+    sort!(ticks; by = first)
+    positions = Float64[first(tick) for tick in ticks]
+    plain = plain_style(positions)
+    # beside 0.2 and 0.5 the decade 10⁻¹ reads 0.1 as well
+    intermediates = any(tick -> tick[2] != 1.0, ticks)
+    labels = Any[]
+    for (v, mantissa, k) in ticks
+        if plain
+            push!(labels, power_label(v; plain = true))
+        elseif intermediates && mantissa == 1.0 && k == -1
+            push!(labels, "0.1")
+        else
+            push!(labels, power_label(v))
+        end
+    end
     return (positions, labels)
 end
 
@@ -232,11 +257,13 @@ end
 
 Labels of linear ticks on a logarithmic axis, with as many decimals as tell the ticks
 apart: plain decimals when `plain`, otherwise mantissas of the power of ten of the
-largest tick, `m×10ⁿ`.
+largest tick, `m×10ⁿ`. A power of ten of 10⁻¹, 10⁰ or 10¹ gives plain decimals as well,
+so that such a factor is never shown.
 """
 function linear_labels(positions::Vector{Float64}, plain::Bool)
-    (plain || isempty(positions)) && return Any[scaled_labels(positions, 1.0)...]
+    isempty(positions) && return Any[]
     k = last(decompose(maximum(positions)))
+    (plain || k in (-1, 0, 1)) && return Any[scaled_labels(positions, 1.0)...]
     exponent = minus_sign(string(k))
     labels = Any[]
     for mantissa in scaled_labels(positions, 10.0^k)

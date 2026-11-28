@@ -81,25 +81,28 @@ end
 
 """
     legible_fontsize(width_mm::Real; canvas_width::Real = 900, min_font_pt::Real = 7.0,
-                     smallest::Real = 0.8) -> Float64
+                     smallest::Real = 21 / 26) -> Float64
 
 Font size in canvas units at which text drawn at `smallest` times the font size prints
 at `min_font_pt` points when a canvas `canvas_width` units wide is exported `width_mm`
 millimetres wide; never below the base size 26:
 `max(26, min_font_pt / smallest * canvas_width / (width_mm / 25.4 * 72))`.
 
-The default `smallest = 0.8` is the size of the annotations of
-[`theme_standard`](@ref), its smallest text. Exponents and subscripts are drawn smaller
-still, at about two thirds of the text they belong to (0.66 in Makie's rich text, 0.7 in
-its LaTeX strings): with the default they print at about `0.66 * min_font_pt`. A floor
-that is to hold for them as well takes `smallest = 0.8 * 0.66`.
+The layout itself is not changed for a narrow print: a figure exported at a smaller
+width is the same picture, smaller. This function is for a journal that states a
+smallest type size. The default `smallest = 21 / 26` is the size of the annotations of
+[`theme_standard`](@ref), its smallest text, 21 units at the base size. Exponents and
+subscripts are drawn smaller still, at about two thirds of the text they belong to (0.66
+in Makie's rich text, 0.7 in its LaTeX strings): with the default they print at about
+`0.66 * min_font_pt`. A floor that is to hold for them as well takes a `smallest` of
+about two thirds of the default, such as `0.8 * 0.66`.
 
 Throws `ArgumentError` when an argument is not positive and finite, or when `smallest`
 exceeds 1.
 
 # Example
 ```julia
-legible_fontsize(86)   # 32.3: a single column needs a larger font
+legible_fontsize(86)   # 32.0
 legible_fontsize(178)  # 26.0
 legible_fontsize(86; smallest = 0.8 * 0.66)  # 48.9: exponents at 7 pt as well
 ```
@@ -191,13 +194,14 @@ function set_png_width!(path::AbstractString, width_mm::Real)
 end
 
 """
-    save_figure(path::AbstractString, fig::Figure; width_mm::Real, dpi::Real = 300,
-                backup::Bool = true) -> String
+    save_figure(path::AbstractString, fig::Figure; width_mm::Real = PRINT_WIDTH_MM,
+                dpi::Real = 300, backup::Bool = true) -> String
 
-Export `fig` to `path` so that it is `width_mm` millimetres wide in print, and return
-`path`. The format follows the extension: `.pdf`, `.svg` and `.eps` are written at
-[`pt_per_unit`](@ref)`(fig, width_mm)`, `.png` at [`px_per_unit`](@ref)`(fig, width_mm;
-dpi)`, which carries at least four pixels per unit, `max(4, …)`, and so may exceed `dpi`.
+Export `fig` to `path` so that it is `width_mm` millimetres wide in print, by default
+[`PRINT_WIDTH_MM`](@ref), 165 mm, and return `path`. The format follows the extension:
+`.pdf`, `.svg` and `.eps` are written at [`pt_per_unit`](@ref)`(fig, width_mm)`, `.png`
+at [`px_per_unit`](@ref)`(fig, width_mm; dpi)`, which carries at least four pixels per
+unit, `max(4, …)`, and so may exceed `dpi`.
 Cairo sizes a page in whole points, so the exported width lies within half a point
 (0.18 mm) of `width_mm`. A PNG states its printed width in its pHYs chunk.
 
@@ -216,6 +220,7 @@ exists and is not a file.
 # Example
 ```julia
 using CairoMakie
+save_figure("decay.pdf", fig)  # 165 mm wide
 save_figure("decay.pdf", fig; width_mm = 86)
 save_figure("decay.png", fig; width_mm = 86, dpi = 600)
 ```
@@ -223,7 +228,7 @@ save_figure("decay.png", fig; width_mm = 86, dpi = 600)
 function save_figure(
     path::AbstractString,
     fig::Figure;
-    width_mm::Real,
+    width_mm::Real = PRINT_WIDTH_MM,
     dpi::Real = 300,
     backup::Bool = true,
 )

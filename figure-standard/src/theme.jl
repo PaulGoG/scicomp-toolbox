@@ -1,15 +1,35 @@
 # Theme of the standard layout: the sizes it names, the theme built from them,
-# and the markers and fill opacity of the series.
+# and the colours, markers and fill opacity of the series.
+
+"""
+    PALETTE
+
+Colours of the series cycle, eight `Makie.RGBAf` of opacity 1: the seven colours of
+Wong (2011), doi:10.1038/nmeth.1618, in their order (blue, orange, bluish green, reddish
+purple, sky blue, vermillion, yellow), followed by the dark grey
+`RGBAf(0.35, 0.35, 0.35, 1)`. Black is left out of the cycle, for model curves and
+thresholds.
+
+# Example
+```julia
+blue, orange = PALETTE
+```
+"""
+const PALETTE = map(
+    color -> Makie.RGBAf(color.r, color.g, color.b, 1),
+    (Makie.wong_colors()..., Makie.RGBAf(0.35, 0.35, 0.35, 1)),
+)
 
 """
     MARKERS
 
-Markers of the series cycle, one per colour of the palette (Wong 2011, without black):
-`:circle`, `:rect`, `:utriangle`, `:diamond`, `:dtriangle`, `:pentagon`, `:hexagon`.
-Colour and marker covary in [`theme_standard`](@ref), so that two series differ in shape
-as well as in hue and a figure survives greyscale printing.
+Markers of the series cycle: `:circle`, `:rect`, `:utriangle`, `:diamond`, `:dtriangle`,
+`:pentagon`, `:star5`. Seven markers against the eight colours of [`PALETTE`](@ref):
+colour and marker, cycled together in [`theme_standard`](@ref), give 56 distinct pairs,
+so that two series differ in shape as well as in hue and a figure survives greyscale
+printing.
 """
-const MARKERS = (:circle, :rect, :utriangle, :diamond, :dtriangle, :pentagon, :hexagon)
+const MARKERS = (:circle, :rect, :utriangle, :diamond, :dtriangle, :pentagon, :star5)
 
 """
     FILL_ALPHA
@@ -29,11 +49,12 @@ const FILL_ALPHA = 0.35
 
 Lengths of the standard layout at the font size `fontsize`, in canvas units,
 all `Float64`. At the base font size 26 they are: `fontsize` 26 (base text), `ticklabel`
-22 (tick labels), `annotation` 20.8 (in-axis annotations, 0.8 of the font size), `line` 3
-(data lines), `guide` 1.5 (reference and guide lines), `marker` 14 (marker size),
-`stroke` 1.5 (marker stroke), `fill_edge` 2.5 (edge of an area fill), `spine` 1.5 (axis
-spines), `padding` 10 (figure padding), `gap` 10 (row and column gap) and `labelpad` 8
-(label padding). At another font size every length is multiplied by `fontsize / 26`.
+22 (tick labels), `annotation` 21 (in-axis annotations), `line` 3 (data lines), `fit` 2
+(a fitted or model curve drawn beside its data), `guide` 1.5 (reference and guide lines),
+`marker` 14 (marker size), `stroke` 1.5 (marker stroke), `fill_edge` 2.5 (edge of an area
+fill), `spine` 1.5 (axis spines), `padding` 10 (figure padding), `gap` 10 (row and column
+gap) and `labelpad` 8 (label padding). At another font size every length is multiplied
+by `fontsize / 26`.
 
 Throws `ArgumentError` when `fontsize` is not positive and finite.
 
@@ -50,8 +71,9 @@ function standard_sizes(; fontsize::Real = BASE_FONTSIZE)
     return (;
         fontsize = f,
         ticklabel = 22 * s,
-        annotation = ANNOTATION_SCALE * f,
+        annotation = 21 * s,
         line = 3 * s,
+        fit = 2 * s,
         guide = 1.5 * s,
         marker = 14 * s,
         stroke = 1.5 * s,
@@ -69,18 +91,20 @@ end
 The theme of the standard layout at the font size `fontsize` (canvas units),
 merged with `Makie.theme_latexfonts()` for Computer Modern text. It covers the top-level
 attributes (font size, figure padding, line width, marker size, row and column gaps, and
-the palette of Wong (2011), doi:10.1038/nmeth.1618, with [`MARKERS`](@ref)), the blocks
-`Axis`, `Legend` and `Colorbar`, and the plot attributes of `Scatter` and `ScatterLines`
-(stroke width; colour and marker cycled together) and `Text` (the annotation size, 0.8 of
-the font size).
+the palette [`PALETTE`](@ref) with [`MARKERS`](@ref)), the blocks `Axis`, `Legend` and
+`Colorbar`, and the plot attributes of `Scatter` and `ScatterLines` (stroke width; colour
+and marker cycled together) and `Text` (the annotation size, 21 units at the base size).
 
-The lengths the layout names are those of [`standard_sizes`](@ref). The lengths it
-leaves open (tick sizes and widths, grid widths, tick-label pads, the patches, gaps and
-padding of the legend, the width and ticks of the colorbar) are Makie's defaults at font
-size 26, scaled with the font size like the others, so that a figure is the same picture
-at every font size on a canvas scaled by the same factor. Colours, line styles,
-alignments and switches are not scaled. The stroke colour of a marker is not cycled: a
-cycled stroke colour would keep its own hue under a colour set by hand.
+Beyond the lengths of [`standard_sizes`](@ref), the theme sets ticks 9 long and as heavy
+as the spines, tick-label pads of 5 (x) and 6 (y), a right-hand figure padding of 28, a
+legend without padding with patches 35 × 20, a row gap of 4, a group gap of 30 and the
+title of a group to its left, and a colour bar 18 wide. The remaining lengths (grid
+width, patch-label gap, column and title gaps of the legend, frame width, tick size and
+tick-label pad of the colour bar) are Makie's defaults at font size 26. All of them scale
+with the font size, so that a figure is the same picture at every font size on a canvas
+scaled by the same factor. Colours, line styles, alignments and switches are not scaled.
+The stroke colour of a marker is not cycled: a cycled stroke colour would keep its own
+hue under a colour set by hand.
 
 Loading or calling this function does not change the active theme; apply it with
 `set_theme!` or `with_theme`. Throws `ArgumentError` when `fontsize` is not positive and
@@ -88,7 +112,7 @@ finite.
 
 # Example
 ```julia
-with_theme(theme_standard(; fontsize = legible_fontsize(86))) do
+with_theme(theme_standard()) do
     fig = Figure(size = canvas_size())
     # ...
 end
@@ -101,26 +125,28 @@ function theme_standard(; fontsize::Real = BASE_FONTSIZE)
     series = Cycle([:color, :marker]; covary = true)
     theme = Theme(;
         fontsize = sizes.fontsize,
-        figure_padding = sizes.padding,
+        # left, right, bottom, top: the right side holds half of the last tick label of
+        # the x-axis, which the layout does not measure
+        figure_padding = (10 * s, 28 * s, 10 * s, 10 * s),
         linewidth = sizes.line,
         markersize = sizes.marker,
         rowgap = sizes.gap,
         colgap = sizes.gap,
-        palette = (; color = Makie.wong_colors(), marker = collect(MARKERS)),
+        palette = (; color = collect(PALETTE), marker = collect(MARKERS)),
         Axis = (;
             spinewidth = sizes.spine,
             xticklabelsize = sizes.ticklabel,
             yticklabelsize = sizes.ticklabel,
             xlabelpadding = sizes.labelpad,
             ylabelpadding = sizes.labelpad,
-            xticksize = 5 * s,
-            yticksize = 5 * s,
-            xtickwidth = 1 * s,
-            ytickwidth = 1 * s,
+            xticksize = 9 * s,
+            yticksize = 9 * s,
+            xtickwidth = sizes.spine,
+            ytickwidth = sizes.spine,
             xgridwidth = 1 * s,
             ygridwidth = 1 * s,
-            xticklabelpad = 2 * s,
-            yticklabelpad = 4 * s,
+            xticklabelpad = 5 * s,
+            yticklabelpad = 6 * s,
             xgridstyle = :dash,
             ygridstyle = :dash,
             xgridcolor = (:grey, 0.12),
@@ -137,19 +163,20 @@ function theme_standard(; fontsize::Real = BASE_FONTSIZE)
             framevisible = false,
             orientation = :horizontal,
             titlefont = :bold,
-            patchsize = (20 * s, 20 * s),
+            titleposition = :left,
+            patchsize = (35 * s, 20 * s),
             patchlabelgap = 5 * s,
-            rowgap = 3 * s,
+            rowgap = 4 * s,
             colgap = 16 * s,
-            groupgap = 16 * s,
+            groupgap = 30 * s,
             titlegap = 8 * s,
-            padding = (6 * s, 6 * s, 6 * s, 6 * s),
+            padding = (0.0, 0.0, 0.0, 0.0),
             framewidth = 1 * s,
         ),
         Colorbar = (;
-            size = 12 * s,
+            size = 18 * s,
             ticksize = 5 * s,
-            tickwidth = 1 * s,
+            tickwidth = sizes.spine,
             spinewidth = sizes.spine,
             ticklabelpad = 3 * s,
             labelpadding = sizes.labelpad,

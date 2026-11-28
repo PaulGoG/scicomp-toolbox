@@ -4,21 +4,25 @@ Notable changes to the workbench. The repository itself carries no version; the
 `HardwareDiagnostics` package follows semantic versioning and its version is given where
 a change belongs to it.
 
-## 2026-11-27
+## 2026-11-28
 
 ### Added
 
 - `FigureStandard` 0.1.0, a package in `figure-standard/`: a Makie theme for publication
   figures in which every length follows the font size, including the tick sizes, pads
   and legend lengths that Makie otherwise keeps fixed, so that a canvas and its type
-  scale together. `canvas_size` gives the canvas for stacked panels and strips,
-  `save_figure` exports at the scale that makes a figure a given width in print and
-  keeps an existing file as a numbered backup, and `legible_fontsize` returns the font
-  size at which the annotations of the theme print at a floor (exponents and subscripts
-  are drawn at about two thirds of that). `power_label`, `log_ticks`
-  and the `axis_multiplier` functions write tick labels with 10⁰ and 10¹ written out
-  and no computer notation. The tool `figure-standard` renders a gallery of seven
-  figures, one per composition type, from synthetic data.
+  scale together. The series cycle through a palette of eight colours and seven markers.
+  `canvas_size` gives the canvas for stacked panels and strips, and `size_to_panels!`
+  resizes a canvas to panels of a prescribed height, as a plane with equal scales needs.
+  `save_figure` exports at the scale that makes a figure a given width in print, 165 mm
+  unless one is given, and keeps an existing file as a numbered backup; a narrower print
+  is the same figure, smaller. `legible_fontsize` returns the font size at which the
+  annotations of the theme print at a stated floor. `power_label`, `log_ticks` and the
+  `axis_multiplier` functions write tick labels with 10⁰ and 10¹ written out and no
+  computer notation; `log_ticks` takes the 2× and 5× values where at most two decades
+  lie inside the range and keeps one style per axis, which `style` can fix. The tool
+  `figure-standard` renders a gallery of seven figures, one per composition type, from
+  synthetic data.
 
 ## 2026-11-26
 
