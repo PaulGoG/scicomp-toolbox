@@ -302,6 +302,11 @@ end
             Dict("dependabot" => Dict("ecosystems" => ["julia", 1])),
         )
         @test_throws ArgumentError load_settings(joinpath(mktempdir(), "absent.toml"))
+        # stems are compared in lower case, so an entry in another case would never match
+        @test_throws "housekeeping" bad(
+            Dict("workflows" => Dict("housekeeping" => ["TagBot"])),
+        )
+        @test "docpreviewcleanup" in SETTINGS.housekeeping
     end
 
     @testset "conforming repository" begin
@@ -329,6 +334,48 @@ end
             "license",
             fixture("LICENSE" => "copyright 2026 Jane\nThe above copyright notice\n"),
         )
+        # sentences of the terms that begin with the word are no holder line
+        terms = """
+                                         Apache License
+                                   Version 2.0, January 2004
+
+              "Work" shall mean the work of authorship, as indicated by a
+              copyright notice that is included in or attached to the work
+           2. Grant of Copyright License. Subject to the terms and conditions of
+              copyright license to reproduce, prepare Derivative Works of,
+
+           END OF TERMS AND CONDITIONS
+
+           APPENDIX: How to apply the Apache License to your work.
+
+           Copyright [yyyy] [name of copyright owner]
+        """
+        @test occursin(
+            "no copyright holder line",
+            detail("license", fixture("LICENSE" => terms)),
+        )
+        # the verbatim text with a holder line of its own: the template of the appendix
+        # belongs to the text
+        @test passes("license", fixture("LICENSE" => "Copyright 2026 Jane Doe\n\n" * terms))
+        # the notice of the licence text itself is no holder
+        gpl = """
+                            GNU GENERAL PUBLIC LICENSE
+                               Version 3, 29 June 2007
+
+         Copyright (C) 2007 Free Software Foundation, Inc. <https://fsf.org/>
+
+                             END OF TERMS AND CONDITIONS
+
+            Copyright (C) <year>  <name of author>
+        """
+        @test occursin(
+            "no copyright holder line",
+            detail("license", fixture("LICENSE" => gpl)),
+        )
+        @test passes(
+            "license",
+            fixture("LICENSE" => "Copyright (C) 2026 Jane Doe\n\n" * gpl),
+        )
     end
 
     @testset "citation" begin
@@ -337,6 +384,10 @@ end
         @test fails("citation", fixture("CITATION.cff" => "a: [1, 2\nb: }\n"))
         @test fails("citation", fixture("CITATION.cff" => "- a\n- b\n"))
         @test occursin("cff-version", detail("citation", cff("cff-version: 1.2.0\n" => "")))
+        @test occursin(
+            "cff-version",
+            detail("citation", cff("cff-version: 1.2.0\n" => "cff-version:\n")),
+        )
         @test occursin("message", detail("citation", cff(r"message: .*\n" => "")))
         @test occursin(
             "title",
@@ -484,6 +535,21 @@ end
             "updates[1] (github-actions): no schedule interval",
             detail("dependabot", unscheduled),
         )
+        # an empty interval is no interval; a group may hold the schedule of its entries
+        @test fails(
+            "dependabot",
+            bot("interval: \"weekly\"" => "interval: \"\""; count = 1),
+        )
+        grouped = bot(
+            "    schedule:\n      interval: \"weekly\"\n" => "    multi-ecosystem-group: \"all\"\n";
+            count = 1,
+        )
+        @test fails("dependabot", grouped)
+        with_group = replace(
+            grouped.root |> r -> read(joinpath(r, ".github", "dependabot.yml"), String),
+            "updates:" => "multi-ecosystem-groups:\n  all:\n    schedule:\n      interval: \"weekly\"\nupdates:",
+        )
+        @test passes("dependabot", fixture(".github/dependabot.yml" => with_group))
 
         @test passes("dependabot-cooldown", fixture())
         bare = bot("    cooldown:\n      default-days: 7\n" => ""; count = 1)
@@ -572,24 +638,34 @@ end
     @testset "workflow-permissions" begin
         top = "permissions:\n  contents: read\n\n"
         @test occursin(
-            "job 'test' declares none",
-            detail("workflow-permissions", fixture(workflow(top => ""))),
-        )
-        @test occursin(
-            "job 'docs' declares none",
+            "no permissions at workflow level",
             detail("workflow-permissions", fixture(workflow(top => ""))),
         )
         # a key without a value declares nothing
         @test fails("workflow-permissions", fixture(workflow(top => "permissions:\n\n")))
-        @test passes(
-            "workflow-permissions",
-            fixture(workflow(top => "permissions: {}\n\n")),
+        for read in (
+            "permissions: {}\n\n",
+            "permissions: read-all\n\n",
+            "permissions:\n  contents: read\n  packages: none\n\n",
         )
+            @test passes("workflow-permissions", fixture(workflow(top => read)))
+        end
+        # every job declaring its own, with nothing at the top: Scorecard deducts
         per_job = workflow(
             top => "",
             "    runs-on: ubuntu-latest\n" => "    runs-on: ubuntu-latest\n    permissions:\n      contents: read\n",
         )
-        @test passes("workflow-permissions", fixture(per_job))
+        @test fails("workflow-permissions", fixture(per_job))
+        # a write scope belongs to the job that needs it
+        write_top = "permissions:\n  contents: write\n\n"
+        @test occursin(
+            "grant more than read",
+            detail("workflow-permissions", fixture(workflow(top => write_top))),
+        )
+        job_write = workflow(
+            "  docs:\n    name: Documentation\n" => "  docs:\n    name: Documentation\n    permissions:\n      contents: write\n",
+        )
+        @test passes("workflow-permissions", fixture(job_write))
         @test occursin(
             "write-all (workflow)",
             detail(
@@ -627,6 +703,17 @@ end
             fixture(workflow(group => "concurrency: ci-\${{ github.ref }}\n")),
         )
         @test fails("workflow-concurrency", fixture(workflow("  $cancel\n" => "")))
+        # no group, which GitHub refuses, and an expression that is always false
+        @test fails(
+            "workflow-concurrency",
+            fixture(
+                workflow("  group: \${{ github.workflow }}-\${{ github.ref }}\n" => ""),
+            ),
+        )
+        @test fails(
+            "workflow-concurrency",
+            fixture(workflow(cancel => "cancel-in-progress: \${{ false }}")),
+        )
         per_job = workflow(
             group => "",
             "    runs-on: ubuntu-latest\n" => "    runs-on: ubuntu-latest\n    concurrency:\n      group: x\n      cancel-in-progress: true\n",
@@ -681,6 +768,9 @@ end
             ".github/workflows/format-check.yaml" => FORMAT_WORKFLOW,
         )
         @test passes("format", renamed)
+        # a format workflow must hold a job
+        empty_format = fixture(".github/workflows/Format.yml" => "name: Format\non: push\n")
+        @test fails("format", empty_format)
         @test fails("changelog", fixture("CHANGELOG.md" => nothing))
         @test fails(
             "changelog",
@@ -696,6 +786,20 @@ end
             ),
         )
         @test passes("docs", by_script)
+        # a step that is commented out, or a mention in a comment, builds nothing
+        commented = fixture(
+            workflow(
+                r"      - uses: (julia-actions/julia-docdeploy.*)\n" =>
+                    s"#      - uses: \1\n",
+            ),
+        )
+        @test fails("docs", commented)
+        in_comment = fixture(
+            workflow(
+                r"      - uses: julia-actions/julia-docdeploy.*\n" => "      - run: |\n          # julia docs/make.jl\n          echo none\n",
+            ),
+        )
+        @test fails("docs", in_comment)
         @test occursin(
             "julia-processcoverage",
             detail(
@@ -785,6 +889,7 @@ end
             ".github/workflows/Nightly.yml" => "name: GPU nightly\non: workflow_dispatch\njobs: {}\n",
             ".github/workflows/Downstream.yml" => "on: workflow_dispatch\njobs: {}\n",
             ".github/workflows/TagBot.yml" => "name: TagBot\non: workflow_dispatch\njobs: {}\n",
+            ".github/workflows/DocPreviewCleanup.yml" => "name: Doc Preview Cleanup\non: pull_request\njobs: {}\n",
         )
         extra = row(more)
         @test [b.kind for b in extra][1:5] == ["docs", "ci", "workflow", "workflow", "coverage"]
@@ -888,6 +993,26 @@ end
         @test occursin("repository unknown", detail("badges", fixture(; slug = "")))
         @test fails("badges", fixture("README.md" => nothing))
         @test fails("badges", fixture(); options = NO_OPTIONS)
+        # the row is the only one: what continues its paragraph, a second row and a badge
+        # above the title are reported, also when the row itself is right
+        row = join(BADGE_ROW, "\n")
+        title = "# Pkg.jl\n\n"
+        for (readme_text, place) in (
+            (
+                title *
+                row *
+                "\n![Stars](https://img.shields.io/github/stars/user/Pkg.jl)\n",
+                "goes on past the row",
+            ),
+            (title * row * "\n" * stray * " see here\n", "goes on past the row"),
+            (title * row * "\n\nText.\n\n" * stray * "\n", "outside the badge row"),
+            (stray * "\n\n" * title * row * "\n", "above the title"),
+        )
+            @test occursin(place, detail("badges", fixture("README.md" => readme_text)))
+        end
+        # a badge in a code block or a comment is not read
+        quoted = title * row * "\n\n```\n" * stray * "\n```\n\n<!--\n" * stray * "\n-->\n"
+        @test passes("badges", fixture("README.md" => quoted))
     end
 
     @testset "waivers and selection" begin
@@ -1096,6 +1221,15 @@ end
         @test status([root, "--only", "license"]) == 0
         @test status([root, "--only", "badges"]) == 1
         @test status([root, "--colour"]) == 2
+        @test status(["badges", root, "--repository", "no-slug"]) == 2
+        # a failure of the tool is no verdict on the repository
+        nogit = mktempdir()
+        command = `$(Base.julia_cmd()) --startup-file=no $script $root --only license`
+        without_git = ignorestatus(addenv(command, "PATH" => nogit))
+        @test run(pipeline(without_git; stdout = devnull, stderr = devnull)).exitcode == 3
+        # --verbose prints the generated row after the summary
+        _, verbose = output([root, "--only", "license", "--verbose"])
+        @test occursin("[![CI](", verbose)
     end
 
     @testset "review of the first round" begin
@@ -1105,10 +1239,10 @@ end
                 "[deps]\nA = \"00000000-0000-0000-0000-00000000000a\"\n" *
                 "[compat]\nA = \"$entry\"\njulia = \"1.10\"\n",
         )
-        for entry in ("≥ 1.2", "≥1.2, 2", ">= 0.3")
+        for entry in ("≥ 1.2", "≥1.2, 2", ">= 0.3", ">= 2000000000")
             @test occursin("no upper bound", detail("compat", project(entry)))
         end
-        for entry in ("<= 2", "1.x", "latest")
+        for entry in ("<= 2", "1.x", "latest", "<0", "5000000000")
             @test occursin(
                 "is not a compat entry Pkg accepts",
                 detail("compat", project(entry)),

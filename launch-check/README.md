@@ -3,7 +3,7 @@
 Checks a Julia repository against the conventions of a public launch: the licence holder
 line, the citation metadata and the README section on citing, untracked manifests,
 bounded `[compat]` entries, the Dependabot configuration, GitHub Actions workflows pinned
-by commit SHA with declared permissions and a concurrency group that cancels superseded
+by commit SHA with read-only permissions at the top level and a concurrency group that cancels superseded
 runs, a CI matrix over named Julia channels, the formatter, the changelog, the README
 file tree and badge row, the documentation build, coverage upload, self-containment and
 the commit history. It also generates the badge row the repository warrants. The tool
@@ -64,22 +64,22 @@ Files count only when git tracks them. Workflows are the files
 
 | Check | What must hold |
 | :--- | :--- |
-| `license` | `LICENSE`, `LICENSE.md` or `LICENSE.txt` at the root has a `Copyright` holder line; no holder line holds an e-mail address or the placeholders of a licence template (`[yyyy]`, `<year>`) |
-| `citation` | `CITATION.cff` at the root is a YAML mapping with `cff-version`, a non-empty `message` and `title`, and `authors` as a non-empty list of mappings |
+| `license` | `LICENSE`, `LICENSE.md` or `LICENSE.txt` at the root has a holder line, `Copyright` followed by `(c)`, `©`, a year or a name; no holder line holds an e-mail address or the placeholders of a licence template (`[yyyy]`, `<year>`). The notice of the licence text itself (Free Software Foundation) and the template in the appendix of the Apache and GPL licences are part of their verbatim text |
+| `citation` | `CITATION.cff` at the root is a YAML mapping with `cff-version`, `message` and `title` as non-empty strings, and `authors` as a non-empty list of mappings |
 | `cite-section` | a README heading on citing, outside code blocks, with a fenced BibTeX entry before the next heading of the same or a higher level |
 | `manifest` | no `Manifest.toml`, `JuliaManifest.toml` or versioned manifest is tracked |
 | `compat` | every `Project.toml` and `JuliaProject.toml` has a `[compat]` entry for `julia` and for every name of `[deps]`, `[weakdeps]` and `[extras]` (exempt: a name with a `[sources]` path, and a package of this repository, recognised by its UUID); every entry is one the parser of Pkg accepts and has an upper bound, so `>= 1.2` and `≥ 1.2` fail as unbounded, `*` and an empty string as invalid |
 | `dependabot` | `.github/dependabot.yml` has an update entry for every ecosystem of `[dependabot].ecosystems`, each with a schedule interval, none with `open-pull-requests-limit: 0` |
 | `dependabot-cooldown` | every update entry has a `cooldown`; reported as a note, never a failure |
 | `workflow-pins` | a workflow exists; in the workflows and in the composite actions of the repository (`action.yml`), every `uses` value is local, a Docker image pinned by `@sha256:` digest, or pinned by a 40-digit commit SHA with a release comment (`# v4.2.2`) on its line |
-| `workflow-permissions` | every workflow declares `permissions` at the top level or in every job; none grants `write-all` |
+| `workflow-permissions` | every workflow declares read-only `permissions` at the top level (`{}`, `read-all`, or scopes that are each `read` or `none`); write scopes are granted per job, and no job grants `write-all` |
 | `workflow-concurrency` | every workflow has a `concurrency` group with `cancel-in-progress` true or an expression, at the top level or in every job |
 | `ci-matrix` | a job matrix lists Julia versions under a key of `version_keys`; every version of a matrix, of its `include` entries and of a literal `with: version:` of `julia-actions/setup-julia` is a name of `required_versions` or `optional_versions`, and one matrix holds all of `required_versions` |
 | `format` | `.JuliaFormatter.toml` at the root and a workflow file whose name starts with `format`, in any case |
 | `changelog` | `CHANGELOG.md` at the root |
 | `readme-tree` | the first code block of `README.md` is a file tree of at most `tree_max_lines` lines, opening by line `tree_within_lines` |
 | `badges` | the badge row under the README title equals the generated one, in its image and link URLs and their order |
-| `docs` | `docs/make.jl` is tracked and a workflow runs `julia-docdeploy` or `docs/make.jl` |
+| `docs` | `docs/make.jl` is tracked and a workflow step uses `julia-docdeploy` or runs `docs/make.jl` (comments do not count) |
 | `coverage` | workflows use `julia-actions/julia-processcoverage` and `codecov/codecov-action` |
 | `self-contained` | `workspace-audit --self-contained` of this toolbox finds no path leading out of the repository |
 | `history` | `commit-guard log` of this toolbox finds no attribution trailer, attribution line or session URL in the commit messages |
@@ -147,7 +147,11 @@ docs = "documentation follows with the first release"
 The exit status is 0 when no check fails, 1 when one does, and 2 for an invalid argument,
 configuration or `.launch-check.toml`, or for a path that is not the top level of a git
 work tree. Notes and waived checks never fail. Status 3 means that the tool itself failed
-and says nothing about the repository.
+and says nothing about the repository: its environment could not be set up, git is
+missing or cannot list the files, a YAML file made the parser fail in a way other than
+reporting invalid YAML, or `workspace-audit` or `commit-guard` exited with a status other
+than 0 or 1. A crash of those two children that ends with status 1 cannot be told from
+their findings.
 
 ## Tests
 

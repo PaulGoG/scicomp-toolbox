@@ -1,7 +1,7 @@
 # Read by launch-check: what the badge row cannot derive from the tree, and the launch
 # conventions this repository does not follow, each with its reason.
 
-project_file = "hardware-diagnostics/Project.toml"  # every environment declares the same julia compat
+project_file = "hardware-diagnostics/Project.toml"  # tracked project file read by the Julia badge
 platform = "Linux"
 platform_logo = "linux"
 branch = "main"

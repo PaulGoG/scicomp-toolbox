@@ -15,13 +15,20 @@
 # Return values: 0 when no check fails, 1 when one does, 2 for invalid arguments or an
 # invalid configuration, 3 when the tool itself fails.
 
-using Pkg
-Pkg.activate(@__DIR__; io = devnull)
-Pkg.instantiate(; io = devnull)
-
-using Printf: @sprintf
-using TOML: TOML
-using YAML: YAML
+# a failure to set up the environment of the tool is no verdict on the repository
+try
+    using Pkg
+    Pkg.activate(@__DIR__; io = devnull)
+    Pkg.instantiate(; io = devnull)
+    using Printf: @sprintf
+    using TOML: TOML
+    using YAML: YAML
+catch err
+    println(stderr, "launch-check: the environment of the tool could not be set up")
+    showerror(stderr, err, catch_backtrace())
+    println(stderr)
+    exit(3)
+end
 
 const TOOLBOX_ROOT = normpath(joinpath(@__DIR__, ".."))
 const OPTIONS_FILE = ".launch-check.toml"
@@ -31,7 +38,12 @@ const PROJECT_NAMES = ("Project.toml", "JuliaProject.toml")
 
 const WORKFLOW_PATH = r"^\.github/workflows/[^/]+\.ya?ml$"
 const MANIFEST_NAME = r"^(?:Julia)?Manifest(?:-v\d+\.\d+)?\.toml$"
-const HOLDER_LINE = r"^\s*copyright\b"i
+# a notice, not a sentence of the licence terms that begins with the word
+const HOLDER_LINE = r"^\s*(?i:copyright)\s+(?:\((?i:c)\)|©|\d|[\[<]|\p{Lu})"
+# the copyright of a licence text itself, as the GPL family states it
+const LICENCE_TEXT_HOLDER = r"Free Software Foundation"i
+# the end of the terms of the Apache and GPL licences; their appendix follows
+const END_OF_TERMS = r"^\s*END OF TERMS AND CONDITIONS\s*$"
 const EMAIL = r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
 const CITE_HEADING = r"^#{1,6}\s+.*\bcit(?:e|es|ed|ations?|ing)\b"i
 const HEADING = r"^(#{1,6})\s"
@@ -53,8 +65,6 @@ const ARXIV_ID = r"^arXiv:(\d{4}\.\d{4,5})(?:v\d+)?$"i
 const JOSS_DOI = r"^10\.21105/joss\."i
 const ACTION_NAMES = ("action.yml", "action.yaml")
 const SETUP_JULIA = "julia-actions/setup-julia@"
-# no release reaches this version: a compat entry that admits it has no upper bound
-const UNBOUNDED_PROBE = v"1000000000"
 const BADGE = r"\[!\[([^\]]*)\]\(([^)\s]+)\)\]\(([^)\s]+)\)"
 const BADGE_LINE = Regex("^$(BADGE.pattern)(?:\\s+$(BADGE.pattern))*\$")
 # ASCII punctuation, escaped when a literal string enters a regex
@@ -88,6 +98,20 @@ const SETTING_KEYS = Dict(
     "dependabot" => ("ecosystems",),
     "readme" => ("tree_max_lines", "tree_within_lines"),
 )
+
+"""
+    lower_case(values, name) -> Vector{String}
+
+`values` unchanged when every entry is lower case; an `ArgumentError` naming `name`
+otherwise, since a workflow stem is compared in lower case.
+"""
+function lower_case(values::Vector{String}, name::AbstractString)
+    for value in values
+        value == lowercase(value) ||
+            throw(ArgumentError("$name: entries are lower case, got $(repr(value))"))
+    end
+    return values
+end
 
 """
     string_list(table, section, key, default; nonempty) -> Vector{String}
@@ -191,12 +215,15 @@ function validate_settings(raw::AbstractDict)
             ["version", "julia-version"];
             nonempty = true,
         ),
-        string_list(
-            workflows,
-            "workflows",
-            "housekeeping",
-            ["tagbot", "compathelper", "register"];
-            nonempty = false,
+        lower_case(
+            string_list(
+                workflows,
+                "workflows",
+                "housekeeping",
+                ["tagbot", "compathelper", "register", "docpreviewcleanup"];
+                nonempty = false,
+            ),
+            "[workflows].housekeeping",
         ),
         string_list(
             tables["dependabot"],
@@ -297,7 +324,8 @@ top level is `root`. The slug is `repository` when given, else parsed from the G
 of the remote `origin`, else `""`; the branch is `branch` when given, else the target of
 `origin/HEAD`, else the current branch, else `"main"`. Throws an `ArgumentError` when
 `root` is not the top level of a work tree or `repository` is not of the form
-`USER/REPO`. Nothing is written to the repository.
+`USER/REPO`, and an `ErrorException`, a failure of the tool, when git is missing or
+cannot list the files. Nothing is written to the repository.
 """
 function read_repository(
     root::AbstractString;
@@ -305,15 +333,15 @@ function read_repository(
     branch::AbstractString = "",
 )
     isempty(repository) || validate_slug(repository, "repository")
-    Sys.which("git") === nothing && throw(ArgumentError("git is not on PATH"))
+    Sys.which("git") === nothing && error("git is not on PATH")
     isdir(root) || throw(ArgumentError("not a directory: $root"))
     top_level = realpath(root)
     ok, top = git(top_level, "rev-parse", "--show-toplevel")
-    (ok && !isempty(strip(top)) && realpath(String(strip(top))) == top_level) ||
+    (ok && !isempty(chomp(top)) && realpath(String(chomp(top))) == top_level) ||
         throw(ArgumentError("not the top level of a git work tree: $root"))
 
     ok, payload = git(top_level, "ls-files", "-z")
-    ok || throw(ArgumentError("git ls-files failed in $root"))
+    ok || error("git ls-files failed in $root")
     tracked = sort!(String.(split(payload, '\0'; keepempty = false)))
 
     slug = String(repository)
@@ -521,11 +549,21 @@ function load_yaml(text::AbstractString)
     value = try
         YAML.load(text)
     catch err
-        (err isa Exception && !(err isa InterruptException)) || rethrow()
+        # what the parser reports about the text; any other error is a failure of the tool
+        err isa YAML_ERRORS || rethrow()
         return (false, nothing)
     end
     return (true, value)
 end
+
+"Errors by which YAML.jl reports a text that is not valid YAML."
+const YAML_ERRORS = Union{
+    YAML.ScannerError,
+    YAML.ParserError,
+    YAML.ComposerError,
+    YAML.ConstructorError,
+    ArgumentError,
+}
 
 """
     nonempty_string(value) -> Bool
@@ -733,15 +771,30 @@ declares_permissions(value) =
     value isa AbstractDict && get(value, "permissions", nothing) !== nothing
 
 """
+    read_only(permissions) -> Bool
+
+Whether a `permissions` value grants nothing beyond read access: `{}`, `read-all`, or a
+mapping whose every scope is `read` or `none`.
+"""
+read_only(permissions) =
+    permissions == "read-all" ||
+    permissions isa AbstractDict && all(v -> v in ("read", "none"), values(permissions))
+
+"""
     cancels(concurrency) -> Bool
 
-Whether a `concurrency` value is a mapping whose `cancel-in-progress` is `true` or an
-expression `\${{ ... }}`.
+Whether a `concurrency` value is a mapping with a non-empty `group` (GitHub refuses a
+workflow without one) whose `cancel-in-progress` is `true` or an expression `\${{ ... }}`
+other than the literal `\${{ false }}`.
 """
 function cancels(concurrency)
     concurrency isa AbstractDict || return false
+    nonempty_string(get(concurrency, "group", nothing)) || return false
     flag = get(concurrency, "cancel-in-progress", nothing)
-    return flag === true || (flag isa AbstractString && occursin("\${{", flag))
+    flag === true && return true
+    flag isa AbstractString || return false
+    expression = match(r"^\s*\$\{\{\s*(.*?)\s*\}\}\s*$"s, flag)
+    return expression !== nothing && expression.captures[1] != "false"
 end
 
 # --- results ---------------------------------------------------------------------------
@@ -773,7 +826,13 @@ outcome(id::AbstractString, details::Vector{String}; status::Symbol = :fail) =
     check_license(repo, settings, options) -> CheckResult
 
 The first tracked of `LICENSE`, `LICENSE.md`, `LICENSE.txt` at the root holds a
-copyright holder line, and no holder line holds an e-mail address.
+copyright holder line, and no holder line holds an e-mail address or the placeholders of
+a licence template. A holder line is a notice: `Copyright` followed by `(c)`, `©`, a
+year, a placeholder or a capitalised name, not a sentence of the terms that begins with
+the word (`copyright notice`, `copyright license`). The notice of
+the licence text itself (the Free Software Foundation in the GPL family) is no holder,
+and the template in the appendix after `END OF TERMS AND CONDITIONS` of the Apache and
+GPL licences is part of their verbatim text.
 """
 function check_license(repo::Repository, ::Settings, ::RepositoryOptions)
     name = first_tracked(repo, LICENSE_FILES)
@@ -781,13 +840,17 @@ function check_license(repo::Repository, ::Settings, ::RepositoryOptions)
     text === nothing && return outcome("license", ["no LICENSE at the repository root"])
     details = String[]
     holders = 0
+    appendix = false
     for (i, line) in enumerate(text_lines(text))
+        occursin(END_OF_TERMS, line) && (appendix = true)
         occursin(HOLDER_LINE, line) || continue
+        occursin(LICENCE_TEXT_HOLDER, line) && continue
+        template = occursin(TEMPLATE_HOLDER, line)
+        (appendix && template) && continue
         holders += 1
         occursin(EMAIL, line) &&
             push!(details, "$name:$i: e-mail address in the holder line")
-        occursin(TEMPLATE_HOLDER, line) &&
-            push!(details, "$name:$i: the holder line is the unedited template")
+        template && push!(details, "$name:$i: the holder line is the unedited template")
     end
     holders == 0 && push!(details, "$name: no copyright holder line")
     return outcome("license", details)
@@ -796,8 +859,8 @@ end
 """
     check_citation(repo, settings, options) -> CheckResult
 
-`CITATION.cff` at the root is a YAML mapping with `cff-version`, non-empty string
-`message` and `title`, and `authors` as a non-empty list of mappings.
+`CITATION.cff` at the root is a YAML mapping with `cff-version`, `message` and `title`
+as non-empty strings, and `authors` as a non-empty list of mappings.
 """
 function check_citation(repo::Repository, ::Settings, ::RepositoryOptions)
     text = read_tracked(repo, "CITATION.cff")
@@ -809,7 +872,7 @@ function check_citation(repo::Repository, ::Settings, ::RepositoryOptions)
     for key in ("cff-version", "message", "title", "authors")
         if !haskey(document, key)
             push!(details, "CITATION.cff: missing key '$key'")
-        elseif key in ("message", "title") && !nonempty_string(document[key])
+        elseif key in ("cff-version", "message", "title") && !nonempty_string(document[key])
             push!(details, "CITATION.cff: '$key' is not a non-empty string")
         elseif key == "authors"
             authors = document[key]
@@ -886,25 +949,29 @@ project_files(repo::Repository) =
     compat_verdict(entry) -> Symbol
 
 How Pkg reads a `[compat]` entry: `:invalid` when it is not a string its parser accepts
-(`*`, an empty string and `<=` among them), `:unbounded` when the versions it admits
-have no upper limit (`>= 1.2`, `≥ 1.2`), `:bounded` otherwise.
+(`*`, an empty string, `<=`, `<0` and components beyond 32 bits among them),
+`:unbounded` when one of the ranges it admits has no upper limit (`>= 1.2`, `≥ 1.2`),
+`:bounded` otherwise. `Pkg.Types.semver_spec` is not public API of Pkg; the tests pin
+the readings relied on.
 """
 function compat_verdict(entry)
     entry isa AbstractString || return :invalid
     spec = try
         Pkg.Types.semver_spec(entry)
     catch err
-        err isa Union{ErrorException, ArgumentError, OverflowError} || rethrow()
+        err isa Union{ErrorException, ArgumentError, OverflowError, InexactError} ||
+            rethrow()
         return :invalid
     end
-    return UNBOUNDED_PROBE in spec ? :unbounded : :bounded
+    # an upper bound of no components is no bound
+    return any(range -> range.upper.n == 0, spec.ranges) ? :unbounded : :bounded
 end
 
 """
-    path_source(sources::AbstractDict, name) -> Bool
+    compat_finding!(details, path, name, entry) -> Vector{String}
 
-Whether the `[sources]` entry of `name` is a table with a `path`, a dependency taken
-from the local tree.
+Append to `details` the finding on the `[compat]` entry `entry` of `name` in the
+project file `path`: no upper bound, or not an entry Pkg accepts ([`compat_verdict`](@ref)).
 """
 function compat_finding!(details::Vector{String}, path, name, entry)
     verdict = compat_verdict(entry)
@@ -1006,12 +1073,16 @@ end
     check_dependabot(repo, settings, options) -> CheckResult
 
 `.github/dependabot.yml` (or `.yaml`) has an update entry for every ecosystem of the
-settings; every entry has a schedule interval and does not set
+settings; every entry has a schedule interval, a non-empty string given on the entry or,
+for an entry of a `multi-ecosystem-group`, on that group, and does not set
 `open-pull-requests-limit` to 0.
 """
 function check_dependabot(repo::Repository, settings::Settings, ::RepositoryOptions)
-    _, updates, problem = read_dependabot(repo)
+    path, updates, problem = read_dependabot(repo)
     updates === nothing && return outcome("dependabot", [problem])
+    document = last(load_yaml(read_tracked(repo, path)))
+    groups = get(document, "multi-ecosystem-groups", nothing)
+    groups isa AbstractDict || (groups = Dict{Any, Any}())
     details = String[]
     present = ecosystem_of.(updates)
     for ecosystem in settings.ecosystems
@@ -1022,8 +1093,13 @@ function check_dependabot(repo::Repository, settings::Settings, ::RepositoryOpti
         label = "updates[$i] ($(present[i]))"
         mapping = entry isa AbstractDict ? entry : Dict{Any, Any}()
         schedule = get(mapping, "schedule", nothing)
-        (schedule isa AbstractDict && get(schedule, "interval", nothing) !== nothing) ||
-            push!(details, "$label: no schedule interval")
+        group = get(groups, get(mapping, "multi-ecosystem-group", nothing), nothing)
+        (schedule === nothing && group isa AbstractDict) &&
+            (schedule = get(group, "schedule", nothing))
+        (
+            schedule isa AbstractDict &&
+            nonempty_string(get(schedule, "interval", nothing))
+        ) || push!(details, "$label: no schedule interval")
         limit = get(mapping, "open-pull-requests-limit", nothing)
         (limit isa Integer && !(limit isa Bool) && limit == 0) && push!(
             details,
@@ -1087,8 +1163,10 @@ end
 """
     check_workflow_permissions(repo, settings, options) -> CheckResult
 
-Every workflow declares `permissions` at the top level or in every job, and none grants
-`write-all`.
+Every workflow declares read-only `permissions` at the top level (`{}`, `read-all`, or
+scopes that are each `read` or `none`), so that a job holds no more than it asks for;
+a write scope is granted in the job that needs it, and no job grants `write-all`. This
+is the form OpenSSF Scorecard gives its full score for token permissions.
 """
 function check_workflow_permissions(repo::Repository, ::Settings, ::RepositoryOptions)
     details = String[]
@@ -1099,21 +1177,18 @@ function check_workflow_permissions(repo::Repository, ::Settings, ::RepositoryOp
             continue
         end
         jobs = job_entries(document)
-        if !declares_permissions(document)
-            if isempty(jobs)
-                push!(details, "$(workflow.path): no permissions")
-            else
-                for (id, job) in jobs
-                    declares_permissions(job) || push!(
-                        details,
-                        "$(workflow.path): no permissions at workflow level, and job " *
-                        "'$id' declares none",
-                    )
-                end
-            end
-        end
-        get(document, "permissions", nothing) == "write-all" &&
+        top = get(document, "permissions", nothing)
+        if top === nothing
+            push!(details, "$(workflow.path): no permissions at workflow level")
+        elseif top == "write-all"
             push!(details, "$(workflow.path): permissions: write-all (workflow)")
+        elseif !read_only(top)
+            push!(
+                details,
+                "$(workflow.path): permissions at workflow level grant more than read; " *
+                "grant write scopes in the jobs that need them",
+            )
+        end
         for (id, job) in jobs
             (job isa AbstractDict && get(job, "permissions", nothing) == "write-all") &&
                 push!(details, "$(workflow.path): permissions: write-all (job '$id')")
@@ -1151,11 +1226,11 @@ function check_workflow_concurrency(repo::Repository, ::Settings, ::RepositoryOp
 end
 
 """
-    check_ci_matrix(repo, settings, options) -> CheckResult
+    version_finding!(details, context, entry, allowed) -> Vector{String}
 
-Some workflow job has a Julia version matrix (`strategy.matrix.<key>` for a key of
-`version_keys`); every version in such a matrix is a quoted name of `required_versions`
-or `optional_versions`, and one matrix holds all of `required_versions`.
+Append to `details` the finding on the Julia version `entry` of a matrix or a step,
+described by `context`: a number (a pinned release, or an unquoted one that YAML read as
+a number), or a name outside `allowed`.
 """
 function version_finding!(details::Vector{String}, context, entry, allowed)
     if !(entry isa AbstractString)
@@ -1240,13 +1315,17 @@ end
     check_format(repo, settings, options) -> CheckResult
 
 `.JuliaFormatter.toml` is tracked at the root and a workflow whose stem starts with
-`format` (any case) exists.
+`format` (any case) parses and has a job.
 """
 function check_format(repo::Repository, ::Settings, ::RepositoryOptions)
     details = String[]
     ".JuliaFormatter.toml" in repo.tracked || push!(details, "no .JuliaFormatter.toml")
-    any(w -> startswith(lowercase(stem(w.path)), "format"), read_workflows(repo)) ||
-        push!(details, "no format workflow (.github/workflows/Format.yml)")
+    runs(w) =
+        startswith(lowercase(stem(w.path)), "format") &&
+        w.document !== nothing &&
+        !isempty(job_entries(w.document))
+    any(runs, read_workflows(repo)) ||
+        push!(details, "no format workflow with a job (.github/workflows/Format.yml)")
     return outcome("format", details)
 end
 
@@ -1296,15 +1375,17 @@ end
     check_badges(repo, settings, options) -> CheckResult
 
 The badge row of `README.md` equals, in its image and link URLs and their order, the row
-[`expected_badges`](@ref) generates. Fails when the repository slug is unknown.
+[`expected_badges`](@ref) generates, and it is the only row: no line continues its
+paragraph, no other line of the README consists of badges, and no badge stands above the
+title ([`badge_row`](@ref)). Fails when the repository slug is unknown.
 """
 function check_badges(repo::Repository, settings::Settings, options::RepositoryOptions)
     isempty(repo.slug) &&
         return outcome("badges", ["repository unknown: pass --repository USER/REPO"])
     expected = expected_badges(repo, settings, options)
-    actual = readme_badges(something(read_tracked(repo, "README.md"), ""))
+    actual, stray = badge_row(something(read_tracked(repo, "README.md"), ""))
     key(badge) = (badge.image, badge.link)
-    key.(expected) == key.(actual) && return outcome("badges", String[])
+    key.(expected) == key.(actual) && return outcome("badges", stray)
     # multiset difference: each README badge matches at most one expected badge
     unmatched = collect(actual)
     missing_badges = Badge[]
@@ -1312,14 +1393,14 @@ function check_badges(repo::Repository, settings::Settings, options::RepositoryO
         k = findfirst(b -> key(b) == key(badge), unmatched)
         k === nothing ? push!(missing_badges, badge) : deleteat!(unmatched, k)
     end
-    details = String[]
+    details = copy(stray)
     for badge in missing_badges
         push!(details, "missing $(badge.kind): $(markdown(badge))")
     end
     for badge in unmatched
         push!(details, "unexpected: $(markdown(badge))")
     end
-    isempty(details) &&
+    (isempty(missing_badges) && isempty(unmatched)) &&
         push!(details, "order: expected $(join((b.kind for b in expected), ", "))")
     return outcome("badges", details)
 end
@@ -1327,17 +1408,50 @@ end
 """
     check_docs(repo, settings, options) -> CheckResult
 
-`docs/make.jl` is tracked and a workflow refers to `julia-docdeploy` or `docs/make.jl`.
+`docs/make.jl` is tracked and a step of a parsable workflow builds the documentation:
+it uses `julia-actions/julia-docdeploy`, or its `run` script calls `docs/make.jl` on a
+line that is not a shell comment. A mention in a YAML comment or elsewhere in the file
+does not count.
 """
 function check_docs(repo::Repository, ::Settings, ::RepositoryOptions)
     details = String[]
     "docs/make.jl" in repo.tracked || push!(details, "no docs/make.jl")
     builds = any(read_workflows(repo)) do workflow
-        text = workflow.text
-        occursin("julia-docdeploy", text) || occursin("docs/make.jl", text)
+        workflow.document === nothing && return false
+        any(
+            v -> startswith(v, "julia-actions/julia-docdeploy@"),
+            uses_values(workflow.document),
+        ) && return true
+        return any(run_scripts(workflow.document)) do script
+            any(
+                line ->
+                    !startswith(lstrip(line), '#') && occursin("docs/make.jl", line),
+                split(script, '\n'),
+            )
+        end
     end
     builds || push!(details, "no workflow builds the documentation")
     return outcome("docs", details)
+end
+
+"""
+    run_scripts(document::AbstractDict) -> Vector{String}
+
+The `run` scripts of the steps of every job of a parsed workflow.
+"""
+function run_scripts(document::AbstractDict)
+    scripts = String[]
+    for (_, job) in job_entries(document)
+        job isa AbstractDict || continue
+        steps = get(job, "steps", nothing)
+        steps isa AbstractVector || continue
+        for step in steps
+            step isa AbstractDict || continue
+            script = get(step, "run", nothing)
+            script isa AbstractString && push!(scripts, script)
+        end
+    end
+    return scripts
 end
 
 """
@@ -1397,6 +1511,8 @@ function check_self_contained(repo::Repository, ::Settings, ::RepositoryOptions)
     command = `$julia --startup-file=no $script $(repo.root) --self-contained`
     status = exit_status(command)
     status == 0 && return outcome("self-contained", String[])
+    # 1 reports findings; any other status is a failure of the tool, not of the repository
+    status == 1 || error("workspace-audit --self-contained failed with status $status")
     return outcome(
         "self-contained",
         [
@@ -1419,6 +1535,7 @@ function check_history(repo::Repository, ::Settings, ::RepositoryOptions)
     command = `$julia --startup-file=no $script log --repo $(repo.root) --rules $rules`
     status = exit_status(command)
     status == 0 && return outcome("history", String[])
+    status == 1 || error("commit-guard log failed with status $status")
     return outcome(
         "history",
         [
@@ -1576,11 +1693,22 @@ end
 """
     readme_badges(text::AbstractString) -> Vector{Badge}
 
-The badge row of a README: the consecutive lines after the first `# ` title, past blank
-lines, that consist only of badges `[![alt](image)](link)` separated by whitespace. The
-badges carry the kind `""`; the vector is empty when there is no title or no such line.
+The badge row of a README: the consecutive lines after the title (the first `# ` line, or
+a line underlined with `=`), past blank lines and comments, that consist only of badges
+`[![alt](image)](link)` separated by whitespace. The badges carry the kind `""`; the
+vector is empty when there is no title or no such line.
 """
-function readme_badges(text::AbstractString)
+readme_badges(text::AbstractString) = first(badge_row(text))
+
+"""
+    badge_row(text::AbstractString) -> Tuple{Vector{Badge}, Vector{String}}
+
+The badge row of a README as [`readme_badges`](@ref) reads it, and what stands where
+only the row may: a line that continues the paragraph of the row (an image, a badge
+followed by text), a second line of badges elsewhere in the README, a badge above the
+title. Lines in code blocks and comments are not read.
+"""
+function badge_row(text::AbstractString)
     lines = text_lines(text)
     blocks, comment = scan_markdown(lines)
     hidden = in_code(lines, blocks) .| comment
@@ -1599,10 +1727,12 @@ function readme_badges(text::AbstractString)
             break
         end
     end
-    at == 0 && return Badge[]
+    at == 0 && return (Badge[], String[])
+    title = at - 1
     while at <= length(lines) && (isempty(strip(lines[at])) || comment[at])
         at += 1
     end
+    row_start = at
     badges = Badge[]
     while at <= length(lines)
         line = strip(lines[at])
@@ -1620,7 +1750,20 @@ function readme_badges(text::AbstractString)
         end
         at += 1
     end
-    return badges
+    row = row_start:(at - 1)
+    stray = String[]
+    if !isempty(badges) && at <= length(lines) && !hidden[at] && !isempty(strip(lines[at]))
+        push!(stray, "README.md:$at: the paragraph of the badge row goes on past the row")
+    end
+    for (i, line) in enumerate(lines)
+        (hidden[i] || i in row) && continue
+        if i < title && occursin(BADGE, line)
+            push!(stray, "README.md:$i: a badge above the title")
+        elseif i > title && occursin(BADGE_LINE, strip(line))
+            push!(stray, "README.md:$i: a line of badges outside the badge row")
+        end
+    end
+    return (badges, stray)
 end
 
 """
@@ -1905,7 +2048,8 @@ function usage(io::IO = stdout)
           --platform-logo SLUG    Simple Icons slug of the platform badge
           --config PATH           configuration file (default: config.toml next to the tool)
 
-        Exit status: 0 when no check fails, 1 when one does, 2 for invalid arguments.
+        Exit status: 0 when no check fails, 1 when one does, 2 for invalid arguments,
+        3 when the tool itself fails.
         """,
     )
     return nothing
