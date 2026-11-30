@@ -4,6 +4,41 @@ Notable changes to the workbench. The repository itself carries no version; the
 `HardwareDiagnostics` package follows semantic versioning and its version is given where
 a change belongs to it.
 
+## 2026-11-30
+
+Outcome of a review of every tool that was new or changed since 2026-11-23.
+
+### Changed
+
+- `launch-check`: `workflow-permissions` requires read-only permissions at the top level
+  of every workflow, with write scopes granted per job. The `badges` check also fails on
+  badges outside the row: a line continuing its paragraph, a second line of badges, a
+  badge above the title. A `license` holder line is a notice, not a sentence of the terms
+  that begins with "copyright"; the notice of the licence text and the template
+  appendix of the Apache and GPL licences are not holders. `docs` counts only a deploy
+  step or a run of `docs/make.jl` in a parsed workflow step. Failures of the tool itself
+  exit with status 3.
+- `project-scaffold`: `[package].license` takes the SPDX identifiers PkgTemplates has a
+  text for; the test environment of a generated package activates on Julia 1.10 without
+  breaking `Pkg.test`; the generated suite checks imports with ExplicitImports.
+- `HardwareDiagnostics` 0.4.1: `verification_size` is at most 96 with `Float16`.
+- `Convergence` 0.2.0: `--skip` and `--confidence` are refused together with
+  `--quantity`.
+
+### Fixed
+
+- `RunProvenance`: a record or manifest copy cut short by a full disk was reported as
+  written; the script was not recorded in a system image; a project in a repository that
+  links to an environment outside it lost its commit.
+- `Convergence`: finite input whose differences overflow returned an infinite order and
+  NaN results; the L2 and relative norms underflowed and overflowed at extreme
+  magnitudes; the report printed nearby grid values as the same number.
+- `launch-check`: compat entries such as `<0` crashed the tool; a concurrency group
+  without `group`, a cancellation `${{ false }}`, an empty Dependabot interval and an
+  empty format workflow passed.
+- `project-scaffold`: branch names git refuses, package names of loaded modules and
+  author names with braces were accepted; a failed `git init` left the directory.
+
 ## 2026-11-28
 
 ### Added
@@ -23,7 +58,9 @@ a change belongs to it.
   lie inside the range and keeps one style per axis, which `style` can fix. The tool
   `figure-standard` renders a gallery of seven figures, one per composition type, from
   synthetic data; `figure-standard/docs/gallery.md` shows them with the rules each one
-  follows.
+  follows. Its images carry a record of the commit, the digest of the drawing sources and
+  the package versions they were drawn with, and the test suite fails once the sources
+  have moved on from the images.
 
 ## 2026-11-26
 
@@ -141,10 +178,16 @@ findings.
   `StudySettings` are no longer exported. `convergence_figure` draws under its own theme
   and leaves the active Makie theme alone; series differ by marker as well as by colour.
 - `HardwareDiagnostics` 0.4.1: the rounding-error bound of the verification uses
-  m = 4N + 2 for complex types. With m = 2N + 2 the bound did not hold for a library
-  that accumulates the real and imaginary parts separately with fused multiply-adds.
-- `HardwareDiagnostics` 0.4.1: `nominal_ops` is written as an exact integer; a run with
-  nothing to benchmark stops before any file is created; time budgets must be finite.
+  m = 4N + 2 for complex types. With m = 2N + 2 the bound did not hold for a kernel that
+  sums the 4N real products of a component in one chain, as a library may that
+  accumulates the second product onto D; the kernels `ka` and `ka_tiled` stay within the
+  smaller constant. The launch functions of the kernels and `evaluate_engine!` refuse
+  operands of mismatched shapes with a `DimensionMismatch`, and the comments of `config.toml` state what its validation
+  enforces.
+- `HardwareDiagnostics` 0.4.1: `nominal_ops` is written as an integer, exact while N³ is
+  (N ≤ 208063); a run with nothing to benchmark stops before any file is created, with a
+  one-line message; time budgets must be finite, also in `SamplingPolicy`; the Float16
+  verification size is at most 96, beyond which a result of zeros would pass the check.
 - `plot-benchmarks`: every series has its own marker; the ratio axis of the accelerator
   figure is symmetric about parity; reference lines lie beneath the data.
 - `slurm-launch`: the submission record names its job script `job_script` and suffixes
@@ -161,8 +204,9 @@ findings.
 
 ### Fixed
 
-- `Convergence`: degenerate three-grid input (equal differences, a vanishing medium-grid
-  value, non-finite values) returned infinite or meaningless results without an error.
+- `Convergence`: degenerate three-grid input (equal differences on a constant refinement
+  ratio, a vanishing medium-grid value, non-finite values) returned infinite or
+  meaningless results without an error.
   `error_norm` narrowed `BigFloat` entries to double precision. `richardson_extrapolate`
   overflowed for integer `r` and large `p`. The order and its interval are printed with
   the decimals of the standard error; with three significant digits an interval that
@@ -297,7 +341,7 @@ findings.
 - `plot-benchmarks` classifies rows by the `stage` column when the dataset has one.
 - `plot-benchmarks` on CSV 1.1 and CairoMakie 0.15.16; `standalone` declares its
   `Printf` and `Test` compat; the test environment of `hardware-diagnostics` admits JET
-  0.13.
+  0.13 (after the release of `HardwareDiagnostics` 0.4.0).
 - The device-level reading of the accelerator figure moved from the README to
   `reference-runs/README.md`.
 
