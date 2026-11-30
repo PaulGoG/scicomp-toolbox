@@ -269,10 +269,15 @@ fixed-point iteration of the paper diverges on such grids once r₃₂ is well a
 
 Throws `ArgumentError` when R does not exceed the threshold, where no positive order
 exists (for a constant ratio, the differences between the grids do not shrink under
-refinement). The absolute value of the published equation would return a positive order
-there.
+refinement), and when R is not finite or the order would exceed 1024. The absolute value
+of the published equation would return a positive order there.
 """
 function observed_order(ratio::Float64, r21::Float64, r32::Float64, s::Float64)
+    isfinite(ratio) || throw(
+        ArgumentError(
+            "|ε32/ε21| overflows: the differences between the grids span more than the range of a Float64",
+        ),
+    )
     threshold = order_threshold(r21, r32, s)
     ratio > threshold || throw(
         ArgumentError(
@@ -280,7 +285,11 @@ function observed_order(ratio::Float64, r21::Float64, r32::Float64, s::Float64)
         ),
     )
     a, b = log(r21), log(r32)
-    isapprox(r21, r32; rtol = 1e-12) && return log(ratio) / a
+    if isapprox(r21, r32; rtol = 1e-12)
+        p = log(ratio) / a
+        p <= 1024 || throw(ArgumentError("the observed order exceeds 1024"))
+        return p
+    end
     # ln(1 - s e⁻ˣ), without cancellation at small x and without overflow at large x
     tail(x) = s > 0 ? log(-expm1(-x)) : log1p(exp(-x))
     residual(p) = b * p + tail(b * p) - tail(a * p) - log(ratio)
@@ -324,8 +333,9 @@ P. J. Roache, J. Fluids Eng. 116(3), 405–413 (1994), doi:10.1115/1.2910291.
 Returns a [`GridConvergence`](@ref). Throws `ArgumentError` unless exactly three levels
 with distinct, positive, finite h and finite values are given; for F_s < 1; when the
 quantity does not change between two grids; when φ₁ or φ₂ vanishes; when no positive
-order exists ([`observed_order`](@ref)); and when the differences are so close to
-round-off that their rounding error could change the order by more than half its value.
+order exists or the order is beyond 1024 ([`observed_order`](@ref)); when r₂₁ᵖ or r₃₂ᵖ
+overflows; and when the differences are so close to round-off that their rounding error
+could change the order by more than half its value.
 
 # Example
 ```julia
@@ -371,7 +381,13 @@ function grid_convergence(
     uncertainty = 2 * roundoff / log(min(r21, r32))
     uncertainty > p / 2 && throw(
         ArgumentError(
-            "the differences between the grids are at the level of round-off: the observed order $p is uncertain by up to $uncertainty",
+            "the round-off of the differences between the grids could change the observed order $p by up to $uncertainty, more than half of it",
+        ),
+    )
+    # the order is at most 1024, yet r^p can still leave the range of a Float64
+    (isfinite(r21^p) && isfinite(r32^p)) || throw(
+        ArgumentError(
+            "r21^p or r32^p overflows at the observed order $p; the results are undefined",
         ),
     )
     extrapolated = (r21^p * φ1 - φ2) / (r21^p - 1)

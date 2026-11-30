@@ -95,6 +95,11 @@ end
         @test error_norm(2.0, 3.0) == 1.0
         @test error_norm(1.5, 1.0, :relative) == 0.5
         @test error_norm(1.5, 1.0, :L1; measure = 7) == 0.5
+        # scaled: squares of 10⁻¹⁷⁰ underflow, those of 10²⁰⁰ overflow
+        @test error_norm([1.0e-170], [0.0], :L2) ≈ 1.0e-170
+        @test error_norm([3.0e-170, 0.0], [0.0, 4.0e-170], :L2) ≈ 5.0e-170
+        @test error_norm([2.0e200], [1.0e200], :relative) ≈ 1.0
+        @test error_norm([2.0e200, 0.0], [1.0e200, 0.0], :L2; measure = 4) ≈ 2.0e200
         @test_throws DimensionMismatch error_norm(u, [1.0, 2.0])
         @test_throws ArgumentError error_norm(u, v, :H1)
         @test_throws ArgumentError error_norm(u, v, :L2; measure = 0)
@@ -233,6 +238,27 @@ end
         @test 100 * celik.extrapolated_relative_error ≈ 1.7 atol = 0.05
         @test 100 * celik.gci_fine ≈ 2.2 atol = 0.05
         @test !celik.oscillatory
+        # second and third columns: axial velocity on 18000, 4500 and 980 cells
+        # (r21 = 2.0, r32 = 2.143), monotone with p < 1 and oscillatory. The paper gives
+        # p = 0.75, φ_ext = 10.8801, e_a = 0.6 %, e_ext = 0.9 %, GCI = 1.1 % and
+        # p = 1.51, φ_ext = 6.0269, e_a = 0.7 %, e_ext = 0.4 %, GCI = 0.5 %. Its e_ext of
+        # 0.9 % does not follow from its own φ_ext (0.85 %), hence the wider tolerance.
+        cells = [18000, 4500, 980] .^ -0.5
+        slow = grid_convergence(cells, [10.7880, 10.7250, 10.6050])
+        @test collect(slow.refinement_ratios) ≈ [2.0, 2.143] atol = 5e-4
+        @test slow.order ≈ 0.75 atol = 0.005
+        @test slow.extrapolated ≈ 10.8801 atol = 5e-5
+        @test 100 * slow.relative_error ≈ 0.6 atol = 0.05
+        @test 100 * slow.extrapolated_relative_error ≈ 0.9 atol = 0.06
+        @test 100 * slow.gci_fine ≈ 1.1 atol = 0.05
+        @test !slow.oscillatory
+        swinging = grid_convergence(cells, [6.0042, 5.9624, 6.0909])
+        @test swinging.oscillatory
+        @test swinging.order ≈ 1.51 atol = 0.005
+        @test swinging.extrapolated ≈ 6.0269 atol = 5e-5
+        @test 100 * swinging.relative_error ≈ 0.7 atol = 0.05
+        @test 100 * swinging.extrapolated_relative_error ≈ 0.4 atol = 0.05
+        @test 100 * swinging.gci_fine ≈ 0.5 atol = 0.05
 
         # exact power law q = 1.5 + 0.8 h^1.7, constant ratio 2: closed forms
         h = [0.1, 0.2, 0.4]
@@ -299,9 +325,23 @@ end
         @test_throws ArgumentError grid_convergence(h, [1.0, 1.0, 1.2])
         @test_throws ArgumentError grid_convergence(h, [0.0, 1.0, 3.0])
         @test_throws ArgumentError grid_convergence(h, [-1.0, 0.0, 3.0])
-        @test_throws ArgumentError grid_convergence(h, [1.0, NaN, 2.0])
+        @test_throws "finite" grid_convergence(h, [1.0, NaN, 2.0])
+        @test_throws "finite" grid_convergence(h, [1.0, 2.0, Inf])
+        # finite values whose differences overflow the ratio or the powers r^p
+        @test_throws "overflows" grid_convergence(h, [1.0e-300, 2.0e-300, 1.0e300])
+        @test_throws ArgumentError grid_convergence(h, [1.0, 1 + 1.0e-10, 1.0e300])
+        # a constant ratio of 1.1 and |ε32/ε21| = 10⁹⁹: an order of about 2400
+        @test_throws "exceeds 1024" grid_convergence(
+            [1.0, 1.1, 1.21],
+            [1.0, 1 + 1.0e-10, 1.0e89],
+        )
+        # equal differences give the order 1 where r32 < r21: ε32/ε21 = 1 lies above the
+        # threshold ln r32 / ln r21
+        even = grid_convergence([1.0, 2.0, 3.0], [2.0, 3.0, 4.0])
+        @test even.order ≈ 1.0 atol = 1e-9
+        @test even.extrapolated ≈ 1.0 atol = 1e-9
         @test_throws ArgumentError grid_convergence(h, [1.0, 1.1, 1.4]; safety_factor = 0.9)
-        @test_throws ArgumentError grid_convergence([0.1, 0.1, 0.4], [1.0, 1.1, 1.4])
+        @test_throws "distinct" grid_convergence([0.1, 0.1, 0.4], [1.0, 1.1, 1.4])
         # φ_ext = 0 for q = h²: the extrapolated relative error is infinite, the rest finite
         vanishing = grid_convergence(h, h .^ 2)
         @test vanishing.extrapolated == 0 && isinf(vanishing.extrapolated_relative_error)
@@ -435,6 +475,28 @@ end
         tiny = fit_order([0.4, 0.2, 0.1], [0.16, 0.04, 0.01 * (1 + 1e-5)])
         @test 0 < tiny.standard_error < 5e-5
         @test Convergence.fit_label("s", tiny) == "s: p = 2.0000"
+        # the printed report gives a small standard error two significant digits, and the
+        # interval as many decimals
+        io = IOBuffer()
+        steps = 2.0 .^ -(2:7)
+        convergence_table(io, fit_order(steps, steps .^ 2 .* (1 .+ 3.0e-4 .* steps)))
+        printed = String(take!(io))
+        @test occursin(r"± 0\.0*[1-9][0-9] \(", printed)
+        bounds = match(r"interval \[([0-9.]+), ([0-9.]+)\]", printed)
+        @test bounds.captures[1] != bounds.captures[2]
+        # grid values close together are printed with the digits that tell them apart
+        close = grid_convergence([0.01, 0.02, 0.04], [1.00001, 1.00004, 1.00016])
+        convergence_table(io, close)
+        printed = String(take!(io))
+        values = [
+            match(Regex("$grid grid .* = ([0-9.]+)\$"), line) for
+            grid in ("fine", "medium", "coarse") for
+            line in split(printed, '\n') if occursin("$grid grid", line)
+        ]
+        @test allunique(m.captures[1] for m in values)
+        extrapolated = match(r"extrapolated value\s+(\S+)\n", printed).captures[1]
+        @test parse(Float64, extrapolated) ≈ 1.0 atol = 1.0e-7
+        @test extrapolated != values[1].captures[1]
         @test Convergence.fit_label("L2", exact) == "L2: p = 2.00"
         @test occursin(
             r"^Linf: p = \d\.\d+ ± 0\.\d+$",
@@ -456,6 +518,9 @@ end
         @test fig isa Convergence.Figure
         # the figure is drawn under its own theme and leaves the active one alone
         @test makie.current_default_theme().fontsize[] == theme_before
+        axis = first(block for block in fig.content if block isa makie.Axis)
+        @test axis.xgridstyle[] == :dash
+        @test axis.xminorticksvisible[] == false
         both = convergence_figure(
             ["L2" => exact, "Linf" => noisy];
             reference_orders = [1, 2],
@@ -566,6 +631,18 @@ end
                 [growing, "--quantity", "--no-csv", "--no-figure"];
                 io = IOBuffer(),
             )
+            # the error names the column it came from
+            @test_throws "column 'q'" main(
+                [growing, "--quantity", "--no-csv", "--no-figure"];
+                io = IOBuffer(),
+            )
+            # options of a fit that --quantity does not make are refused
+            for option in (["--skip", "1"], ["--confidence", "0.9"])
+                @test_throws "--quantity makes none" main(
+                    [arbitrary, "--quantity", option..., "--no-csv", "--no-figure"];
+                    io = IOBuffer(),
+                )
+            end
             custom = joinpath(dir, "custom.toml")
             write(custom, "[fit]\nskip_coarsest = 2\n[figures]\nformat = \"svg\"\n")
             configured = main(

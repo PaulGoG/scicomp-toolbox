@@ -4,8 +4,9 @@ Observed order of accuracy of a numerical scheme from a sequence of errors again
 step size. The tool forms the pairwise orders of successive levels, fits the order and
 the constant of e ≈ C hᵖ by least squares with a Student-t interval, and, for a quantity
 of interest without a known exact value, applies the three-grid procedure of Celik et al.
-with Richardson extrapolation and the grid convergence index. Each run prints a report,
-writes the levels to a CSV file and draws a publication figure. The package
+with Richardson extrapolation and the grid convergence index. Each run prints a report
+and, for every series with an error table, writes the levels to a CSV file and draws a
+publication figure. The package
 `Convergence` implements the tool and can be used directly from Julia.
 
 ```
@@ -24,7 +25,7 @@ convergence/
 │   ├── figure.jl                # theme, figure, export
 │   └── cli.jl                   # input CSV, command line
 └── test/
-    ├── Project.toml             # Aqua, ExplicitImports, JET, Test
+    ├── Project.toml             # Aqua, ExplicitImports, JET, LinearAlgebra, Test
     └── runtests.jl
 ```
 
@@ -51,8 +52,10 @@ The three finest levels of each series go through the three-grid procedure, whos
 is printed first. The table and the figure then show the distance |q − q_ext| of every
 level from the extrapolated value, with the order of the three-grid procedure. Those
 three levels lie on that power law by construction, so no fit is made and no interval is
-given; coarser levels show whether the sequence was already on it. A series that
-converges in an oscillatory manner gets the three-grid report only.
+given; coarser levels show whether the sequence was already on it, and `--skip` and
+`--confidence` are refused. A series that converges in an oscillatory manner gets the
+three-grid report only; a series the procedure refuses stops the run with an error that
+names its column.
 
 ## Method
 
@@ -169,8 +172,10 @@ orders appear as dotted grey lines through the coarsest fitted point of the firs
 series, labelled with their slope at the fine end. The strip below shows the pairwise
 orders at the finer step size of each pair, with the fitted order as a dashed guide; a
 sequence that has not reached its asymptotic order shows as a drift away from it. The
-legend above names each series with its fitted order and standard error, printed with as
-many decimals as the error needs; series differ by colour and by marker. The x ticks sit
+legend above names each series with its fitted order and its standard error, printed with
+as many decimals as the error needs (up to four; below that the order stands alone with
+four, and alone with two when the fit is exact or has no interval); series differ by
+colour and by marker. The x ticks sit
 at the step sizes when there are at most eight of them between 10⁻³ and 10⁴ and their
 labels fit side by side, at the 1, 2, 5 values or the decades otherwise.
 `convergence_figure` draws under its own theme and leaves the active Makie theme as it

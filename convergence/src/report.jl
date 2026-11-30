@@ -18,8 +18,28 @@ g4(x::Real) = @sprintf("%.4g", x)
 
 fitted_count(estimate::OrderEstimate) = count(level -> level.fitted, estimate.levels)
 
-"Decimals that show a standard error `σ` with two significant digits, from two to four."
-order_decimals(σ::Real) = clamp(ceil(Int, -log10(σ)) + 1, 2, 4)
+"""
+Decimals that show a standard error `σ` with two significant digits, from two to `most`
+(four in a legend, nine in the printed report).
+"""
+order_decimals(σ::Real; most::Integer = 4) = clamp(ceil(Int, -log10(σ)) + 1, 2, most)
+
+"""
+    resolving(x, values...) -> String
+
+`x` with as many significant digits as tell apart the numbers `values` it is printed
+beside: at least four, and two more than the ratio of the largest magnitude among them
+to their smallest difference needs, up to seventeen.
+"""
+function resolving(x::Real, values::Real...)
+    largest = maximum(abs, (x, values...))
+    gaps = [abs(a - b) for a in (x, values...), b in (x, values...) if a != b]
+    digits = 4
+    if !isempty(gaps) && largest > 0
+        digits = clamp(ceil(Int, log10(largest / minimum(gaps))) + 2, 4, 17)
+    end
+    return @sprintf("%.*g", digits, x)
+end
 
 """
     convergence_table(io::IO, estimate::OrderEstimate; label::AbstractString = "error")
@@ -73,7 +93,7 @@ function convergence_table(io::IO, estimate::OrderEstimate; label::AbstractStrin
         println(io, "Order p = $(g3(p)) (exact power law over $m levels)")
     else
         low, high = estimate.confidence_interval
-        d = order_decimals(σ)
+        d = order_decimals(σ; most = 9)
         # a standard error below the last printed decimal keeps two significant digits
         deviation = σ < 0.5 * 10.0^-d ? @sprintf("%.1e", σ) : @sprintf("%.*f", d, σ)
         println(
@@ -105,12 +125,14 @@ function convergence_table(
     φ1, φ2, φ3 = grid.values
     r21, r32 = grid.refinement_ratios
     println(io, "Three-grid procedure (Celik et al. 2008) for $label")
-    println(io, "  fine grid      h = $(g4(h1)), $label = $(g4(φ1))")
-    println(io, "  medium grid    h = $(g4(h2)), $label = $(g4(φ2))")
-    println(io, "  coarse grid    h = $(g4(h3)), $label = $(g4(φ3))")
+    # the values and the extrapolated one with the digits that tell them apart
+    shown(x) = resolving(x, φ1, φ2, φ3, grid.extrapolated)
+    println(io, "  fine grid      h = $(g4(h1)), $label = $(shown(φ1))")
+    println(io, "  medium grid    h = $(g4(h2)), $label = $(shown(φ2))")
+    println(io, "  coarse grid    h = $(g4(h3)), $label = $(shown(φ3))")
     println(io, "  refinement ratios                r21 = $(g3(r21)), r32 = $(g3(r32))")
     println(io, "  observed order                   p = $(g3(grid.order))")
-    println(io, "  extrapolated value               $(g4(grid.extrapolated))")
+    println(io, "  extrapolated value               $(shown(grid.extrapolated))")
     println(io, "  approximate relative error       e_a = $(g3(grid.relative_error))")
     println(
         io,

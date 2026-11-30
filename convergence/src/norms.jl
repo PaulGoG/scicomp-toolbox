@@ -58,18 +58,27 @@ function error_norm(
     if norm === :L1
         return Float64(μ * sum((deviation(a, b) for (a, b) in zip(u, u_ref)); init = 0.0))
     elseif norm === :L2
-        return Float64(
-            sqrt(μ * sum((deviation(a, b)^2 for (a, b) in zip(u, u_ref)); init = 0.0)),
-        )
+        return Float64(sqrt(μ) * scaled_norm([deviation(a, b) for (a, b) in zip(u, u_ref)]))
     elseif norm === :Linf
         return Float64(maximum((deviation(a, b) for (a, b) in zip(u, u_ref)); init = 0.0))
     end
-    reference = sqrt(sum((abs(widened(b))^2 for b in u_ref); init = 0.0))
+    reference = scaled_norm([abs(widened(b)) for b in u_ref])
     reference == 0 &&
         throw(ArgumentError("the reference vanishes; the relative error norm is undefined"))
-    return Float64(
-        sqrt(sum((deviation(a, b)^2 for (a, b) in zip(u, u_ref)); init = 0.0)) / reference,
-    )
+    return Float64(scaled_norm([deviation(a, b) for (a, b) in zip(u, u_ref)]) / reference)
+end
+
+"""
+    scaled_norm(magnitudes::AbstractVector{<:Real}) -> Real
+
+Euclidean norm of the non-negative `magnitudes`, computed on the entries divided by the
+largest of them, so that their squares neither underflow nor overflow; in the precision
+of the entries. Zero for an empty vector.
+"""
+function scaled_norm(magnitudes::AbstractVector{<:Real})
+    largest = maximum(magnitudes; init = zero(eltype(magnitudes)))
+    (iszero(largest) || !isfinite(largest)) && return largest
+    return largest * sqrt(sum(m -> (m / largest)^2, magnitudes))
 end
 
 function error_norm(u::Number, u_ref::Number, norm::Symbol = :L2; measure::Real = 1)

@@ -92,7 +92,7 @@ function usage(io::IO = stdout)
                                   three finest levels give the order, the extrapolated
                                   value and the grid convergence index, and the error of
                                   each level is its distance from the extrapolated value;
-                                  no fit is made, so --skip and --confidence do not apply
+                                  no fit is made, so --skip and --confidence are refused
           --reference-orders L    comma-separated slopes > 0 of the reference lines
                                   (default: [figures].reference_orders)
           --xlabel TEXT           x-axis label (default: [figures].xlabel)
@@ -221,6 +221,12 @@ function main(args::Vector{String} = ARGS; io::IO = stdout)
         i += 1
     end
     file === nothing && throw(ArgumentError("an input CSV file is required; see --help"))
+    # options of the fit, which --quantity does not make
+    (quantity && (skip !== nothing || confidence !== nothing)) && throw(
+        ArgumentError(
+            "--skip and --confidence apply to the fit of an error series; --quantity makes none",
+        ),
+    )
 
     configured = load_settings(config_path)
     settings = StudySettings(
@@ -250,11 +256,16 @@ function main(args::Vector{String} = ARGS; io::IO = stdout)
                 ),
             )
             finest = sortperm(h)[1:3]
-            grid = grid_convergence(
-                h[finest],
-                values[finest];
-                safety_factor = settings.safety_factor,
-            )
+            grid = try
+                grid_convergence(
+                    h[finest],
+                    values[finest];
+                    safety_factor = settings.safety_factor,
+                )
+            catch err
+                err isa ArgumentError || rethrow()
+                throw(ArgumentError("column '$name': $(err.msg)"))
+            end
             push!(grids, name => grid)
             convergence_table(io, grid; label = name)
             if grid.oscillatory
