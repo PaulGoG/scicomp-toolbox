@@ -106,6 +106,9 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             ),
             ("[data]\nseed = -1", "[data].seed"),
             ("[data]\nseed = 1.5", "[data].seed"),
+            # TOML reads these as Int128 and UInt64: within ">= 0", outside Int64
+            ("[data]\nseed = 9223372036854775808", "[data].seed"),
+            ("[data]\nseed = 0x8000000000000000", "[data].seed"),
             ("[output]\nformat = \"jpg\"", "[output].format"),
             ("[output]\nformat = 3", "[output].format"),
             ("print = 3", "[print]"),
@@ -124,6 +127,7 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
         @test gallery_settings("[print]\nwidth_mm = 40").width_mm == 40.0
         @test gallery_settings("[print]\nwidth_mm = 400").width_mm == 400.0
         @test gallery_settings("[print]\ndpi = 72\n[data]\nseed = 0").seed == 0
+        @test gallery_settings("[data]\nseed = 9223372036854775807").seed == typemax(Int64)
         @test gallery_settings("[print]\ndpi = 2400").dpi == 2400
         @test gallery_settings("[print]\nmax_megapixels = 1000").max_megapixels == 1000.0
 
@@ -149,7 +153,8 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
     @testset "Registry" begin
         settings = Gallery.load_settings(shipped)
         @test [figure.name for figure in Gallery.FIGURES] == names
-        @test fieldnames(Gallery.GalleryFigure) == (:name, :description, :canvas, :draw)
+        @test fieldnames(Gallery.GalleryFigure) ==
+              (:name, :description, :canvas, :fitted, :draw)
         canvases = Dict(
             "time-series" => (1200, 1130),
             "scaling" => (900, 780),
@@ -160,6 +165,8 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             "corner" => (900, 900),
         )
         sizes = standard_sizes()
+        # the two figures with equal scales take their height from the panel
+        @test [figure.name for figure in Gallery.FIGURES if figure.fitted] == ["parameter-plane", "field"]
         for figure in Gallery.FIGURES
             @test figure.canvas == canvases[figure.name]
             @test !isempty(figure.description)
@@ -262,6 +269,12 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
         @test length(lines) == 7
         @test all(occursin(name, line) for (name, line) in zip(names, lines))
         @test occursin("1200 × 1130", lines[1])
+        # the two figures with equal scales take their height from the panel
+        @test occursin(r"^parameter-plane\s+900 × fit ", lines[4])
+        @test occursin(r"^field\s+900 × fit ", lines[6])
+        # --list validates what it is given
+        @test_throws ArgumentError gallery_main("--list", "--format", "jpg")
+        @test_throws ArgumentError gallery_main("--list", "--only", "nothing-of-the-kind")
         status, help = gallery_main("--help")
         @test status == 0
         @test occursin("--out-dir", help)
@@ -384,10 +397,35 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
         @test render["seed"] == settings.seed
         @test occursin(r"^[0-9a-f]{40}$", render["commit"])
         @test render["dirty"] == false
+        # drawn from the sources as they are: an image older than its code fails here,
+        # and docs/render.jl is due
+        @test render["sources_sha256"] == Gallery.drawing_digest()
         @test haskey(render["packages"], "FigureStandard")
         @test haskey(render["packages"], "CairoMakie")
         # the page gives every image an alternative text
         @test length(collect(eachmatch(r"!\[[^\]]{20,}\]\(assets/", page))) == 7
+    end
+
+    @testset "Digest of the drawing sources" begin
+        mktempdir() do dir
+            copy = joinpath(dir, "figure-standard")
+            for file in Gallery.drawing_sources(tool)
+                mkpath(dirname(joinpath(copy, file)))
+                cp(joinpath(tool, file), joinpath(copy, file))
+            end
+            digest = Gallery.drawing_digest(copy)
+            @test digest == Gallery.drawing_digest()
+            @test occursin(r"^[0-9a-f]{64}$", digest)
+            # one byte more in any of the sources changes it
+            for file in ("src/theme.jl", "gallery/gallery.jl", "config.toml")
+                path = joinpath(copy, file)
+                original = read(path)
+                write(path, vcat(original, UInt8[0x20]))
+                @test Gallery.drawing_digest(copy) != digest
+                write(path, original)
+            end
+            @test Gallery.drawing_digest(copy) == digest
+        end
     end
 
     @testset "Images of a documentation page and their record" begin
@@ -416,8 +454,13 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             @test render["seed"] == settings.seed
             @test render["px_per_unit"] ≈ 4 / 3
             @test render["julia"] == string(VERSION)
-            @test sort(collect(keys(render["packages"]))) ==
-                  ["CairoMakie", "FigureStandard", "Makie", "PairPlots"]
+            @test render["sources_sha256"] == Gallery.drawing_digest()
+            # every package that drew, the font and rasterisation libraries among them
+            for name in
+                ("CairoMakie", "FigureStandard", "Makie", "PairPlots", "MathTeXEngine")
+                @test VersionNumber(render["packages"][name]) isa VersionNumber
+            end
+            @test any(startswith("FreeType"), keys(render["packages"]))
             @test render["packages"]["FigureStandard"] == "0.1.0"
             # a second run replaces what is there and records it again
             first_digest = record["assets"]["scaling.png"]["sha256"]

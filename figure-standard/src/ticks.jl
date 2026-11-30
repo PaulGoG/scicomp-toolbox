@@ -202,9 +202,18 @@ function axis_multiplier(low::Real, high::Real)
     m = Float64(max(abs(low), abs(high)))
     m == 0 && return 0
     1.0e-3 <= m < 1.0e4 && return 0
-    k = floor(Int, log10(m))
-    # an exact power of ten whose log10 falls short of the integer
-    m >= 10.0^(k + 1) * (1 - 1.0e-12) && (k += 1)
+    return decade_exponent(m)
+end
+
+"""
+    decade_exponent(value::Float64) -> Int
+
+The exponent n with 10ⁿ ≤ `value` < 10ⁿ⁺¹ for a positive finite `value`, exact at the
+powers of ten, where `log10` may fall short of the integer.
+"""
+function decade_exponent(value::Float64)
+    k = floor(Int, log10(value))
+    value >= 10.0^(k + 1) * (1 - 1.0e-12) && (k += 1)
     return k
 end
 
@@ -290,7 +299,9 @@ magnitude: a plain decimal is the mantissa with its point moved.
 """
 function linear_labels(positions::Vector{Float64}, plain::Bool)
     isempty(positions) && return Any[]
-    k = last(decompose(maximum(positions)))
+    # the decade of the largest tick itself: rounded to three digits first, 99980 would
+    # count as 10⁵ and give mantissas below one
+    k = decade_exponent(maximum(positions))
     scale = 10.0^k
     # in two steps where the power of ten itself leaves the range of a float
     half = k ÷ 2

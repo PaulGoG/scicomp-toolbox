@@ -10,9 +10,12 @@ julia run.jl figure-standard --out-dir plots/gallery          # the figures as P
 julia figure-standard/docs/render.jl                          # the images of this page
 ```
 
-The second command redraws the images and writes `assets/PROVENANCE.toml`: the commit
-and the seed the images were drawn from, the versions of the packages that drew them, and
-the size and SHA-256 of every file. The test suite compares the images with that record.
+The second command redraws the images and writes `assets/PROVENANCE.toml`: the commit,
+the SHA-256 of the drawing sources (`src/*.jl`, `gallery/gallery.jl`, `config.toml`) and
+the seed the images were drawn from, the version of every package loaded to draw them,
+and the size and SHA-256 of every file. The test suite compares the images with that
+record and the recorded digest with the sources as they are, so an image older than its
+code fails the suite.
 
 ## Time series, stacked dashboard
 
@@ -36,9 +39,10 @@ guide. Two decades lie inside the range of the step size, so its axis takes the 
 ## Spectra and residuals
 
 Canvas 900 × 780. Two families of curves, data solid and fit dashed in a darker shade of
-the family colour, under a legend with one group per family. The fitted peak
-frequencies stand on a line between the panels, each in the colour of its channel, and
-the noise floor is labelled in a muted colour.
+the family colour, under a legend with one group per family. The peak frequency of each
+channel, the frequency of its largest sample on the 0.5 Hz grid of the spectrum, stands
+on a line between the panels in the colour of the channel, and the noise floor is
+labelled in a muted colour.
 
 ![Power spectral densities of two channels with a resonance each, data and fit, a labelled noise floor, the two peak frequencies between the panels, and a strip with the ratio of data to fit](assets/spectrum.png)
 

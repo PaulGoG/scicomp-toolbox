@@ -6,7 +6,7 @@ dpi = 300  # resolution of a PNG at the printed width [dpi]; integer in [72, 240
 max_megapixels = 100.0  # largest PNG the gallery writes [megapixels]; in (0, 1000]
 
 [data]
-seed = 20261127  # seed of the synthetic data; integer >= 0
+seed = 20261127  # seed of the synthetic data; integer in [0, 2^63 - 1]
 
 [output]
 format = "pdf"  # one of: "pdf" | "png" | "svg"

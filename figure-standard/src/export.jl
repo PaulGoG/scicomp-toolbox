@@ -214,8 +214,9 @@ is always number one. A target whose own name ends in `_#k` is treated like any 
 name. With `backup = false` an existing file is replaced.
 
 Throws `ArgumentError`, before anything is written, for an extension other than the four
-above or none, when `width_mm` or `dpi` is not positive and finite, and when `path`
-exists and is not a file.
+above or none, when `width_mm` or `dpi` is not positive and finite, when `path` exists
+and is not a file, and for a PNG whose pixel density at `width_mm` exceeds what the
+32-bit field of its pHYs chunk holds (a width below about a micrometre).
 
 # Example
 ```julia
@@ -241,6 +242,16 @@ function save_figure(
     )
     check_positive_finite("width_mm", width_mm)
     check_positive_finite("dpi", dpi)
+    if ext == ".png"
+        pixels = size(fig.scene)[1] * px_per_unit(fig, width_mm; dpi)
+        per_metre = (pixels + 1) / (Float64(width_mm) / 1000)
+        per_metre <= typemax(UInt32) || throw(
+            ArgumentError(
+                "cannot export $path: $(round(Int, pixels)) pixels across $width_mm mm " *
+                "are more pixels per metre than a PNG can state",
+            ),
+        )
+    end
     target = abspath(path)
     # a directory in the way would be moved aside, or removed with all it holds
     (ispath(target) && !isfile(target)) &&

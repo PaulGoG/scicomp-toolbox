@@ -5,8 +5,9 @@
     PALETTE
 
 Colours of the series cycle, eight `Makie.RGBAf` of opacity 1: the seven colours of
-Wong (2011), doi:10.1038/nmeth.1618, in their order (blue, orange, bluish green, reddish
-purple, sky blue, vermillion, yellow), followed by the dark grey
+Wong (2011), doi:10.1038/nmeth.1618, in the order of `Makie.wong_colors()` (blue,
+orange, bluish green, reddish purple, sky blue, vermillion, yellow), followed by the dark
+grey
 `RGBAf(0.35, 0.35, 0.35, 1)`. Black is left out of the cycle, for model curves and
 thresholds.
 

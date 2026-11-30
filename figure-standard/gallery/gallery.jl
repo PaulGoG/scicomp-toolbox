@@ -13,7 +13,7 @@ using CairoMakie: Makie
 using FigureStandard
 using StableRNGs: StableRNG
 using PairPlots: PairPlots, pairplot
-using SHA: sha256
+using SHA: SHA, sha256
 using TOML: TOML
 using Printf: @sprintf
 using Statistics: mean, std
@@ -152,7 +152,14 @@ function validate_settings(raw::AbstractDict)
         "in (0, 1000]",
         x -> 0 < x <= 1000,
     )
-    seed = bounded_integer(data, "data", "seed", 20261127, ">= 0", x -> x >= 0)
+    seed = bounded_integer(
+        data,
+        "data",
+        "seed",
+        20261127,
+        "in [0, 2^63 - 1]",
+        x -> 0 <= x <= typemax(Int64),
+    )
     format = get(output, "format", "pdf")
     (format isa AbstractString && format in FORMATS) || throw(
         ArgumentError(
@@ -271,11 +278,18 @@ end
     quantity(name, symbol[, unit]) -> RichText
 
 Axis label of a quantity: its name, its symbol in italics and, when given, its unit
-upright in square brackets (`Frequency f [Hz]`).
+upright in square brackets (`Frequency f [Hz]`). A difference operator that opens the
+symbol stays upright (`Δp`: Δ upright, p italic), as ISO 80000-2 sets it.
 """
-quantity(name, symbol) = rich(name, " ", rich(symbol; font = :italic))
+quantity(name, symbol) = rich(name, " ", symbol_text(symbol))
 function quantity(name, symbol, unit)
-    return rich(name, " ", rich(symbol; font = :italic), " [", unit, "]")
+    return rich(name, " ", symbol_text(symbol), " [", unit, "]")
+end
+
+"The symbol of a quantity in italics, a leading `Δ` upright."
+function symbol_text(symbol::AbstractString)
+    startswith(symbol, 'Δ') || return rich(symbol; font = :italic)
+    return rich("Δ", rich(String(chop(symbol; head = 1, tail = 0)); font = :italic))
 end
 
 """
@@ -577,8 +591,9 @@ end
 
 Power spectral densities [V² Hz⁻¹] of two channels over 100–200 Hz on a canvas of size
 `canvas`: Lorentzian lines on a noise floor with log-normal scatter, the model curves as
-the fits, the noise floor, a row with the peak frequency [Hz] of each channel estimated
-from the data, and a strip with the ratio of data to fit.
+the fits, the noise floor, a row with the peak frequency [Hz] of each channel (the
+frequency of its largest sample on the 0.5 Hz grid, which one decimal resolves), and a
+strip with the ratio of data to fit.
 """
 function draw_spectrum(rng, sizes, canvas)
     f = 100:0.5:200
@@ -1024,17 +1039,19 @@ end
 # --- registry --------------------------------------------------------------------------
 
 """
-    GalleryFigure(name, description, canvas, draw)
+    GalleryFigure(name, description, canvas, fitted, draw)
 
 One figure of the gallery: its name (file stem and name on the command line), its
-composition type in one line, the canvas it is drawn on in canvas units, and
-`draw(rng, sizes) -> Figure`, called under the theme. A figure with equal scales on both
-axes keeps the width of its canvas and takes its height from the panel.
+composition type in one line, the canvas it is drawn on in canvas units, whether its
+height follows the panel, and `draw(rng, sizes) -> Figure`, called under the theme. A
+figure with equal scales on both axes (`fitted`) keeps the width of its canvas and takes
+its height from the panel.
 """
 struct GalleryFigure
     name::String
     description::String
     canvas::Tuple{Int, Int}
+    fitted::Bool
     draw::Function
 end
 
@@ -1043,10 +1060,11 @@ function gallery_figure(
     name::AbstractString,
     description::AbstractString,
     canvas::Tuple{Int, Int},
-    draw_canvas::Function,
+    draw_canvas::Function;
+    fitted::Bool = false,
 )
     draw = (rng, sizes) -> draw_canvas(rng, sizes, canvas)
-    return GalleryFigure(String(name), String(description), canvas, draw)
+    return GalleryFigure(String(name), String(description), canvas, fitted, draw)
 end
 
 """
@@ -1078,7 +1096,8 @@ const FIGURES = GalleryFigure[
         "parameter-plane",
         "Two-dimensional parameter plane",
         canvas_size(),
-        draw_parameter_plane,
+        draw_parameter_plane;
+        fitted = true,
     ),
     gallery_figure(
         "state-chart",
@@ -1086,7 +1105,13 @@ const FIGURES = GalleryFigure[
         canvas_size(; wide = true),
         draw_state_chart,
     ),
-    gallery_figure("field", "Heat map of a field", canvas_size(), draw_field),
+    gallery_figure(
+        "field",
+        "Heat map of a field",
+        canvas_size(),
+        draw_field;
+        fitted = true,
+    ),
     gallery_figure(
         "corner",
         "Posterior corner plot",
@@ -1157,6 +1182,33 @@ function png_size(path::AbstractString)
     return (word(17), word(21))
 end
 
+"Files of the tool the images are drawn from, relative to its directory."
+drawing_sources(tool::AbstractString) = vcat(
+    sort!([
+        joinpath("src", f) for f in readdir(joinpath(tool, "src")) if endswith(f, ".jl")
+    ]),
+    [joinpath("gallery", "gallery.jl"), "config.toml"],
+)
+
+"""
+    drawing_digest(tool::AbstractString = <figure-standard>) -> String
+
+SHA-256, in hexadecimal, over the files an image of the gallery is drawn from: the
+sources of the package (`src/*.jl`), `gallery/gallery.jl` and `config.toml`, each as its
+relative path and its bytes, in a fixed order. Any edit of these files changes it, so an
+image recorded with another digest may be older than the code that would draw it.
+"""
+function drawing_digest(tool::AbstractString = dirname(@__DIR__))
+    context = SHA.SHA256_CTX()
+    for file in drawing_sources(tool)
+        SHA.update!(context, codeunits(replace(file, '\\' => '/')))
+        SHA.update!(context, UInt8[0x00])
+        SHA.update!(context, read(joinpath(tool, file)))
+        SHA.update!(context, UInt8[0x00])
+    end
+    return bytes2hex(SHA.digest!(context))
+end
+
 """
     render_documentation(assets_dir::AbstractString, settings::Settings;
                          commit::AbstractString, dirty::Bool) -> String
@@ -1164,11 +1216,12 @@ end
 Draw every figure of [`FIGURES`](@ref) into `assets_dir/<name>.png` at
 `PAGE_PX_PER_UNIT` pixels per canvas unit ([`render_page_image`](@ref)) and write the
 record `assets_dir/PROVENANCE.toml`: under `[render]` the `commit` of the source and
-whether its working tree was `dirty`, as the caller found them, the seed, the pixels per
-unit, the Julia version and the versions of FigureStandard, CairoMakie, Makie and
-PairPlots; under `[assets]` the size in bytes, the SHA-256 and the pixel size of every
-image. Existing images and an existing record are replaced. Returns the path of the
-record.
+whether its working tree was `dirty`, as the caller found them, the digest of the files
+the images are drawn from ([`drawing_digest`](@ref)), the seed, the pixels per unit, the
+Julia version and the version of every package loaded once the images are drawn, which
+includes the font, LaTeX and rasterisation libraries; under `[assets]` the size in bytes,
+the SHA-256 and the pixel size of every image. Existing images and an existing record are
+replaced. Returns the path of the record.
 """
 function render_documentation(
     assets_dir::AbstractString,
@@ -1188,16 +1241,16 @@ function render_documentation(
             "height_px" => height,
         )
     end
-    packages = Dict{String, Any}(
-        "FigureStandard" => string(pkgversion(FigureStandard)),
-        "CairoMakie" => string(pkgversion(CairoMakie)),
-        "Makie" => string(pkgversion(Makie)),
-        "PairPlots" => string(pkgversion(PairPlots)),
-    )
+    packages = Dict{String, Any}()
+    for (id, loaded) in Base.loaded_modules
+        version = pkgversion(loaded)
+        version === nothing || (packages[id.name] = string(version))
+    end
     record = Dict{String, Any}(
         "render" => Dict{String, Any}(
             "commit" => String(commit),
             "dirty" => dirty,
+            "sources_sha256" => drawing_digest(),
             "seed" => settings.seed,
             "px_per_unit" => PAGE_PX_PER_UNIT,
             "julia" => string(VERSION),
@@ -1208,8 +1261,9 @@ function render_documentation(
     path = joinpath(assets_dir, "PROVENANCE.toml")
     open(path, "w") do io
         println(io, "# Record of the images of gallery.md, written by docs/render.jl: the")
-        println(io, "# commit and the seed they were drawn from, the versions of the")
-        println(io, "# packages that drew them, and each file.")
+        println(io, "# commit, the digest of the drawing sources and the seed they were")
+        println(io, "# drawn from, the versions of the packages that drew them, and each")
+        println(io, "# file.")
         println(io)
         TOML.print(io, record; sorted = true)
     end
@@ -1237,23 +1291,29 @@ function usage(io::IO = stdout)
           --format FORMAT   pdf, png or svg (default: [output].format)
           --only NAME       render the figure NAME only; may be repeated (see --list)
           --config PATH     configuration file (default: config.toml next to the tool)
-          --list            list the figures: name, canvas, composition type
+          --list            list the figures: name, canvas (fit: height from the panel),
+                            composition type
           -h, --help
         """,
     )
     return nothing
 end
 
-"Print one line per figure to `io`: name, canvas and composition type."
+"""
+Print one line per figure to `io`: name, canvas and composition type. The canvas of a
+figure whose height follows its panel reads `900 × fit`: the height is known only once the
+figure is drawn.
+"""
 function print_list(io::IO = stdout)
     for figure in FIGURES
+        height = figure.fitted ? "fit" : string(figure.canvas[2])
         println(
             io,
             @sprintf(
-                "%-16s %4d × %-4d  %s",
+                "%-16s %4d × %-4s  %s",
                 figure.name,
                 figure.canvas[1],
-                figure.canvas[2],
+                height,
                 figure.description
             ),
         )
@@ -1319,14 +1379,14 @@ function main(
         end
         i += 1
     end
+    (format === nothing || format in FORMATS) ||
+        throw(ArgumentError("--format must be one of pdf, png, svg, got '$format'"))
+    selected = select_figures(only)
     if list
         print_list(io)
         return 0
     end
     out_dir === nothing && throw(ArgumentError("--out-dir is required; see --help"))
-    (format === nothing || format in FORMATS) ||
-        throw(ArgumentError("--format must be one of pdf, png, svg, got '$format'"))
-    selected = select_figures(only)
     settings = load_settings(config_path)
     if format !== nothing
         settings = Settings(

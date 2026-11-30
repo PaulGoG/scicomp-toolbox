@@ -35,6 +35,8 @@ module FigureStandard
 
 using Makie:
     Makie, Cycle, Figure, Fixed, Theme, resize_to_layout!, rich, rowsize!, superscript
+# not public API of GridLayoutBase; its version follows the bound Makie sets, and the tests
+# of size_to_panels! pin the behaviour relied on
 using Makie.GridLayoutBase: Row, determinedirsize
 using Printf: @sprintf
 

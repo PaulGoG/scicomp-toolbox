@@ -176,8 +176,9 @@ Exponents and subscripts are drawn at about two thirds of the text they belong t
 labels are at 6 pt and their exponents near 4 pt. Where a journal states a smallest type
 size, `legible_fontsize(width_mm; canvas_width = 900, min_font_pt = 7)` returns the font
 size at which the annotations print at that size, never less than 26: 32.0 for 86 mm.
-The theme at that font size is the same layout with larger type on the same canvas, and
-a figure drawn for it needs its own check for collisions.
+Every length of the theme follows the font size, so at that size lines, markers, ticks,
+gaps and padding grow by the same factor (1.23 at 86 mm) on the same canvas; a figure
+drawn for it needs its own check for collisions.
 
 ```julia
 fontsize = legible_fontsize(86)
@@ -238,6 +239,7 @@ A linear axis far from unity takes a common factor out of its labels. The factor
 the end of the axis as a label of its own:
 
 ```julia
+sizes = standard_sizes()
 n = axis_multiplier(0, 8.0e-4)                         # -4; 0 within [10⁻³, 10⁴), never 1
 ax = Axis(fig[1, 1]; ytickformat = multiplier_format(n))
 Label(fig[1, 1, Top()], multiplier_label(n); halign = :left, fontsize = sizes.ticklabel)
@@ -291,7 +293,7 @@ dpi = 300  # resolution of a PNG at the printed width [dpi]; integer in [72, 240
 max_megapixels = 100.0  # largest PNG the gallery writes [megapixels]; in (0, 1000]
 
 [data]
-seed = 20261127  # seed of the synthetic data; integer >= 0
+seed = 20261127  # seed of the synthetic data; integer in [0, 2^63 - 1]
 
 [output]
 format = "pdf"  # one of: "pdf" | "png" | "svg"
@@ -304,9 +306,12 @@ are refused before anything is drawn: at the defaults the largest image is 25
 megapixels, at 400 mm and 2400 dpi it would be 1571.
 
 `julia figure-standard/docs/render.jl` redraws the images of the gallery page at 4/3
-pixel per canvas unit and writes `docs/assets/PROVENANCE.toml` with the commit and seed
-they were drawn from, the versions of the packages that drew them, and the size and
-SHA-256 of every file. The test suite compares the images with that record.
+pixel per canvas unit and writes `docs/assets/PROVENANCE.toml` with the commit, the
+SHA-256 of the drawing sources (`src/*.jl`, `gallery/gallery.jl`, `config.toml`) and the
+seed they were drawn from, the version of every package loaded to draw them, and the size
+and SHA-256 of every file. The test suite compares the images with that record and the
+recorded digest with the sources as they are: after any edit of those files the images
+are drawn again from the committed tree.
 
 ## Tests
 

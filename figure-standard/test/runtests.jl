@@ -564,6 +564,34 @@ end
             @test size(grown.scene)[2] > unfixed + 20
             @test panel.scene.viewport[].widths[2] ≈ 420 atol = 1
 
+            # a label and a horizontal colour bar settle the height of their row; an empty
+            # row and a vertical colour bar alone do not, and a call that leaves them out
+            # is refused with nothing changed
+            for (content!, settled) in (
+                (f -> Label(f[1, 1], "Run 12"), true),
+                (f -> Colorbar(f[1, 1]; vertical = false, limits = (0, 1)), true),
+                (f -> nothing, false),
+                (f -> Colorbar(f[1, 1]; limits = (0, 1)), false),
+            )
+                other = Figure(; size = canvas_size())
+                content!(other)
+                lower = Axis(other[2, 1])
+                Makie.update_state_before_display!(other)
+                if settled
+                    size_to_panels!(other, 2 => 300)
+                else
+                    rowsizes = copy(other.layout.rowsizes)
+                    offsets = other.layout.offsets
+                    canvas = size(other.scene)
+                    @test_throws ArgumentError size_to_panels!(other, 2 => 300)
+                    @test other.layout.rowsizes == rowsizes
+                    @test other.layout.offsets == offsets
+                    @test size(other.scene) == canvas
+                    size_to_panels!(other, 1 => 40, 2 => 300)
+                end
+                @test lower.scene.viewport[].widths[2] ≈ 300 atol = 1
+            end
+
             # the width of the canvas stays where the layout settles a width of its own
             narrow = Figure(; size = canvas_size())
             Axis(narrow[1, 1]; width = 500)
@@ -612,6 +640,35 @@ end
                 @test count(==("pHYs"), types) == 1
                 @test findfirst(==("pHYs"), types) < findfirst(==("IDAT"), types)
                 @test all(last, png_chunks(png))
+                # a PNG without the chunk receives one, before the image data
+                bare = joinpath(dir, "single-bare.png")
+                bytes = read(png)
+                at = 9
+                while at <= length(bytes)
+                    len = Int(ntoh(only(reinterpret(UInt32, bytes[at:(at + 3)]))))
+                    if String(bytes[(at + 4):(at + 7)]) == "pHYs"
+                        deleteat!(bytes, at:(at + 11 + len))
+                        break
+                    end
+                    at += 12 + len
+                end
+                write(bare, bytes)
+                @test !("pHYs" in first.(png_chunks(bare)))
+                FigureStandard.set_png_width!(bare, 86)
+                types = first.(png_chunks(bare))
+                @test count(==("pHYs"), types) == 1
+                @test findfirst(==("pHYs"), types) < findfirst(==("IDAT"), types)
+                @test all(last, png_chunks(bare))
+                @test png_width_mm(bare) ≈ 86 atol = 0.05
+                # a width at which the density no longer fits the chunk is refused before
+                # anything is drawn
+                listing = readdir(dir)
+                @test_throws ArgumentError save_figure(
+                    joinpath(dir, "speck.png"),
+                    fig;
+                    width_mm = 1.0e-4,
+                )
+                @test readdir(dir) == listing
                 fine =
                     save_figure(joinpath(dir, "fine.png"), fig; width_mm = 178, dpi = 600)
                 @test first(png_pixels(fine)) / (178 / MM_PER_INCH) >= 599.5
@@ -1000,6 +1057,12 @@ end
         positions, labels = log_ticks(1.0e303, floatmax())
         @test positions ≈ 10.0 .^ (303:308)
         @test length(labels) == 6
+        # linear ticks just below a power of ten: the mantissas stay in [1, 10)
+        positions, labels = log_ticks(99910, 99990)
+        @test all(p -> 99910 <= p <= 99990, positions)
+        @test all(l -> occursin(r"^9\.99[0-9]*×10\^\{4\}$", l), flat.(labels))
+        positions, labels = log_ticks(99.91, 99.99; style = :power)
+        @test all(l -> l isa AbstractString && startswith(l, "99.9"), labels)
 
         # the pair is what an axis takes
         with_theme(theme_standard()) do
