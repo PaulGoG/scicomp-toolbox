@@ -558,6 +558,11 @@ end
             @test panel.scene.viewport[].widths[2] ≈ 420 atol = 1
             @test_throws ArgumentError size_to_panels!(grown, 2 => 420)
             @test_throws ArgumentError size_to_panels!(grown, -1 => 420)
+            # the row of the legend, row 0 of the grown layout, can be fixed as well
+            unfixed = size(grown.scene)[2]
+            size_to_panels!(grown, 0 => 60, 1 => 420)
+            @test size(grown.scene)[2] > unfixed + 20
+            @test panel.scene.viewport[].widths[2] ≈ 420 atol = 1
 
             # the width of the canvas stays where the layout settles a width of its own
             narrow = Figure(; size = canvas_size())
@@ -991,6 +996,10 @@ end
         positions, labels = log_ticks(1.0e300, floatmax())
         @test positions ≈ 10.0 .^ (300:2:308)
         @test length(labels) == 5
+        # six decades below the largest float: the infinite seventh is not a tick
+        positions, labels = log_ticks(1.0e303, floatmax())
+        @test positions ≈ 10.0 .^ (303:308)
+        @test length(labels) == 6
 
         # the pair is what an axis takes
         with_theme(theme_standard()) do
