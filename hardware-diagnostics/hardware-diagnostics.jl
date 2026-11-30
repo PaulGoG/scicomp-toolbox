@@ -20,4 +20,12 @@ catch err
 end
 CONFIG === nothing && exit(0)
 const LOADED_BACKENDS = load_accelerator_packages(CONFIG.gpu_backend)
-run_diagnostics(CONFIG; base_dir = @__DIR__, loaded_backends = LOADED_BACKENDS)
+# a plan with nothing to run, such as --gpu-only without a functional device, is reported
+# the same way
+try
+    run_diagnostics(CONFIG; base_dir = @__DIR__, loaded_backends = LOADED_BACKENDS)
+catch err
+    (err isa ArgumentError && startswith(err.msg, "nothing to benchmark")) || rethrow()
+    println(stderr, "hardware-diagnostics: ", err.msg)
+    exit(2)
+end

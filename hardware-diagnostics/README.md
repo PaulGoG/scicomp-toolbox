@@ -56,17 +56,20 @@ reference run on the same operands of size `verification_size` for every element
 every device, and each kernel result is compared with the reference entry by entry. In
 the standard model of floating-point arithmetic each result lies within
 γₘ·|A|(|B| + |C|) of the exact D, with γₘ = mu/(1 − mu), m = 2N + 2 and u the unit
-roundoff of T. For complex types m = 4N + 2 and the bound carries a factor √2: a complex
-product puts two real products into each component, and a library kernel may accumulate
-the components separately with fused multiply-adds (Higham 2002, §3.1 and §3.6,
-doi:[10.1137/1.9780898718027](https://doi.org/10.1137/1.9780898718027)). With these
-constants the bound holds for any summation order. Two correct results therefore
+roundoff of T. For complex types m = 4N + 2 and the bound carries a factor √2: the 2N complex products
+of an entry put 4N real products into each component, and a kernel may sum them in one
+chain, as a library does that accumulates the second product onto D (Higham 2002, §3.1
+and §3.6, doi:[10.1137/1.9780898718027](https://doi.org/10.1137/1.9780898718027)).
+With these constants the bound holds for any summation order; the kernels `ka` and
+`ka_tiled` stay within 2N + 1 roundings per component, and the larger constant is there
+for the libraries, whose order of summation is not documented. Two correct results therefore
 differ by at most twice the bound, and the log reports the largest deviation as a
 fraction of it; integers must agree exactly. A deviation above the bound aborts the run.
-The bound is a worst case. Observed deviations are about 1 % of it at N = 72, and for
+The bound is a worst case. Observed deviations are about 1 % of it at N = 72. For
 `Float16` it is comparable to the entries of D themselves, so there the check detects
-only gross errors. No bound of this form exists once m·u ≥ 1, which limits
-`verification_size` to 1022 when `Float16` is configured. Element types the library
+only gross errors, and it grows faster with N than they do: at N = 96 a result of zeros
+is still rejected with a margin of about 2, from N ≈ 150 on it would pass. With `Float16`
+configured, `verification_size` is therefore at most 96. Element types the library
 cannot multiply on a device are reported as unverifiable and fail as individual points.
 The default `verification_size = 72` is not a multiple of the 16 × 16 tile, so the
 padded edge tiles of the tiled kernel and the partial work-groups of the naive kernel
@@ -181,26 +184,26 @@ the command-line options apply on top. Unknown keys are rejected.
 
 ```toml
 [benchmark]
-engines = ["blas", "ka", "ka_tiled"]  # non-empty subset of: "blas" | "ka" | "ka_tiled"
-problem_sizes = [1024, 2048]  # positive integers, N of the N × N operands
-target_types = ["Float16", "Float32", "Float64", "Int32", "Int64"]  # subset of: Float16 | Float32 | Float64 | ComplexF32 | ComplexF64 | Int16 | Int32 | Int64
+engines = ["blas", "ka", "ka_tiled"]  # non-empty subset of: "blas" | "ka" | "ka_tiled"; case and surrounding spaces ignored, repeats merged
+problem_sizes = [1024, 2048]  # non-empty list of distinct positive integers, N of the N × N operands; at most 16383 with Int16
+target_types = ["Float16", "Float32", "Float64", "Int32", "Int64"]  # non-empty subset without repeats, names as written, of: Float16 | Float32 | Float64 | ComplexF32 | ComplexF64 | Int16 | Int32 | Int64
 seed = 20260907  # integer >= 0; seeds the operand generator
 
 [sampling]
-min_sampling_time_s = 0.5  # finite float > 0 [s]; sampling continues until this budget and min_samples are both met
+min_sampling_time_s = 0.5  # finite number > 0 [s]; sampling continues until this budget and min_samples are both met
 min_samples = 3  # integer in [1, 10000]
 max_samples = 30  # integer in [min_samples, 10000]
-max_point_seconds = 60.0  # finite float > 0 [s]; a point predicted above this per evaluation is skipped; also caps the sampling time of a point, overriding min_samples
+max_point_seconds = 60.0  # finite number > 0 [s]; a point predicted above this per evaluation is skipped; also caps the sampling time of a point, overriding min_samples
 
 [hardware]
-run_cpu = true  # boolean
-gpu_backend = "auto"  # one of: "none" | "auto" | "oneapi" | "cuda" | "amdgpu" | "metal"
-thread_sweep_ceiling = "physical"  # one of: "physical" | "logical"
+run_cpu = true  # boolean; false needs a gpu_backend other than "none"
+gpu_backend = "auto"  # one of: "none" | "auto" | "oneapi" | "cuda" | "amdgpu" | "metal"; case and surrounding spaces ignored
+thread_sweep_ceiling = "physical"  # one of: "physical" | "logical"; case and surrounding spaces ignored
 verify_kernels = true  # boolean; cross-engine check against mul! before benchmarking
-verification_size = 72  # integer in [8, 1024]; at most 1022 when Float16 is verified
+verification_size = 72  # integer in [8, 1024]; at most 96 when Float16 is verified
 
 [safety]
-memory_safety_fraction = 0.75  # float in (0.0, 0.95]; usable fraction of free host memory or of device memory
+memory_safety_fraction = 0.75  # number in (0, 0.95]; usable fraction of free host memory or of device memory
 
 [output]
 export_csv = true  # boolean

@@ -28,6 +28,11 @@ const PRESET_SIZES = Dict{String, Vector{Int}}(
 
 const ENGINE_NAMES = string.(ENGINES)
 const SWEEP_CEILINGS = ("physical", "logical")
+# Largest verification size for Float16. The tolerance 2c|A|(|B| + |C|) grows like N²·u
+# against entries of D of order √N: with the operands of `create_matrix` a result of
+# zeros is rejected with a margin of about 2 at N = 96 and passes from N ≈ 150 on
+# (measured on five seeds, 2026-11-30).
+const FLOAT16_VERIFICATION_LIMIT = 96
 
 const KNOWN_KEYS = Dict{String, Vector{String}}(
     "" => ["benchmark", "sampling", "hardware", "safety", "output"],
@@ -301,13 +306,16 @@ function validate_config(raw::AbstractDict; preset::String = "config")
     verification_size =
         get_integer(hardware, "verification_size", 72, "hardware"; low = 8, high = 1024)
     for T in target_types
-        (
-            !verify_kernels ||
-            T <: Integer ||
-            accumulation_roundoff(T, verification_size) < 1
-        ) || throw(
+        (!verify_kernels || T <: Integer) && continue
+        constant = T <: Complex ? "(4N + 2)·u" : "(2N + 2)·u"
+        accumulation_roundoff(T, verification_size) < 1 || throw(
             ArgumentError(
-                "[hardware].verification_size = $verification_size admits no rounding-error bound for $T ((2N + 2)·u ≥ 1); at most $(floor(Int, 1 / eps(real(T))) - 2) for this type",
+                "[hardware].verification_size = $verification_size admits no rounding-error bound for $T ($constant ≥ 1)",
+            ),
+        )
+        (T === Float16 && verification_size > FLOAT16_VERIFICATION_LIMIT) && throw(
+            ArgumentError(
+                "[hardware].verification_size = $verification_size is above $FLOAT16_VERIFICATION_LIMIT, the largest size at which the Float16 check still rejects a result of zeros",
             ),
         )
     end

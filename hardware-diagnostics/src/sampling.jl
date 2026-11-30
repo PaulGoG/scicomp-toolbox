@@ -20,8 +20,10 @@ struct SamplingPolicy
         max_samples::Integer,
         max_point_seconds::Real,
     )
-        min_sampling_time_s > 0 || throw(
-            ArgumentError("min_sampling_time_s must be > 0, got $min_sampling_time_s"),
+        (isfinite(min_sampling_time_s) && min_sampling_time_s > 0) || throw(
+            ArgumentError(
+                "min_sampling_time_s must be finite and > 0, got $min_sampling_time_s",
+            ),
         )
         min_samples >= 1 ||
             throw(ArgumentError("min_samples must be >= 1, got $min_samples"))
@@ -30,8 +32,11 @@ struct SamplingPolicy
                 "max_samples must be >= min_samples, got $max_samples < $min_samples",
             ),
         )
-        max_point_seconds > 0 ||
-            throw(ArgumentError("max_point_seconds must be > 0, got $max_point_seconds"))
+        (isfinite(max_point_seconds) && max_point_seconds > 0) || throw(
+            ArgumentError(
+                "max_point_seconds must be finite and > 0, got $max_point_seconds",
+            ),
+        )
         return new(
             Float64(min_sampling_time_s),
             Int(min_samples),

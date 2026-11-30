@@ -97,9 +97,12 @@ end
 """
     launch_dual_gemm!(backend, D, A, B, C) -> D
 
-Run [`dual_gemm_kernel!`](@ref) on `backend` over `size(D)` and synchronize.
+Run [`dual_gemm_kernel!`](@ref) on `backend` over `size(D)` and synchronize. Throws
+`DimensionMismatch` unless the operands are square matrices of one size
+([`check_operands`](@ref)): the kernel indexes without bounds checks.
 """
 function launch_dual_gemm!(backend::KernelAbstractions.Backend, D, A, B, C)
+    check_operands(D, A, B, C)
     kernel! = dual_gemm_kernel!(backend, WORKGROUP_SIZE)
     kernel!(D, A, B, C; ndrange = size(D))
     KernelAbstractions.synchronize(backend)
@@ -110,9 +113,11 @@ end
     launch_dual_gemm_tiled!(backend, D, A, B, C) -> D
 
 Run [`dual_gemm_tiled_kernel!`](@ref) on `backend` over `size(D)` rounded up to whole
-tiles and synchronize.
+tiles and synchronize. Throws `DimensionMismatch` unless the operands are square matrices
+of one size ([`check_operands`](@ref)).
 """
 function launch_dual_gemm_tiled!(backend::KernelAbstractions.Backend, D, A, B, C)
+    check_operands(D, A, B, C)
     kernel! = dual_gemm_tiled_kernel!(backend, WORKGROUP_SIZE)
     padded = cld.(size(D), TILE) .* TILE
     kernel!(D, A, B, C; ndrange = padded)
@@ -141,16 +146,27 @@ Throws `DimensionMismatch` before any engine runs unless `A`, `B`, `C` and `D` a
 matrices of one common size.
 """
 function evaluate_engine!(engine::Symbol, backend::KernelAbstractions.Backend, D, A, B, C)
+    check_operands(D, A, B, C)
+    engine === :blas && return dual_gemm_blas!(backend, D, A, B, C)
+    engine === :ka && return launch_dual_gemm!(backend, D, A, B, C)
+    engine === :ka_tiled && return launch_dual_gemm_tiled!(backend, D, A, B, C)
+    throw(ArgumentError("unknown engine :$engine; expected one of $(join(ENGINES, ", "))"))
+end
+
+"""
+    check_operands(D, A, B, C) -> Nothing
+
+Throws `DimensionMismatch` unless `D`, `A`, `B` and `C` are square matrices of one size,
+the only shape the kernels index correctly.
+"""
+function check_operands(D, A, B, C)
     n = size(D, 1)
     all(X -> ndims(X) == 2 && size(X) == (n, n), (D, A, B, C)) || throw(
         DimensionMismatch(
             "the operands must be square matrices of one size, got $(size(D)), $(size(A)), $(size(B)), $(size(C))",
         ),
     )
-    engine === :blas && return dual_gemm_blas!(backend, D, A, B, C)
-    engine === :ka && return launch_dual_gemm!(backend, D, A, B, C)
-    engine === :ka_tiled && return launch_dual_gemm_tiled!(backend, D, A, B, C)
-    throw(ArgumentError("unknown engine :$engine; expected one of $(join(ENGINES, ", "))"))
+    return nothing
 end
 
 """
@@ -222,10 +238,14 @@ integer_range_safe(::Type, N::Integer) = true
 
 m·u for one evaluation of D = A·B + A·C in the precision of `T`, with the unit roundoff
 u = eps/2 of the real type underlying `T`. For real `T`, m = 2N + 2: 2N products per
-entry and the addition of the two `mul!` results. For complex `T`, m = 4N + 2: a complex
-product contributes two real products to each of the real and imaginary parts, and an
-engine that accumulates each part on its own with fused multiply-adds (vendor GEMM
-kernels do) sums 4N real products per part.
+entry and the addition of the two `mul!` results. For complex `T`, m = 4N + 2: the 2N
+complex products of an entry put 4N real products into each of its real and imaginary
+parts, and m = 4N + 2 covers every order in which a kernel sums them, one chain through
+both products of D = A·B + A·C included. The `blas` engine forms that chain when the
+library accumulates its second call, `mul!(D, A, C, true, true)`, onto D; the kernels
+`ka` and `ka_tiled` stay within 2N + 1 roundings per part. The order of summation of
+the vendor libraries of the backends is not documented, so the constant covers every
+order.
 """
 function accumulation_roundoff(::Type{T}, N::Integer) where {T}
     m = (T <: Complex ? 4 : 2) * Int(N) + 2

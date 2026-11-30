@@ -310,9 +310,18 @@ end
             d["hardware"]["verification_size"] = size
             d["hardware"]["verify_kernels"] = verify
         end)
-        @test_throws "at most 1022" validate_config(half(1023, true))
-        @test validate_config(half(1022, true)).verification_size == 1022
+        # beyond the limit a result of zeros would pass the Float16 check
+        limit = HD.FLOAT16_VERIFICATION_LIMIT
+        @test_throws "above $limit" validate_config(half(limit + 1, true))
+        @test validate_config(half(limit, true)).verification_size == limit
         @test validate_config(half(1023, false)).verification_size == 1023
+        let rng = Xoshiro(1), M(X) = Float64.(abs.(X))
+            A, B, C = (create_matrix(rng, Float16, limit) for _ in 1:3)
+            R = evaluate_engine!(:blas, CPU(), similar(A), A, B, C)
+            tolerance =
+                2 * HD.rounding_error_bound(Float16, limit) .* (M(A) * (M(B) .+ M(C)))
+            @test HD.bound_ratio(zeros(Float16, limit, limit), R, tolerance) > 1
+        end
         @test_throws ArgumentError validate_config(
             altered(d -> d["hardware"]["run_cpu"] = false),
         )
@@ -879,7 +888,7 @@ end
         end
     end
 
-    @testset "Review fixes" begin
+    @testset "Bounds, operand shapes, budgets and operation counts" begin
         # a fused, componentwise complex accumulation exceeds the (2N + 2)·u constant and
         # stays within the (4N + 2)·u one
         let
@@ -914,7 +923,8 @@ end
             Aw, Bw, Cw = W.(A), W.(B), W.(C)
             reference = Aw * Bw + Aw * Cw
             bound = HD.rounding_error_bound(T, N) .* (abs.(Aw) * (abs.(Bw) .+ abs.(Cw)))
-            for engine in HD.KERNEL_ENGINES
+            # mul! as well: it is the reference of the verification
+            for engine in HD.ENGINES
                 D = evaluate_engine!(engine, cpu, similar(A), A, B, C)
                 @test all(abs.(D .- reference) .<= bound)
             end
@@ -922,7 +932,7 @@ end
         for N in (17, 50)
             A, B, C = (create_matrix(rng, Int16, N) for _ in 1:3)
             reference = Int64.(A) * Int64.(B) + Int64.(A) * Int64.(C)
-            for engine in HD.KERNEL_ENGINES
+            for engine in HD.ENGINES
                 @test evaluate_engine!(engine, cpu, similar(A), A, B, C) == reference
             end
         end
@@ -944,6 +954,21 @@ end
             )
         end
 
+        # the launch functions check the operands themselves: the kernels index without
+        # bounds checks, and mismatched B and C would be read out of bounds
+        for launch in (HD.launch_dual_gemm!, HD.launch_dual_gemm_tiled!)
+            @test_throws DimensionMismatch launch(
+                cpu,
+                zeros(4, 4),
+                zeros(4, 4),
+                zeros(2, 2),
+                zeros(2, 2),
+            )
+        end
+        # a NaN anywhere in the result fails the verification
+        @test isnan(HD.bound_ratio([NaN], [1.0], [1.0]))
+        @test isnan(HD.bound_ratio([1.0, NaN], [1.0, 1.0], [1.0, 1.0]))
+
         @test_throws ArgumentError validate_config(
             altered(d -> d["sampling"]["min_sampling_time_s"] = Inf),
         )
@@ -951,6 +976,18 @@ end
             altered(d -> d["sampling"]["max_point_seconds"] = Inf),
         )
         @test_throws ArgumentError parse_cli_args(["--min-time", "Inf"], TOOL_DIR)
+        @test_throws ArgumentError SamplingPolicy(;
+            min_sampling_time_s = Inf,
+            min_samples = 1,
+            max_samples = 1,
+            max_point_seconds = 1,
+        )
+        @test_throws ArgumentError SamplingPolicy(;
+            min_sampling_time_s = 1,
+            min_samples = 1,
+            max_samples = 1,
+            max_point_seconds = NaN,
+        )
 
         # an empty plan fails before any output file exists
         mktempdir() do dir
