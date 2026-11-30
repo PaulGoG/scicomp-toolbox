@@ -26,7 +26,7 @@ using TOML: TOML
 ENV["GIT_CONFIG_GLOBAL"] = Sys.iswindows() ? "NUL" : "/dev/null"
 ENV["GIT_CONFIG_NOSYSTEM"] = "1"
 
-const VALUE_TYPES = Union{String, Int, Bool, Vector{String}, Vector{Dict{String, Any}}}
+const VALUE_TYPES = Union{String, Int64, Bool, Vector{String}, Vector{Dict{String, Any}}}
 const VERSIONED_MANIFEST = "Manifest-v$(VERSION.major).$(VERSION.minor).toml"
 
 function git_run(dir::AbstractString, args::AbstractString...)
@@ -109,7 +109,7 @@ end
         ]
         @test host["hostname"] == gethostname()
         @test host["cpu_threads"] === Sys.CPU_THREADS
-        @test host["total_memory_bytes"] === Int(Sys.total_memory())
+        @test host["total_memory_bytes"] === Int64(Sys.total_memory())
         @test host["cpu_model"] == strip(host["cpu_model"]) && !isempty(host["cpu_model"])
         @test (host["os"], host["arch"], host["machine"]) ==
               (string(Sys.KERNEL), string(Sys.ARCH), Sys.MACHINE)
@@ -561,5 +561,79 @@ end
         @test cd(() -> manifest_path("Project.toml"), resolved) ==
               joinpath(resolved, "Manifest.toml")
         @test host_record()["total_memory_bytes"] isa Int64
+    end
+
+    @testset "review of the third round" begin
+        function repository(files::Pair...)
+            root = project_directory(files...)
+            git_run(root, "init")
+            git_run(root, "add", "-A")
+            git_run(root, "commit", "-m", "feat: first version")
+            return root
+        end
+        environment = dirname(Base.active_project())
+        julia = `$(Base.julia_cmd()) --startup-file=no --project=$environment`
+
+        # a write cut short by the file system, here a limit on the file size, raises an
+        # error and leaves no file
+        if Sys.islinux() && Sys.which("bash") !== nothing
+            path = joinpath(realpath(mktempdir()), "short.toml")
+            code = """
+            using RunProvenance
+            try
+                RunProvenance.write_new(ARGS[1], repeat("a", 4096))
+                print("written")
+            catch err
+                print(nameof(typeof(err)))
+            end
+            """
+            limited = `bash -c "trap '' XFSZ; ulimit -f 1; exec \"\$0\" \"\$@\"" $julia -e $code $path`
+            @test read(limited, String) == "ErrorException"
+            @test !ispath(path)
+        end
+
+        # an existing file is refused, unchanged, and no temporary file is left beside it
+        directory = realpath(mktempdir())
+        path = joinpath(directory, "provenance.toml")
+        write(path, "a = 1\n")
+        @test_throws ArgumentError RunProvenance.write_new(path, "b = 2\n")
+        @test read(path, String) == "a = 1\n"
+        @test readdir(directory) == ["provenance.toml"]
+        RunProvenance.write_new(joinpath(directory, "second.toml"), UInt8[0x61, 0x0a])
+        @test read(joinpath(directory, "second.toml"), String) == "a\n"
+        @test readdir(directory) == ["provenance.toml", "second.toml"]
+
+        # in a system image the package is initialised before Julia reads the name of
+        # the script: the name is then taken at the first record
+        root = repository()
+        mkpath(joinpath(root, "scripts"))
+        write(
+            joinpath(root, "scripts", "run.jl"),
+            """
+            using RunProvenance
+            RunProvenance.PROGRAM[] = ""
+            record = provenance(; project = $(repr(root)))
+            print(join(get(record, "untracked_sources", String[]), ","))
+            """,
+        )
+        @test read(Cmd(`$julia scripts/run.jl`; dir = root), String) == "scripts/run.jl"
+
+        # a project file in the repository that links to an environment kept outside it:
+        # the root stays in the repository, which gives the commit
+        if !Sys.iswindows()
+            root = repository()
+            outside = project_directory()
+            mkpath(joinpath(root, "env"))
+            symlink(
+                joinpath(outside, "Project.toml"),
+                joinpath(root, "env", "Project.toml"),
+            )
+            git_run(root, "add", "-A")
+            git_run(root, "commit", "-m", "feat: linked environment")
+            record = provenance(; project = joinpath(root, "env", "Project.toml"))
+            @test record["gitcommit"] == head_of(root)
+            @test record["project_file"] == "Project.toml"
+            @test !haskey(record, "untracked_sources")
+        end
     end
 end

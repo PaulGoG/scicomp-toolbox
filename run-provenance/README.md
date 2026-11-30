@@ -79,7 +79,8 @@ tagsave(datadir("runs", name * ".jld2"), merge(result, provenance(; git = false)
 ```
 
 `write_provenance(path, record)` writes the record as a TOML sidecar instead and never
-overwrites an existing file. `snapshot_manifest` copies the resolved manifest of the
+overwrites an existing file. The file appears complete or not at all: it is written beside
+its target, its size checked, and then linked into place. `snapshot_manifest` copies the resolved manifest of the
 active project into a run directory and leaves an identical copy already there in place.
 
 The record names the machine: the host name, and in `versioninfo` the `JULIA_*`
@@ -92,6 +93,13 @@ What the record does not hold:
   that runs is itself untracked or ignored, `untracked_sources` names it; other
   untracked code that the run includes leaves no trace. The script is the one Julia was
   started with, resolved when the package is loaded: load the package before any `cd`.
+  Built into a system image, the package is loaded before Julia knows the script, which
+  is then resolved at the first record. With `session = false` the script is no source,
+  and a script outside the work tree, or reached through a tracked link that leads out
+  of it, is never named.
+- A file inside a git submodule is named in `untracked_sources` although the submodule
+  tracks it, since the status query of the outer repository does not reach into it; a
+  change inside the submodule makes the outer commit `-dirty` in any case.
 - Only the manifest of the project is recorded. A package loaded from another
   environment of the load path, such as the default environment, is not in it, and a
   package developed by path appears in the manifest without a tree hash.
@@ -99,7 +107,10 @@ What the record does not hold:
 
 ## Keys
 
-Paths are relative to `root`, by default the directory of the project.
+Paths are relative to `root`, by default the directory of the project. For a project
+reached through a symbolic link that is where the link points when it lies in a git work
+tree, and where the link is otherwise; a link below `root` to a file outside it is named
+by the link.
 
 | Key | Value | Source |
 |---|---|---|
@@ -124,11 +135,12 @@ Paths are relative to `root`, by default the directory of the project.
 
 `inputs` and `accelerators` are present also when empty. With `session = false` the
 record has none of the keys from `julia_version` to `versioninfo` and no `accelerators`;
-with `git = false`, neither `gitcommit` nor `untracked_sources`. A git failure other than "no repository" or "no
-commit", such as a repository owned by another user, is thrown and not passed over. A
-CUDA record carries
-`driver_version` in addition; a Metal record has no `runtime_version`, and its
-`memory_bytes` is the recommended working set of the unified memory.
+with `git = false`, neither `gitcommit` nor `untracked_sources`. A git failure other than
+"no repository" or "no commit", such as a repository owned by another user, is thrown
+and not passed over; a status query of a single file that fails reads as tracked, as
+`LibGit2.status` reports it. A CUDA record carries `driver_version` in addition; a Metal
+record has no `runtime_version`, and its `memory_bytes` is the recommended working set of
+the unified memory.
 
 ## Command line
 

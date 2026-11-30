@@ -29,6 +29,21 @@ function __init__()
 end
 
 """
+    program_file() -> String
+
+Absolute path of the script Julia was started with, `""` without one. Resolved when the
+package is loaded; a package built into a system image is initialised before Julia
+reads the name of the script, and there the name is resolved at the first call instead,
+against the working directory of that moment.
+"""
+function program_file()
+    if isempty(PROGRAM[]) && !isempty(PROGRAM_FILE)
+        PROGRAM[] = abspath(PROGRAM_FILE)
+    end
+    return PROGRAM[]
+end
+
+"""
     sha256_hex(path::AbstractString) -> String
 
 Lower-case hexadecimal SHA-256 digest of the file at `path`, read as a stream so that a
@@ -115,26 +130,51 @@ end
 """
     default_root(project::AbstractString) -> String
 
-The default root of the relative paths of a record, as an absolute path with symbolic
-links resolved: `project` itself when it is a directory, the directory of the project
-file otherwise.
+The default root of the relative paths of a record, as an absolute path: `project`
+itself when it is a directory, the directory of the project file otherwise. A project
+reached through a symbolic link is taken where the link points when that lies in a git
+work tree, which covers a link into a repository from outside; otherwise where the link
+is, which covers a repository that links to an environment kept outside it.
 """
 function default_root(project::AbstractString)
-    # through a symbolic link: the root is where the project is, not where the link is
-    path = ispath(project) ? realpath(project) : abspath(project)
-    return isdir(path) ? path : dirname(path)
+    given = abspath(project)
+    given = isdir(given) ? given : dirname(given)
+    ispath(project) || return given
+    target = realpath(project)
+    target = isdir(target) ? target : dirname(target)
+    (target == realpath(given) || in_work_tree(target) || !in_work_tree(given)) &&
+        return target
+    return given
+end
+
+"Whether `directory` lies in the work tree of a git repository."
+function in_work_tree(directory::AbstractString)
+    try
+        return LibGit2.with(repo -> !LibGit2.isbare(repo), LibGit2.GitRepoExt(directory))
+    catch err
+        err isa LibGit2.GitError || rethrow()
+        return false
+    end
 end
 
 """
     relative_path(path::AbstractString, root::AbstractString) -> String
 
 `path` relative to the directory `root`, both resolved through symbolic links, with `/`
-as separator on every platform. Throws `ArgumentError` when `root` is not an existing
+as separator on every platform. A link below `root` to a file outside it is named by the
+link, the name the run was given. Throws `ArgumentError` when `root` is not an existing
 directory.
 """
 function relative_path(path::AbstractString, root::AbstractString)
     isdir(root) || throw(ArgumentError("root is not an existing directory: $root"))
-    relative = relpath(realpath(path), realpath(root))
+    top = realpath(root)
+    absolute = abspath(path)
+    outside(relative) = isabspath(relative) || first(splitpath(relative)) == ".."
+    relative = relpath(realpath(absolute), top)
+    if outside(relative)
+        kept = relpath(joinpath(realpath(dirname(absolute)), basename(absolute)), top)
+        outside(kept) || (relative = kept)
+    end
     return replace(relative, Base.Filesystem.path_separator => "/")
 end
 
@@ -340,7 +380,8 @@ function provenance(;
     if git
         # the project file, and the script that runs when the caller is the run
         sources = String[file]
-        (session && isfile(PROGRAM[])) && push!(sources, PROGRAM[])
+        script = program_file()
+        (session && isfile(script)) && push!(sources, script)
         merge!(record, git_record(root; sources))
     end
     stamp = Dates.format(Dates.now(Dates.UTC), dateformat"yyyy-mm-ddTHH:MM:SS")
@@ -352,11 +393,36 @@ end
 """
     write_new(path::AbstractString, content) -> Nothing
 
-Create the file `path` with `content`. The file is created exclusively, so that one
-made by another process since any earlier test is not truncated; an existing `path`
-throws `ArgumentError`.
+Create the file `path` with `content`, complete or not at all. The content is written to
+a temporary file beside `path`, its size is compared with that of `content` (a write cut
+short by a full disk or quota raises no error of its own), and the file is then linked
+to `path`, which fails when `path` exists: a file made by another process meanwhile is
+neither truncated nor seen half written. An existing `path` throws `ArgumentError`, a
+short write `ErrorException`. On a file system without hard links the file is created
+exclusively and written in place, and removed when the write fails.
 """
 function write_new(path::AbstractString, content)
+    expected = content isa AbstractString ? ncodeunits(content) : sizeof(content)
+    temporary = tempname(dirname(abspath(path)); cleanup = false)
+    try
+        write_exclusive(temporary, content, expected)
+        try
+            hardlink(temporary, path)
+        catch err
+            err isa Base.IOError || rethrow()
+            err.code == Base.UV_EEXIST &&
+                throw(ArgumentError("refusing to overwrite existing file: $path"))
+            # no hard links here: created exclusively in place instead
+            write_exclusive(path, content, expected)
+        end
+    finally
+        rm(temporary; force = true)
+    end
+    return nothing
+end
+
+"Create `path` exclusively with `content` of `expected` bytes; removed when it falls short."
+function write_exclusive(path::AbstractString, content, expected::Integer)
     flags =
         Base.Filesystem.JL_O_WRONLY | Base.Filesystem.JL_O_CREAT | Base.Filesystem.JL_O_EXCL
     file = try
@@ -368,6 +434,10 @@ function write_new(path::AbstractString, content)
     written = false
     try
         write(file, content)
+        size = stat(file).size
+        size == expected || error(
+            "wrote $size of $expected bytes to $path: the disk or the quota may be full",
+        )
         written = true
     finally
         close(file)
