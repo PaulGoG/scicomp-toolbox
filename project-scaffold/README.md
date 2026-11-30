@@ -53,20 +53,23 @@ Next steps:
       the launch check; it fails on changelog, badges and dependabot until the launch work is done
 ```
 
-The steps, in order: the action pins are resolved; PkgTemplates generates the skeleton
-with the plugins `ProjectFile`, `Tests` (with its own project), `License`, `Formatter`
-and `Documenter{GitHubActions}`, its `Git`, `Readme`, `TagBot` and `Dependabot` plugins
-switched off; the versions of the dependencies are resolved in a temporary environment;
-the project files are written; the templates are rendered; every manifest is removed;
+The steps, in order: the action pins are resolved; the versions of the dependencies are
+resolved in a temporary environment; PkgTemplates generates the skeleton with the plugins
+`ProjectFile`, `Tests` (with its own project), `License`, `Formatter` and
+`Documenter{GitHubActions}`, its `Git`, `Readme`, `TagBot` and `Dependabot` plugins
+switched off; the project files are written; the templates are rendered; every manifest is removed;
 the tree is formatted with the pinned formatter of the workbench against the package's
 own `.JuliaFormatter.toml`; with the commit, `git init`, `git add -A` and
 `git commit -m "chore: scaffold of NAME.jl"` are run; with the hook, `commit-guard install`.
 The commit is made only under an identity git is configured with: where `user.name` and
 `user.email` are not set, git is not left to make one up from the host, the repository
 stays without a commit, and a note says so. A hook that is not installed prints a note
-as well. When a step fails after PkgTemplates has made the directory, the directory is
-removed again, so that the next attempt is not refused; the error ends with what the
-formatter printed, when it was the formatter that failed.
+as well. When a step fails after PkgTemplates has made the directory, `git init` and
+`git add` included, the directory is removed again, so that the next attempt is not
+refused; PkgTemplates removes its own directory when it fails. The error ends with what
+the formatter printed, when it was the formatter that failed. Apart from the package, the
+tool writes only to the Julia depot and to temporary files, through the resolution of the
+dependencies.
 
 ## What is generated
 
@@ -101,9 +104,9 @@ Spectra/
 ├── src/
 │   └── Spectra.jl          # with the pipeline: load_configuration and run_directory
 └── test/
-    ├── Project.toml        # Aqua, JET, Test and the package by path
+    ├── Project.toml        # Aqua, ExplicitImports, JET, Test and the package by path
     ├── activate.jl
-    └── runtests.jl         # Aqua, JET from the current release series, unit tests
+    └── runtests.jl         # Aqua, ExplicitImports, JET from the current release series
 ```
 
 Without the pipeline layer, `configs/` and `scripts/` are absent, the root `Project.toml`
@@ -114,9 +117,12 @@ Every `[compat]` entry of a dependency names the release series of the version r
 at generation time (`"1"`, `"0.8"`), preceded by the series of `[compat_extra]`. JET,
 whose release series follow the Julia release, thus reads `"0.9, 0.13"` and still
 installs on a compat floor of 1.10. No entry is checked against a lower floor, which is
-why the floor cannot be set below 1.10. The auxiliary environments take the package through `[sources]`, which Julia reads from 1.11
-on; their `activate.jl` develops the package by path on older releases. No manifest is
-written, and none is tracked.
+why the floor cannot be set below 1.10. The auxiliary environments take the package
+through `[sources]`, which Julia reads from 1.11 on. On older releases the `activate.jl`
+of `docs/` and `bench/` develops the package by path; that of `test/` develops it into a
+temporary copy of the test environment, since a package developed into
+`test/Manifest.toml` makes `Pkg.test` refuse to merge the projects on Julia 1.10. No
+manifest is written, and none is tracked.
 
 ## Before the launch
 
@@ -134,16 +140,19 @@ on `changelog`, `badges` and `dependabot` until the launch work is done.
 
 `config.toml` next to the tool, or the file given with `--config`. Every key is
 optional and takes the default shown; unknown sections and keys, values of the wrong
-type, a `julia` that is not `MAJOR.MINOR`, a `style` outside the four names, a major that
-is not an integer of at least 0, and a `[compat_extra]` value that is not a list of
-non-empty strings are errors naming the key. An `[actions]` table replaces the default
+type, a `julia` that is not `MAJOR.MINOR` between 1.10 and the running release, a
+`license` that is not one of the SPDX identifiers PkgTemplates has a text for (its legacy
+aliases such as `BSD3` included), a `style` outside the four names, a `branch` git would
+refuse, a major that is not an integer of at least 0, and a `[compat_extra]` value that
+is not a list of entries Pkg accepts are errors naming the key. An `[actions]` table replaces the default
 table as a whole and must list every action the templates pin; the keys of
-`[compat_extra]` are added to the default `JET` entry or replace it.
+`[compat_extra]` are added to the default `JET` entry or replace it, and a key that names
+no dependency of the generated package has no effect.
 
 ```toml
 [package]
 julia = "1.10"                 # compat floor of the generated package; MAJOR.MINOR
-license = "MIT"                # licence name as PkgTemplates knows it
+license = "MIT"                # SPDX identifier: MIT, Apache-2.0, BSD-3-Clause, ...
 style = "blue"                 # "blue" | "sciml" | "yas" | "nostyle"
 branch = "main"                # default branch
 
@@ -172,7 +181,11 @@ formatter agree.
 
 The exit status is 0 when the package was generated, also when the first commit could
 not be made or the hook not installed, and 2 for an invalid argument or configuration,
-an existing package directory, a pin that cannot be resolved, or a missing formatter
-entry. Status 1 means that the generation itself failed, for instance in PkgTemplates,
-the resolution of the dependencies, the formatter or `git init`; the package directory
-may then be incomplete and is left for inspection.
+an existing package directory, a pin that cannot be resolved (git missing, offline, or
+no release of the series; the message ends with what git reported), or a missing
+formatter entry. Status 1 means that the generation itself failed, for instance in
+PkgTemplates, the resolution of the dependencies, the formatter or `git init`; the
+package directory is then removed.
+
+The workflows cancel a superseded run of a pull request, not of a push to the default
+branch, so that a documentation deployment in progress completes.

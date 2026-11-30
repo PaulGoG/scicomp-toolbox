@@ -159,7 +159,21 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
         @test_throws "julia" bad(Dict("package" => Dict("julia" => "1.10\n")))
         current = "$(VERSION.major).$(VERSION.minor)"
         @test bad(Dict("package" => Dict("julia" => current))).julia == current
-        for branch in ("ma in", "ma\"in", "main\n", "-main", "a..b", "")
+        # and the names git itself refuses
+        for branch in (
+            "ma in",
+            "ma\"in",
+            "main\n",
+            "-main",
+            "a..b",
+            "",
+            "main.lock",
+            "main/",
+            "a//b",
+            "a/.b",
+            "main.",
+            "a.lock/b",
+        )
             @test_throws "branch" bad(Dict("package" => Dict("branch" => branch)))
         end
         @test bad(Dict("package" => Dict("branch" => "release/1.x"))).branch ==
@@ -174,6 +188,16 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
         moved = bad(Dict("actions" => merge(ACTIONS, Dict("actions/checkout" => 8))))
         @test moved.actions["actions/checkout"] == 8
         @test_throws "JET" bad(Dict("compat_extra" => Dict("JET" => "0.9")))
+        @test_throws "not a compat entry" bad(
+            Dict("compat_extra" => Dict("JET" => ["0.9.x"])),
+        )
+        # licences by the SPDX identifier PkgTemplates has a text for; its legacy aliases
+        # would reach CITATION.cff unmapped
+        @test bad(Dict("package" => Dict("license" => "BSD-3-Clause"))).license ==
+              "BSD-3-Clause"
+        for alias in ("BSD3", "ASL", "GPL-3.0+", "Foo")
+            @test_throws "license" bad(Dict("package" => Dict("license" => alias)))
+        end
         @test_throws "host" bad(Dict("remote" => Dict("host" => 1)))
         @test_throws ArgumentError load_settings(joinpath(mktempdir(), "absent.toml"))
     end
@@ -202,6 +226,13 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
             @test_throws ArgumentError parse_authors(text)
         end
         @test_throws ArgumentError package_name("Spectra\n")
+        # the name of a module the generated environments load
+        for name in ("Test", "JET.jl", "Documenter", "Base")
+            @test_throws "load" package_name(name)
+        end
+        for text in ("A {B", "A }B", "Jane \xff Doe")
+            @test_throws ArgumentError parse_authors(text)
+        end
         @test cff_authors(["Jane Doe"]) ==
               "  - family-names: \"Doe\"\n    given-names: \"Jane\""
         @test cff_authors(["Mary Ann Smith", "CERN"]) ==
@@ -436,10 +467,12 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
         @test sort!(collect(keys(root["compat"]))) == ["DrWatson", "TOML", "julia"]
         @test (root["compat"]["julia"], root["compat"]["TOML"]) == ("1.10", "1")
         test = project(dir, "test")
-        @test sort!(collect(keys(test["deps"]))) == ["Aqua", "JET", "Spectra", "Test"]
+        @test sort!(collect(keys(test["deps"]))) ==
+              ["Aqua", "ExplicitImports", "JET", "Spectra", "Test"]
         @test test["deps"]["Spectra"] == root["uuid"]
         @test test["sources"] == Dict("Spectra" => Dict("path" => ".."))
-        @test sort!(collect(keys(test["compat"]))) == ["Aqua", "JET", "Test", "julia"]
+        @test sort!(collect(keys(test["compat"]))) ==
+              ["Aqua", "ExplicitImports", "JET", "Test", "julia"]
         @test startswith(test["compat"]["JET"], "0.9, 0.")
         @test test["compat"]["julia"] == "1.10"
         docs = project(dir, "docs")

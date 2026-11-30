@@ -21,6 +21,7 @@ Pkg.instantiate(; io = devnull)
 using Dates: Dates
 using Pkg: Pkg
 using PkgTemplates:
+    PkgTemplates,
     Dependabot,
     Documenter,
     Formatter,
@@ -42,6 +43,25 @@ const JULIA_VERSION = r"^\d+\.\d+\z"
 const PACKAGE_NAME = r"^[A-Z][A-Za-z0-9]*\z"
 const GITHUB_USER = r"^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?\z"
 const BRANCH_NAME = r"^[A-Za-z0-9][A-Za-z0-9._/-]*\z"
+# what git refuses in a branch name besides `..` (git-check-ref-format): a component that
+# starts with a dot, an empty component, a trailing slash or dot, a trailing `.lock`
+const BRANCH_REFUSED = r"/\.|//|/\z|\.\z|\.lock\z|\.lock/"
+# names of the modules a generated environment loads besides the package, and of the
+# core modules; a package of that name would take the place of the dependency
+const RESERVED_NAMES = (
+    "Aqua",
+    "Base",
+    "BenchmarkTools",
+    "Core",
+    "Documenter",
+    "DrWatson",
+    "ExplicitImports",
+    "JET",
+    "Main",
+    "Pkg",
+    "TOML",
+    "Test",
+)
 # Lowest compat floor of a generated package: the oldest Julia on which the entries
 # written for its test environment resolve (JET 0.9 needs Julia 1.10).
 const MINIMUM_FLOOR = v"1.10"
@@ -150,6 +170,21 @@ function series_list(value, section::AbstractString, key::AbstractString)
             "[$section].$key must be a list of non-empty strings, got $(repr(value))",
         ),
     )
+    for series in value
+        accepted = try
+            Pkg.Types.semver_spec(series)
+            true
+        catch err
+            err isa Union{ErrorException, ArgumentError, OverflowError, InexactError} ||
+                rethrow()
+            false
+        end
+        accepted || throw(
+            ArgumentError(
+                "[$section].$key: $(repr(series)) is not a compat entry Pkg accepts",
+            ),
+        )
+    end
     return String[String(x) for x in value]
 end
 
@@ -195,6 +230,14 @@ function validate_settings(raw::AbstractDict)
         "[package].julia",
     )
     license = string_setting(package, "package", "license", DEFAULT_PACKAGE.license)
+    # the SPDX identifiers PkgTemplates has a text for; its legacy aliases would reach
+    # CITATION.cff unmapped
+    licences = sort!(readdir(PkgTemplates.default_file("licenses")))
+    license in licences || throw(
+        ArgumentError(
+            "[package].license must be one of $(join(licences, ", ")), got $(repr(license))",
+        ),
+    )
     style = string_setting(package, "package", "style", DEFAULT_PACKAGE.style)
     style in STYLES || throw(
         ArgumentError(
@@ -203,10 +246,14 @@ function validate_settings(raw::AbstractDict)
     )
     branch = string_setting(package, "package", "branch", DEFAULT_PACKAGE.branch)
     # it is written into YAML, into Julia string literals and onto a git command line
-    (occursin(BRANCH_NAME, branch) && !occursin("..", branch)) || throw(
+    (
+        occursin(BRANCH_NAME, branch) &&
+        !occursin("..", branch) &&
+        !occursin(BRANCH_REFUSED, branch)
+    ) || throw(
         ArgumentError(
-            "[package].branch must be a plain branch name (letters, digits, '.', '_', " *
-            "'/', '-'), got $(repr(branch))",
+            "[package].branch must be a branch name git accepts, of letters, digits, " *
+            "'.', '_', '/', '-', got $(repr(branch))",
         ),
     )
 
@@ -289,7 +336,8 @@ end
     package_name(text::AbstractString) -> String
 
 `text` without one trailing `.jl`. Throws an `ArgumentError` unless the rest starts with
-an upper-case letter followed by letters and digits only.
+an upper-case letter followed by letters and digits only, and when it is the name of a
+core module or of a package the generated environments load (`RESERVED_NAMES`).
 
 ```julia
 package_name("Spectra.jl") == "Spectra"
@@ -301,6 +349,11 @@ function package_name(text::AbstractString)
         ArgumentError(
             "package name must be an upper-case letter followed by letters and digits, " *
             "got '$text'",
+        ),
+    )
+    name in RESERVED_NAMES && throw(
+        ArgumentError(
+            "package name '$name' is that of a module the generated environments load",
         ),
     )
     return name
@@ -341,7 +394,9 @@ end
 The comma-separated author names of `text`, stripped. Throws `ArgumentError` when there
 is none, when one is empty, when one holds `@`, `<` or `>` (the licence holder line
 carries names only), or a character that cannot stand in the files the names are written
-into: a double quote, a backslash, a dollar sign or a control character.
+into: a double quote, a backslash, a dollar sign, a brace or a control character, or
+when it is not valid UTF-8. A comma always separates two names, and the family name in
+`CITATION.cff` is the last word of a name.
 """
 function parse_authors(text::AbstractString)
     isempty(strip(text)) && throw(ArgumentError("no author given"))
@@ -351,11 +406,12 @@ function parse_authors(text::AbstractString)
         any(c -> c in ('@', '<', '>'), author) && throw(
             ArgumentError("author '$author' holds an e-mail address; give names only"),
         )
+        isvalid(author) || throw(ArgumentError("author $(repr(author)) is not valid UTF-8"))
         # the names enter Julia string literals, YAML and BibTeX as they are
-        any(c -> c in ('"', '\\', '$') || iscntrl(c), author) && throw(
+        any(c -> c in ('"', '\\', '$', '{', '}') || iscntrl(c), author) && throw(
             ArgumentError(
                 "author $(repr(author)) holds a quotation mark, a backslash, a dollar " *
-                "sign or a control character",
+                "sign, a brace or a control character",
             ),
         )
     end
@@ -380,11 +436,11 @@ end
 # --- child processes -------------------------------------------------------------------
 
 """
-    exit_status(command::Cmd; output = devnull) -> Int
+    exit_status(command::Cmd; output = devnull, errors = devnull) -> Int
 
-Exit status of `command`, run with standard input and error detached and standard output
-sent to `output`; a process killed by a signal reports 128 plus the signal number, as a
-shell does.
+Exit status of `command`, run with standard input detached, standard output sent to
+`output` and standard error to `errors`; a process killed by a signal reports 128 plus
+the signal number, as a shell does.
 """
 function exit_status(command::Cmd; output = devnull, errors = devnull)
     detached =
@@ -432,7 +488,10 @@ end
 
 For every action of `settings.actions`, the release of its major series to pin, read with
 `git ls-remote --tags <host>/<action>`, as `"<action>@<sha> # <tag>"`. Throws an
-`ArgumentError` naming the action and the major when git fails or no tag qualifies.
+`ArgumentError` naming the action and the major, with what git reported, when git fails
+or no tag qualifies. git asks for nothing: no terminal prompt, ssh in batch mode (unless
+`GIT_SSH_COMMAND` is set), and an HTTP transfer that stalls below 1 kB/s for 30 s is
+given up.
 """
 function resolve_pins(settings::Settings)
     Sys.which("git") === nothing &&
@@ -443,13 +502,20 @@ function resolve_pins(settings::Settings)
         url = "$(settings.host)/$action"
         # a repository that does not exist must fail, not ask for credentials
         # `--` ends the options: a host that opens with a dash stays a repository
-        command = addenv(`git ls-remote --tags -- $url`, "GIT_TERMINAL_PROMPT" => "0")
+        stall = `-c http.lowSpeedLimit=1000 -c http.lowSpeedTime=30`
+        command =
+            addenv(`git $stall ls-remote --tags -- $url`, "GIT_TERMINAL_PROMPT" => "0")
+        haskey(ENV, "GIT_SSH_COMMAND") ||
+            (command = addenv(command, "GIT_SSH_COMMAND" => "ssh -o BatchMode=yes"))
         out = IOBuffer()
-        status = exit_status(command; output = out)
+        err = IOBuffer()
+        status = exit_status(command; output = out, errors = err)
+        reason = strip(String(take!(err)))
         status == 0 || throw(
             ArgumentError(
                 "git ls-remote --tags $url failed with status $status " *
-                "($action, major $major)",
+                "($action, major $major)" *
+                (isempty(reason) ? "" : ": $reason"),
             ),
         )
         pin = select_pin(String(take!(out)), major)
@@ -594,6 +660,10 @@ function template_values(
         "AUTHORS_BIBTEX" => join(request.authors, " and "),
         "AUTHORS_TEXT" => join(request.authors, ", "),
         "AUTHORS_CFF" => cff_authors(request.authors),
+        "STATUS" =>
+            with_pipeline ?
+            "scaffold: configuration loading and run directories, no computation yet" :
+            "scaffold: the module is empty",
         "JULIA_DIRECTORIES" => join(directories, "\n"),
         "TREE_SCRIPTS" =>
             with_pipeline ?
@@ -634,11 +704,8 @@ function template_targets(request::Request)
         "README.md.tpl" => ["README.md"],
         "CITATION.cff.tpl" => ["CITATION.cff"],
         "activate.jl.tpl" => ["activate.jl"],
-        "activate_sub.jl.tpl" => [
-            "test/activate.jl",
-            "docs/activate.jl",
-            "bench/activate.jl",
-        ],
+        "activate_test.jl.tpl" => ["test/activate.jl"],
+        "activate_sub.jl.tpl" => ["docs/activate.jl", "bench/activate.jl"],
         "runtests.jl.tpl" => ["test/runtests.jl"],
         "make.jl.tpl" => ["docs/make.jl"],
         "benchmarks.jl.tpl" => ["bench/benchmarks.jl"],
@@ -857,9 +924,10 @@ skeleton, the manifests removed and the tree formatted with the pinned formatter
 workbench ([`complete_package`](@ref)). When one of these steps fails, the directory is
 removed again, so that a second attempt is not refused. With `request.commit` a git
 repository with a first commit is made, and with `request.hook` the commit-guard hook
-installed in it ([`finish_package`](@ref)). A commit that is not made for want of a
-configured identity and a hook that is not installed are reported as notes on `io`; the
-next steps are printed there at the end.
+installed in it ([`finish_package`](@ref)); a failure of `git init` or `git add` removes
+the directory as well. A commit that is not made for want of a configured identity and a
+hook that is not installed are reported as notes on `io`; the next steps are printed
+there at the end. PkgTemplates removes its own directory when it fails.
 
 Throws an `ArgumentError` for a compat floor out of bounds, a missing parent directory
 or an existing package directory, and an `ErrorException` when formatting, `git init` or
@@ -884,7 +952,7 @@ function scaffold(
     end
 
     # 2. versions of the dependencies, still before anything is written
-    names = ["Aqua", "JET", "Test", "Documenter", "BenchmarkTools"]
+    names = ["Aqua", "ExplicitImports", "JET", "Test", "Documenter", "BenchmarkTools"]
     request.pipeline && append!(names, ["DrWatson", "TOML"])
     versions = resolve_packages(names)
 
@@ -912,11 +980,11 @@ function scaffold(
     complete = false
     try
         complete_package(package, request, settings, versions, rendered)
+        finish_package(package, request, settings, io)
         complete = true
     finally
         complete || rm(package; recursive = true, force = true)
     end
-    finish_package(package, request, settings, io)
     return package
 end
 
@@ -958,7 +1026,7 @@ function complete_package(
     root["compat"] = root_compat
     write_file(root_file, project_text(root))
     environments = (
-        "test" => ("Aqua", "JET", "Test"),
+        "test" => ("Aqua", "ExplicitImports", "JET", "Test"),
         "docs" => ("Documenter",),
         "bench" => ("BenchmarkTools",),
     )

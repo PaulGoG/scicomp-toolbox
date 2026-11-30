@@ -6,7 +6,7 @@ and the unit system of its interfaces (SI unless stated otherwise).
 ```
 <<PKG>>/
 ├── src/                # the package
-<<TREE_SCRIPTS>>├── test/               # unit tests and static QA
+<<TREE_SCRIPTS>>├── test/               # test suite: static QA, the unit tests to come
 ├── bench/              # benchmarks, kept out of the test suite
 ├── docs/               # Documenter sources
 ├── activate.jl         # activates and instantiates the project
@@ -36,7 +36,7 @@ julia docs/make.jl                          # documentation, built into docs/bui
 
 | Component | State |
 | :--- | :--- |
-| `<<PKG>>` | scaffold: the module is empty |
+| `<<PKG>>` | <<STATUS>> |
 
 ## How to cite
 
@@ -83,7 +83,7 @@ julia docs/make.jl                          # documentation, built into docs/bui
 └── test/
     ├── Project.toml
     ├── activate.jl
-    └── runtests.jl         # Aqua, JET on the stable release, unit tests
+    └── runtests.jl         # Aqua, ExplicitImports, JET on the stable release
 ```
 
 </details>

@@ -1,10 +1,10 @@
 # Configuration of the project-scaffold tool
 
 [package]
-julia = "1.10"  # compat floor of the generated package; MAJOR.MINOR
-license = "MIT"  # licence name as PkgTemplates knows it; non-empty string
+julia = "1.10"  # compat floor of the generated package; MAJOR.MINOR, from 1.10 to the Julia that runs the tool
+license = "MIT"  # SPDX identifier of the licence; one of: "AGPL-3.0-or-later" | "Apache-2.0" | "BSD-2-Clause" | "BSD-3-Clause" | "EUPL-1.2" | "GPL-2.0-or-later" | "GPL-3.0-or-later" | "ISC" | "LGPL-2.1-or-later" | "LGPL-3.0-or-later" | "MIT" | "MPL-2.0"
 style = "blue"  # JuliaFormatter style; one of: "blue" | "sciml" | "yas" | "nostyle"
-branch = "main"  # default branch; non-empty string
+branch = "main"  # default branch; a name git accepts, of letters, digits, ".", "_", "/", "-"
 
 [actions]  # release series (major version) of each action the workflow templates were written for; integer >= 0 each; must list every action the templates pin
 "actions/checkout" = 7
@@ -19,5 +19,5 @@ branch = "main"  # default branch; non-empty string
 [remote]
 host = "https://github.com"  # where the action repositories are read with git ls-remote; non-empty string
 
-[compat_extra]  # earlier release series added to the entry derived from the resolved version; list of non-empty strings each
-JET = ["0.9"]  # JET series follow the Julia release: 0.9 serves Julia 1.10 and 1.11
+[compat_extra]  # earlier release series added to the entry derived from the resolved version; list of compat entries each
+JET = ["0.9"]  # series admitted besides the resolved one; compat entries Pkg accepts

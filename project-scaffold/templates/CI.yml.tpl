@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [<<BRANCH>>]
+    branches: ['<<BRANCH>>']
     tags: ['*']
   pull_request:
   workflow_dispatch:

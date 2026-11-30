@@ -2,7 +2,7 @@ name: Format
 
 on:
   push:
-    branches: [<<BRANCH>>]
+    branches: ['<<BRANCH>>']
   pull_request:
   workflow_dispatch:
 
