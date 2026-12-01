@@ -883,7 +883,29 @@ end
             @test parsed["provenance"]["manifest"] == "run_Manifest.toml"
             # rewritten in place through a renamed temporary file, readable by all
             @test !any(startswith("jl_"), readdir(dir))
-            @test filemode(metadata) & 0o444 == 0o444
+            # the mode is the one the umask gives any new file
+            reference = joinpath(dir, "reference")
+            write(reference, "")
+            @test filemode(metadata) & 0o777 == filemode(reference) & 0o777
+            rm(reference)
+            # a rewrite that fails leaves the earlier sidecar and no temporary file
+            before = read(metadata, String)
+            broken = (;
+                name = :mock,
+                vendor_label = "",
+                device_name = "",
+                driver_version = "",
+                compute_units = 0,
+                hardware_threads = 0,
+                core_clock_mhz = 0,
+                total_memory_bytes = 0,
+                max_alloc_bytes = 0,
+                backend = CPU(),
+                attributes = Dict{String, Any}("unwritable" => nothing),
+            )
+            @test_throws Exception export_metadata_to_toml(config, host, [broken], metadata)
+            @test read(metadata, String) == before
+            @test !any(startswith("jl_"), readdir(dir))
             export_metadata_to_toml(
                 config,
                 host,
@@ -993,6 +1015,10 @@ end
             csv_lines = readlines(joinpath(dir, only(filter(endswith(".csv"), files))))
             @test length(csv_lines) == length(records) + 1
             metadata = TOML.parsefile(joinpath(dir, only(sidecars)))
+            # the sidecar is dated by the instant that names the files
+            stamp = match(r"^hardware_benchmark_(.+)\.toml$", only(sidecars))[1]
+            @test replace(metadata["provenance"]["timestamp"], 'T' => '_', ':' => '-') ==
+                  stamp
             # the manifest copy is the manifest of the environment running the suite
             @test metadata["provenance"]["manifest"] == only(manifests)
             @test read(joinpath(dir, only(manifests))) == read(HD.active_manifest())

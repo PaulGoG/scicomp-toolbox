@@ -186,7 +186,9 @@ function run_diagnostics(
         isabspath(config.output_directory) ? config.output_directory :
         normpath(joinpath(base_dir, config.output_directory))
     mkpath(output_dir)
-    stamp = Dates.format(now(), "yyyy-mm-dd_HH-MM-SS")
+    # one instant names the files and dates the sidecar
+    started = now()
+    stamp = Dates.format(started, "yyyy-mm-dd_HH-MM-SS")
     log_path = safe_filepath(joinpath(output_dir, "hardware_benchmark_$stamp.log"))
     csv_path = safe_filepath(joinpath(output_dir, "hardware_benchmark_$stamp.csv"))
     toml_path = safe_filepath(joinpath(output_dir, "hardware_benchmark_$stamp.toml"))
@@ -194,7 +196,6 @@ function run_diagnostics(
     reporter = Reporter(IO[stdout]; total = length(plan))
     records = BenchmarkRecord[]
     wall_start = time()
-    started = now()
     writer = nothing
     written = Ref(0)
     commit = "unavailable"

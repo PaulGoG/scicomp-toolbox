@@ -119,6 +119,15 @@ function floor_copy(dir::AbstractString)
     return target
 end
 
+"""
+    floor_command(spec) -> Cmd
+
+The command of `PROJECT_SCAFFOLD_FLOOR_JULIA`: the path of an executable as one word,
+spaces included, or else a command line split at whitespace (`julia +lts`).
+"""
+floor_command(spec::AbstractString) =
+    isfile(spec) ? Cmd([String(spec)]) : Cmd(String.(split(spec)))
+
 "Statuses of the launch check of `dir`: check id => `ok`, `FAIL`, `note` or `waived`."
 function launch_statuses(dir::AbstractString, slug::AbstractString)
     script = joinpath(TOOLBOX, "launch-check", "launch-check.jl")
@@ -176,7 +185,9 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
         mkpath(dir)
         link = joinpath(dir, "julia")
         symlink(first(Base.julia_cmd().exec), link)
-        @test julia_status(dir, ["-e", "exit(0)"]; julia = Cmd([link])) == 0
+        @test floor_command(link) == Cmd([link])
+        @test julia_status(dir, ["-e", "exit(0)"]; julia = floor_command(link)) == 0
+        @test floor_command("julia +lts") == `julia +lts`
     end
 
     @testset "settings" begin
@@ -621,9 +632,7 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
         elseif isempty(floor_julia)
             @test !isempty(floor_julia)
         else
-            julia =
-                isfile(floor_julia) ? Cmd([String(floor_julia)]) :
-                Cmd(String.(split(floor_julia)))
+            julia = floor_command(floor_julia)
             series = readchomp(
                 `$julia --startup-file=no -e 'print(VERSION.major, ".", VERSION.minor)'`,
             )

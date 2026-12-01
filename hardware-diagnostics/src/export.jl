@@ -156,7 +156,8 @@ Write the provenance sidecar: host fingerprint, package version, run configurati
 accelerator inventory, file name of the manifest copy and, once the verification has
 run, its outcome per backend, element type and engine, all integers in decimal notation.
 `timestamp` is the start of the run, so that a rewritten sidecar keeps it. The file is
-written to a temporary file in the same directory and renamed over `filepath`, so that an
+written to a temporary file in the same directory and renamed over `filepath` (an atomic
+replacement), so that an
 interrupted rewrite leaves the previous sidecar.
 """
 function export_metadata_to_toml(
@@ -257,16 +258,13 @@ function export_metadata_to_toml(
         end
         payload["verification"] = entries
     end
-    # a temporary file renamed over the sidecar: a failed rewrite leaves the earlier one
-    temporary, io = mktemp(dirname(abspath(filepath)))
+    # a temporary file renamed over the sidecar: a failed rewrite leaves the earlier one;
+    # opened like the other outputs, so that the umask sets its mode
+    temporary = tempname(dirname(abspath(filepath)); cleanup = false)
     try
-        TOML.print(io, payload; sorted = true)
-        close(io)
-        # mktemp creates the file readable by the owner only
-        chmod(temporary, 0o644)
-        mv(temporary, filepath; force = true)
+        open(io -> TOML.print(io, payload; sorted = true), temporary, "w")
+        Base.rename(temporary, filepath)
     catch
-        close(io)
         rm(temporary; force = true)
         rethrow()
     end
