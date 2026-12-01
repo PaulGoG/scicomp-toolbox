@@ -45,13 +45,14 @@ const LICENCE_TEXT_HOLDER = r"Free Software Foundation"i
 # the end of the terms of the Apache and GPL licences; their appendix follows
 const END_OF_TERMS = r"^\s*END OF TERMS AND CONDITIONS\s*$"
 const EMAIL = r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
-const CITE_HEADING = r"^#{1,6}\s+.*\bcit(?:e|es|ed|ations?|ing)\b"i
-const HEADING = r"^(#{1,6})\s"
+const CITE_WORDS = r"\bcit(?:e|es|ed|ations?|ing)\b"i
+const HEADING = r"^ {0,3}(#{1,6})(?:[ \t]|$)"
 const BIBTEX_ENTRY = r"^\s*@\w+\s*\{"
-# a fence: its run of backticks or tildes, then the info string
-const FENCE = r"^ {0,3}(`{3,}|~{3,})(.*)$"
+# a fence: its indentation, its run of backticks or tildes, then the info string
+const FENCE = r"^( *)(`{3,}|~{3,})(.*)$"
+const LIST_ITEM = r"^( *)([-+*]|\d{1,9}[.)])( +|$)"
 const COMMENT_OPEN = r"^\s*<!--"
-const SETEXT_UNDERLINE = r"^=+\s*$"
+const SETEXT_UNDERLINE = r"^ {0,3}=+[ \t]*$"
 # placeholders of the Apache, GPL and MIT licence templates
 const TEMPLATE_HOLDER =
     r"\[(?:yyyy|year|fullname|name[^\]]*)\]|<(?:year|name[^>]*|copyright holders?)>"i
@@ -322,10 +323,11 @@ end
 Read the tracked files, GitHub slug, default branch and tags of the git work tree whose
 top level is `root`. The slug is `repository` when given, else parsed from the GitHub URL
 of the remote `origin`, else `""`; the branch is `branch` when given, else the target of
-`origin/HEAD`, else the current branch, else `"main"`. Throws an `ArgumentError` when
-`root` is not the top level of a work tree or `repository` is not of the form
-`USER/REPO`, and an `ErrorException`, a failure of the tool, when git is missing or
-cannot list the files. Nothing is written to the repository.
+`origin/HEAD`, else the current branch, else `"main"`. A tracked file deleted from the
+work tree is left out. Throws an `ArgumentError` when `root` is not the top level of a
+work tree or `repository` is not of the form `USER/REPO`, and an `ErrorException`, a
+failure of the tool, when git is missing or cannot list the files. Nothing is written to
+the repository.
 """
 function read_repository(
     root::AbstractString;
@@ -343,6 +345,10 @@ function read_repository(
     ok, payload = git(top_level, "ls-files", "-z")
     ok || error("git ls-files failed in $root")
     tracked = sort!(String.(split(payload, '\0'; keepempty = false)))
+    filter!(
+        path -> ispath(joinpath(top_level, path)) || islink(joinpath(top_level, path)),
+        tracked,
+    )
 
     slug = String(repository)
     if isempty(slug)
@@ -373,11 +379,13 @@ end
     read_tracked(repo::Repository, path::AbstractString) -> Union{String, Nothing}
 
 Content of the tracked file `path` (relative to the root), or `nothing` when `path` is
-not tracked or cannot be read.
+not tracked or cannot be read. A symbolic link is not read, since git and GitHub hold the
+link and not the file it points to.
 """
 function read_tracked(repo::Repository, path::AbstractString)
     path in repo.tracked || return nothing
     full = joinpath(repo.root, path)
+    islink(full) && return nothing
     isfile(full) || return nothing
     return try
         read(full, String)
@@ -461,53 +469,81 @@ end
     text_lines(text::AbstractString) -> Vector{SubString{String}}
 
 Lines of `text` without their terminators (`\\n` or `\\r\\n`); a final terminator opens
-no further line.
+no further line. A leading byte-order mark is dropped.
 """
-text_lines(text::AbstractString) = split(chomp(text), r"\r?\n")
+text_lines(text::AbstractString) = split(chomp(chopprefix(text, "\ufeff")), r"\r?\n")
 
 """
     scan_markdown(lines) -> Tuple{Vector{NamedTuple}, BitVector}
 
 Fenced code blocks and HTML comments of Markdown `lines`. A block is `(open, close,
 content)`: the line numbers of its fences (`close` is 0 for a block left open at the end
-of the file) and of its content lines. A fence is a line starting, after up to three
-spaces, with three or more backticks or tildes; as in CommonMark, the closing fence uses
-the same character, is at least as long as the opening one and carries no text. A
-comment runs from a line that starts with `<!--` to the first line holding `-->`; the
-second value marks its lines. Fences inside a comment and comment marks inside a code
-block are text.
+of the file) and of its content lines. A fence is a line starting with three or more
+backticks or tildes; fences may be indented up to three spaces, or, inside a list item, up
+to three spaces beyond the content offset of the item; a list ends at an unindented line
+after a blank line. As in CommonMark, the closing fence uses the same character, is at
+least as long as the opening one, carries no text and is indented at most three spaces
+beyond the enclosing container. A comment runs from a line that starts with `<!--` to the
+first line holding `-->`; the second value marks its lines. Fences inside a comment and
+comment marks inside a code block are text.
 """
 function scan_markdown(lines::AbstractVector{<:AbstractString})
     blocks = @NamedTuple{open::Int, close::Int, content::Vector{Int}}[]
     comment = falses(length(lines))
     open = 0
     fence = ""
+    container = 0
     content = Int[]
     commenting = false
+    list_indent = 0
+    previous_blank = true
     for (i, line) in enumerate(lines)
+        blank = isempty(strip(line))
         if commenting
             comment[i] = true
             commenting = !occursin("-->", line)
+            previous_blank = blank
             continue
         end
         m = match(FENCE, line)
         if open != 0
             closing =
                 m !== nothing &&
-                first(m.captures[1]) == first(fence) &&
-                length(m.captures[1]) >= length(fence) &&
-                isempty(strip(m.captures[2]))
+                length(m.captures[1]) <= container + 3 &&
+                first(m.captures[2]) == first(fence) &&
+                length(m.captures[2]) >= length(fence) &&
+                isempty(strip(m.captures[3]))
             if closing
                 push!(blocks, (; open, close = i, content))
                 open = 0
             else
                 push!(content, i)
             end
-        elseif m !== nothing
-            open = i
-            fence = String(m.captures[1])
-            content = Int[]
-        elseif occursin(COMMENT_OPEN, line)
+            previous_blank = blank
+            continue
+        end
+        if (lm = match(LIST_ITEM, line)) !== nothing
+            spaces = length(lm.captures[3])
+            list_indent =
+                length(lm.captures[1]) +
+                length(lm.captures[2]) +
+                (spaces == 0 || spaces > 4 ? 1 : spaces)
+        elseif !blank && previous_blank
+            leading = length(something(match(r"^ *", line)).match)
+            leading < list_indent && (list_indent = 0)
+        end
+        previous_blank = blank
+        if m !== nothing
+            n = length(m.captures[1])
+            if n <= 3 || (list_indent > 0 && list_indent <= n <= list_indent + 3)
+                open = i
+                fence = String(m.captures[2])
+                container = n <= 3 ? 0 : list_indent
+                content = Int[]
+                continue
+            end
+        end
+        if occursin(COMMENT_OPEN, line)
             comment[i] = true
             commenting = !occursin("-->", line)
         end
@@ -537,6 +573,47 @@ function in_code(lines::AbstractVector{<:AbstractString}, blocks)
         inside[block.content] .= true
     end
     return inside
+end
+
+"""
+    markdown_headings(lines, hidden)
+        -> Vector{@NamedTuple{line::Int, level::Int, text::String}}
+
+The headings of Markdown `lines` outside the `hidden` lines (code blocks and comments), in
+line order: ATX headings (`#` to `######` after at most three spaces) and setext headings
+(a line of text underlined with `=`, level 1, or `-`, level 2). `line` is the line of the
+heading text.
+"""
+function markdown_headings(
+    lines::AbstractVector{<:AbstractString},
+    hidden::AbstractVector{Bool},
+)
+    headings = @NamedTuple{line::Int, level::Int, text::String}[]
+    n = length(lines)
+    for (i, line) in enumerate(lines)
+        hidden[i] && continue
+        m = match(HEADING, line)
+        if m !== nothing
+            rest = strip(SubString(line, ncodeunits(m.match) + 1))
+            text = String(strip(replace(rest, r"(?:^|[ \t])#+$" => "")))
+            push!(headings, (; line = i, level = length(m.captures[1]), text))
+            continue
+        end
+        i < n || continue
+        hidden[i + 1] && continue
+        !isempty(strip(line)) || continue
+        occursin(r"^ {0,3}[^ \t]", line) || continue
+        occursin(r"^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)", line) && continue
+        (occursin(SETEXT_UNDERLINE, line) || occursin(r"^ {0,3}-+[ \t]*$", line)) &&
+            continue
+        next = lines[i + 1]
+        level =
+            occursin(SETEXT_UNDERLINE, next) ? 1 :
+            occursin(r"^ {0,3}-+[ \t]*$", next) ? 2 : 0
+        level == 0 && continue
+        push!(headings, (; line = i, level, text = String(strip(line))))
+    end
+    return headings
 end
 
 """
@@ -919,27 +996,19 @@ function check_cite_section(repo::Repository, ::Settings, ::RepositoryOptions)
     lines = text_lines(text)
     blocks, comment = scan_markdown(lines)
     inside = in_code(lines, blocks) .| comment
-    headings = Tuple{Int, Int}[]
-    for (i, line) in enumerate(lines)
-        inside[i] && continue
-        m = match(HEADING, line)
-        m === nothing || push!(headings, (i, length(m.captures[1])))
-    end
-    cite = [
-        (k, heading) for
-        (k, heading) in enumerate(headings) if occursin(CITE_HEADING, lines[heading[1]])
-    ]
+    headings = markdown_headings(lines, inside)
+    cite = [(k, h) for (k, h) in enumerate(headings) if occursin(CITE_WORDS, h.text)]
     isempty(cite) && return outcome("cite-section", ["README.md: no heading on citing"])
     details = String[]
-    for (k, (line, level)) in cite
-        following = findfirst(h -> h[2] <= level, headings[(k + 1):end])
-        stop = following === nothing ? length(lines) + 1 : headings[k + following][1]
+    for (k, heading) in cite
+        following = findfirst(h -> h.level <= heading.level, headings[(k + 1):end])
+        stop = following === nothing ? length(lines) + 1 : headings[k + following].line
         entry = any(blocks) do block
-            line < block.open < stop &&
+            heading.line < block.open < stop &&
                 any(i -> occursin(BIBTEX_ENTRY, lines[i]), block.content)
         end
         entry && return outcome("cite-section", String[])
-        push!(details, "README.md:$line: no BibTeX entry under the heading")
+        push!(details, "README.md:$(heading.line): no BibTeX entry under the heading")
     end
     return outcome("cite-section", details)
 end
@@ -1789,7 +1858,7 @@ function badge_row(text::AbstractString)
     at = 0
     for (i, line) in enumerate(lines)
         hidden[i] && continue
-        if startswith(line, "# ")
+        if occursin(r"^ {0,3}#(?:[ \t]|$)", line)
             at = i + 1
             break
         elseif i < length(lines) &&

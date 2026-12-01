@@ -87,17 +87,21 @@ Files count only when git tracks them. Workflows are the files
 A version written as a number in the matrix, such as `1.10` unquoted, is loaded by YAML as
 the number 1.1 and reported as such; a quoted release number is reported as pinned.
 
-The README is read as Markdown: a fenced code block closes as in CommonMark (same
-character, at least the length of the opening fence), and the lines of an HTML comment
-that starts a line count neither as headings nor as badges. The limit of twenty lines on
-the file tree is `tree_max_lines` of `config.toml`.
+The README is read as Markdown: a leading byte-order mark is ignored; headings are ATX
+headings (up to three spaces of indentation) and setext headings; a fenced code block
+opens with up to three spaces of indentation, or up to three beyond the content offset of
+a list item, and closes as in CommonMark (same character, at least the length of the
+opening fence); the lines of an HTML comment that starts a line count neither as headings
+nor as badges. The limit of twenty lines on the file tree is `tree_max_lines` of
+`config.toml`.
 
 The verdict describes the checkout, not a commit. Tracked files are read as they are in
-the work tree, so an uncommitted edit counts. Where `origin/HEAD` is not set, the badge
-row is generated for the current branch: name the default branch in `.launch-check.toml`.
-The stable documentation badge needs the release tags, which a shallow clone without tags
-does not have. A failed `self-contained` or `history` check prints the command that
-lists its findings.
+the work tree, so an uncommitted edit counts. A tracked file deleted from the work tree
+counts as absent. A tracked symbolic link is not read: git and GitHub hold the link, not
+the file it points to. Where `origin/HEAD` is not set, the badge row is generated for the
+current branch: name the default branch in `.launch-check.toml`. The stable documentation
+badge needs the release tags, which a shallow clone without tags does not have. A failed
+`self-contained` or `history` check prints the command that lists its findings.
 
 ## Badges
 
