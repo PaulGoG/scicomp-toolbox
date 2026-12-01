@@ -78,10 +78,11 @@ end
 """
     julia_status(dir, args) -> Int
 
-Exit status of a Julia child process started in `dir` with `args`. Its output is shown
-when the status is not zero, so that a failure in the suite explains itself, unless the
-failure is the expected outcome (`expected = false`). `julia` is the command that starts
-Julia, the running one by default.
+Exit status of a Julia child process started in `dir` with `args`; a child killed by a
+signal gives 128 plus the signal number. Its output is shown when the status is not zero,
+so that a failure in the suite explains itself, unless the failure is the expected outcome
+(`expected = false`). `julia` is the command that starts Julia, the running one by
+default.
 """
 function julia_status(
     dir::AbstractString,
@@ -91,8 +92,8 @@ function julia_status(
 )
     command = ignorestatus(Cmd(`$julia --startup-file=no $args`; dir))
     output = IOBuffer()
-    status =
-        run(pipeline(command; stdin = devnull, stdout = output, stderr = output)).exitcode
+    process = run(pipeline(command; stdin = devnull, stdout = output, stderr = output))
+    status = process.termsignal != 0 ? 128 + process.termsignal : process.exitcode
     (status == 0 || !expected) ||
         println("julia ", join(args, ' '), " in ", dir, ":\n", String(take!(output)))
     return status
@@ -162,6 +163,22 @@ const COMMON_FILES = [
 const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
 
 @testset "project-scaffold" begin
+    @testset "helpers of the suite" begin
+        # a child killed by a signal is no success
+        @test julia_status(
+            mktempdir(),
+            ["-e", "ccall(:raise, Cint, (Cint,), 9)"];
+            expected = false,
+        ) == 137
+        @test julia_status(mktempdir(), ["-e", "exit(3)"]; expected = false) == 3
+        # a path with a space runs as one executable
+        dir = joinpath(mktempdir(), "with space")
+        mkpath(dir)
+        link = joinpath(dir, "julia")
+        symlink(first(Base.julia_cmd().exec), link)
+        @test julia_status(dir, ["-e", "exit(0)"]; julia = Cmd([link])) == 0
+    end
+
     @testset "settings" begin
         @test (SETTINGS.julia, SETTINGS.license, SETTINGS.style, SETTINGS.branch) ==
               ("1.10", "MIT", "blue", "main")
@@ -596,13 +613,17 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
         @test julia_status(dir, ["bench/benchmarks.jl"]) == 0
         @test julia_status(dir, ["docs/make.jl"]) == 0
         @test isfile(joinpath(dir, "docs", "build", "index.html"))
-        # the compat floor, when PROJECT_SCAFFOLD_FLOOR_JULIA names a Julia of its series
-        # (a command line such as `julia +lts` or the path of an executable)
+        # the compat floor, when PROJECT_SCAFFOLD_FLOOR_JULIA names a Julia of its series:
+        # the path of an executable (spaces allowed) or a command line such as `julia +lts`
         floor_julia = strip(get(ENV, "PROJECT_SCAFFOLD_FLOOR_JULIA", ""))
-        if isempty(floor_julia)
+        if !haskey(ENV, "PROJECT_SCAFFOLD_FLOOR_JULIA")
             @info "floor run skipped: PROJECT_SCAFFOLD_FLOOR_JULIA is not set"
+        elseif isempty(floor_julia)
+            @test !isempty(floor_julia)
         else
-            julia = Cmd(String.(split(floor_julia)))
+            julia =
+                isfile(floor_julia) ? Cmd([String(floor_julia)]) :
+                Cmd(String.(split(floor_julia)))
             series = readchomp(
                 `$julia --startup-file=no -e 'print(VERSION.major, ".", VERSION.minor)'`,
             )

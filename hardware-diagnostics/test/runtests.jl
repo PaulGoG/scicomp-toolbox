@@ -881,6 +881,18 @@ end
             )
             parsed = TOML.parsefile(metadata)
             @test parsed["provenance"]["manifest"] == "run_Manifest.toml"
+            # rewritten in place through a renamed temporary file, readable by all
+            @test !any(startswith("jl_"), readdir(dir))
+            @test filemode(metadata) & 0o444 == 0o444
+            export_metadata_to_toml(
+                config,
+                host,
+                AcceleratorDevice[],
+                metadata;
+                timestamp = HD.Dates.DateTime(2026, 12, 2, 1, 2, 3),
+            )
+            @test TOML.parsefile(metadata)["provenance"]["timestamp"] ==
+                  "2026-12-02T01:02:03"
             @test parsed["verification"] == [
                 Dict(
                     "backend" => "CPU",
@@ -915,6 +927,42 @@ end
             @test safe_filepath(joinpath(dir, "fresh.log")) == joinpath(dir, "fresh.log")
         end
         @test HD.repository_commit(TOOL_DIR) isa String
+        # the manifest Julia resolves: a `manifest` key, a workspace, a symbolic link
+        mktempdir() do dir
+            keyed = mkpath(joinpath(dir, "keyed"))
+            write(joinpath(keyed, "Project.toml"), "manifest = \"custom.toml\"\n")
+            write(joinpath(keyed, "custom.toml"), "# keyed\n")
+            member = mkpath(joinpath(dir, "workspace", "member"))
+            write(
+                joinpath(dir, "workspace", "Project.toml"),
+                "[workspace]\nprojects = [\"member\"]\n",
+            )
+            write(joinpath(dir, "workspace", "Manifest.toml"), "# workspace\n")
+            write(joinpath(member, "Project.toml"), "name = \"Member\"\n")
+            linked = mkpath(joinpath(dir, "linked"))
+            write(joinpath(linked, "Project.toml"), "")
+            write(joinpath(dir, "shared.toml"), "# shared\n")
+            symlink(joinpath("..", "shared.toml"), joinpath(linked, "Manifest.toml"))
+            out = mkpath(joinpath(dir, "out"))
+            # the child loads the package from this test environment, behind its own
+            load_path = join(["@", dirname(Base.active_project()), "@stdlib"], ':')
+            script = """
+                using HardwareDiagnostics: active_manifest, copy_manifest
+                println(something(active_manifest(), "none"))
+                println(copy_manifest(ARGS[1], "s"))
+                """
+            function child(project)
+                command = `$(Base.julia_cmd()) --startup-file=no --project=$project -e $script $out`
+                return readlines(addenv(command, "JULIA_LOAD_PATH" => load_path))
+            end
+            @test child(keyed) ==
+                  [joinpath(keyed, "custom.toml"), "hardware_benchmark_s_Manifest.toml"]
+            @test first(child(member)) == joinpath(dir, "workspace", "Manifest.toml")
+            copied = last(child(linked))
+            @test copied == "hardware_benchmark_s_Manifest#2.toml"
+            @test !islink(joinpath(out, copied))
+            @test read(joinpath(out, copied), String) == "# shared\n"
+        end
         @test HD.repository_commit(tempdir()) == "unavailable"
     end
 

@@ -194,6 +194,7 @@ function run_diagnostics(
     reporter = Reporter(IO[stdout]; total = length(plan))
     records = BenchmarkRecord[]
     wall_start = time()
+    started = now()
     writer = nothing
     written = Ref(0)
     commit = "unavailable"
@@ -255,6 +256,7 @@ function run_diagnostics(
                 loaded_backends = collect(loaded_backends),
                 toolbox_commit = commit,
                 manifest,
+                timestamp = started,
             )
             emit(reporter, "  Provenance            : $toml_path")
             emit(reporter, "  Manifest              : $manifest")
@@ -285,6 +287,7 @@ function run_diagnostics(
                     toolbox_commit = commit,
                     verification = outcomes,
                     manifest,
+                    timestamp = started,
                 )
             end
             failed = findfirst(outcome -> outcome.status == "failed", outcomes)

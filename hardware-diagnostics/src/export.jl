@@ -108,27 +108,18 @@ const VerificationOutcome = @NamedTuple{
 """
     active_manifest() -> Union{String, Nothing}
 
-Path of the manifest of the active environment: in the directory of
-`Base.active_project()`, the first existing file of `JuliaManifest-vX.Y.toml`,
-`Manifest-vX.Y.toml` (X.Y the running Julia), `JuliaManifest.toml`, `Manifest.toml`;
-`nothing` when there is no active project or none of them exists.
+Path of the manifest Julia resolves for the active project
+(`Base.project_file_manifest_path`): its versioned or plain manifest, the file a
+`manifest` key names, or the manifest of the workspace of a member project; `nothing` when
+there is no active project, no such file, or the Julia release lacks that function.
 """
 function active_manifest()
     project = Base.active_project()
-    project === nothing && return nothing
-    directory = dirname(project)
-    version = "$(VERSION.major).$(VERSION.minor)"
-    candidates = (
-        "JuliaManifest-v$(version).toml",
-        "Manifest-v$(version).toml",
-        "JuliaManifest.toml",
-        "Manifest.toml",
-    )
-    for name in candidates
-        path = joinpath(directory, name)
-        isfile(path) && return path
-    end
-    return nothing
+    (project === nothing || !isfile(project)) && return nothing
+    # Julia's own rule: versioned manifest, a `manifest` key, the manifest of a workspace
+    isdefined(Base, :project_file_manifest_path) || return nothing
+    path = Base.project_file_manifest_path(project)
+    return (path === nothing || !isfile(path)) ? nothing : String(path)
 end
 
 """
@@ -137,13 +128,14 @@ end
 Copy the manifest of the active environment to
 `hardware_benchmark_<stamp>_Manifest.toml` in `directory` (a collision-free path from
 [`safe_filepath`](@ref)) and return the file name of the copy, or `"unavailable"` when
-[`active_manifest`](@ref) finds none.
+[`active_manifest`](@ref) finds none; a manifest that is a symbolic link is copied as the
+file it points to.
 """
 function copy_manifest(directory::AbstractString, stamp::AbstractString)
     source = active_manifest()
     source === nothing && return "unavailable"
     target = safe_filepath(joinpath(directory, "hardware_benchmark_$(stamp)_Manifest.toml"))
-    cp(source, target)
+    cp(source, target; follow_symlinks = true)
     return basename(target)
 end
 
@@ -157,11 +149,15 @@ end
         toolbox_commit = "unavailable",
         verification = nothing,
         manifest = "unavailable",
+        timestamp = now(),
     ) -> filepath
 
 Write the provenance sidecar: host fingerprint, package version, run configuration,
 accelerator inventory, file name of the manifest copy and, once the verification has
 run, its outcome per backend, element type and engine, all integers in decimal notation.
+`timestamp` is the start of the run, so that a rewritten sidecar keeps it. The file is
+written to a temporary file in the same directory and renamed over `filepath`, so that an
+interrupted rewrite leaves the previous sidecar.
 """
 function export_metadata_to_toml(
     config::BenchmarkConfig,
@@ -172,9 +168,10 @@ function export_metadata_to_toml(
     toolbox_commit::AbstractString = "unavailable",
     verification::Union{Nothing, AbstractVector{VerificationOutcome}} = nothing,
     manifest::AbstractString = "unavailable",
+    timestamp::Dates.DateTime = now(),
 )
     provenance = Dict{String, Any}(
-        "timestamp" => Dates.format(now(), "yyyy-mm-ddTHH:MM:SS"),
+        "timestamp" => Dates.format(timestamp, "yyyy-mm-ddTHH:MM:SS"),
         "package_version" => string(pkgversion(@__MODULE__)),
         "toolbox_commit" => String(toolbox_commit),
         "manifest" => String(manifest),
@@ -260,8 +257,18 @@ function export_metadata_to_toml(
         end
         payload["verification"] = entries
     end
-    open(filepath, "w") do io
+    # a temporary file renamed over the sidecar: a failed rewrite leaves the earlier one
+    temporary, io = mktemp(dirname(abspath(filepath)))
+    try
         TOML.print(io, payload; sorted = true)
+        close(io)
+        # mktemp creates the file readable by the owner only
+        chmod(temporary, 0o644)
+        mv(temporary, filepath; force = true)
+    catch
+        close(io)
+        rm(temporary; force = true)
+        rethrow()
     end
     return filepath
 end
