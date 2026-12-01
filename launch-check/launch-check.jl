@@ -20,6 +20,7 @@ try
     using Pkg
     Pkg.activate(@__DIR__; io = devnull)
     Pkg.instantiate(; io = devnull)
+    using CommonMark: CommonMark
     using Logging: NullLogger, with_logger
     using Printf: @sprintf
     using TOML: TOML
@@ -47,13 +48,7 @@ const LICENCE_TEXT_HOLDER = r"Free Software Foundation"i
 const END_OF_TERMS = r"^\s*END OF TERMS AND CONDITIONS\s*$"
 const EMAIL = r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+"
 const CITE_WORDS = r"\bcit(?:e|es|ed|ations?|ing)\b"i
-const HEADING = r"^ {0,3}(#{1,6})(?:[ \t]|$)"
 const BIBTEX_ENTRY = r"^\s*@\w+\s*\{"
-# a fence: its indentation, its run of backticks or tildes, then the info string
-const FENCE = r"^( *)(`{3,}|~{3,})(.*)$"
-const LIST_ITEM = r"^( *)([-+*]|\d{1,9}[.)])( +|$)"
-const COMMENT_OPEN = r"^\s*<!--"
-const SETEXT_UNDERLINE = r"^ {0,3}=+[ \t]*$"
 # placeholders of the Apache, GPL and MIT licence templates
 const TEMPLATE_HOLDER =
     r"\[(?:yyyy|year|fullname|name[^\]]*)\]|<(?:year|name[^>]*|copyright holders?)>"i
@@ -325,10 +320,10 @@ Read the tracked files, GitHub slug, default branch and tags of the git work tre
 top level is `root`. The slug is `repository` when given, else parsed from the GitHub URL
 of the remote `origin`, else `""`; the branch is `branch` when given, else the target of
 `origin/HEAD`, else the current branch, else `"main"`. A tracked file deleted from the
-work tree is left out. Throws an `ArgumentError` when `root` is not the top level of a
-work tree or `repository` is not of the form `USER/REPO`, and an `ErrorException`, a
-failure of the tool, when git is missing or cannot list the files. Nothing is written to
-the repository.
+work tree, a tracked symbolic link and a file reached through a linked directory are left
+out. Throws an `ArgumentError` when `root` is not the top level of a work tree or
+`repository` is not of the form `USER/REPO`, and an `ErrorException`, a failure of the
+tool, when git is missing or cannot list the files. Nothing is written to the repository.
 """
 function read_repository(
     root::AbstractString;
@@ -346,10 +341,10 @@ function read_repository(
     ok, payload = git(top_level, "ls-files", "-z")
     ok || error("git ls-files failed in $root")
     tracked = sort!(String.(split(payload, '\0'; keepempty = false)))
-    filter!(
-        path -> ispath(joinpath(top_level, path)) || islink(joinpath(top_level, path)),
-        tracked,
-    )
+    # a link, or a file reached through a linked directory, is not content of the repository
+    within(path) =
+        ispath(path) && !islink(path) && startswith(realpath(path), top_level * "/")
+    filter!(path -> within(joinpath(top_level, path)), tracked)
 
     slug = String(repository)
     if isempty(slug)
@@ -475,147 +470,99 @@ no further line. A leading byte-order mark is dropped.
 text_lines(text::AbstractString) = split(chomp(chopprefix(text, "\ufeff")), r"\r?\n")
 
 """
-    scan_markdown(lines) -> Tuple{Vector{NamedTuple}, BitVector}
+    MarkdownDocument
 
-Fenced code blocks and HTML comments of Markdown `lines`. A block is `(open, close,
-content)`: the line numbers of its fences (`close` is 0 for a block left open at the end
-of the file) and of its content lines. A fence is a line starting with three or more
-backticks or tildes; fences may be indented up to three spaces, or, inside a list item, up
-to three spaces beyond the content offset of the item; a list ends at an unindented line
-after a blank line. As in CommonMark, the closing fence uses the same character, is at
-least as long as the opening one, carries no text and is indented at most three spaces
-beyond the enclosing container. A comment runs from a line that starts with `<!--` to the
-first line holding `-->`; the second value marks its lines. Fences inside a comment and
-comment marks inside a code block are text.
+What launch-check reads of a Markdown file, by line numbers of [`text_lines`](@ref):
+`blocks`, the fenced code blocks as `(open, close, content)` (the lines of the opening and
+closing fence, `close` 0 for a block left open at the end, and the content lines);
+`hidden`, the lines of every code block, fenced or indented, and of every HTML block that
+is a comment (`<!--`), which count neither as headings nor as badges; `headings`, the ATX
+and setext headings as `(line, last, level, text)`, from the first to the last line of
+the heading (the underline of a setext heading included) with its plain text.
 """
-function scan_markdown(lines::AbstractVector{<:AbstractString})
-    blocks = @NamedTuple{open::Int, close::Int, content::Vector{Int}}[]
-    comment = falses(length(lines))
-    open = 0
-    fence = ""
-    container = 0
-    content = Int[]
-    commenting = false
-    list_indent = 0
-    previous_blank = true
-    for (i, line) in enumerate(lines)
-        blank = isempty(strip(line))
-        if commenting
-            comment[i] = true
-            commenting = !occursin("-->", line)
-            previous_blank = blank
-            continue
-        end
-        m = match(FENCE, line)
-        if open != 0
-            closing =
-                m !== nothing &&
-                length(m.captures[1]) <= container + 3 &&
-                first(m.captures[2]) == first(fence) &&
-                length(m.captures[2]) >= length(fence) &&
-                isempty(strip(m.captures[3]))
-            if closing
-                push!(blocks, (; open, close = i, content))
-                open = 0
-            else
-                push!(content, i)
-            end
-            previous_blank = blank
-            continue
-        end
-        if (lm = match(LIST_ITEM, line)) !== nothing
-            spaces = length(lm.captures[3])
-            list_indent =
-                length(lm.captures[1]) +
-                length(lm.captures[2]) +
-                (spaces == 0 || spaces > 4 ? 1 : spaces)
-        elseif !blank && previous_blank
-            leading = length(something(match(r"^ *", line)).match)
-            leading < list_indent && (list_indent = 0)
-        end
-        previous_blank = blank
-        if m !== nothing
-            n = length(m.captures[1])
-            if n <= 3 || (list_indent > 0 && list_indent <= n <= list_indent + 3)
-                open = i
-                fence = String(m.captures[2])
-                container = n <= 3 ? 0 : list_indent
-                content = Int[]
-                continue
-            end
-        end
-        if occursin(COMMENT_OPEN, line)
-            comment[i] = true
-            commenting = !occursin("-->", line)
-        end
-    end
-    open == 0 || push!(blocks, (; open, close = 0, content))
-    return blocks, comment
+struct MarkdownDocument
+    blocks::Vector{@NamedTuple{open::Int, close::Int, content::Vector{Int}}}
+    hidden::BitVector
+    headings::Vector{@NamedTuple{line::Int, last::Int, level::Int, text::String}}
 end
 
 """
-    code_blocks(lines) -> Vector{NamedTuple{(:open, :close, :content)}}
+    plain_text(node) -> String
 
-The fenced code blocks of Markdown `lines`; see [`scan_markdown`](@ref).
+Plain text of the inline descendants of `node`, stripped.
 """
-code_blocks(lines::AbstractVector{<:AbstractString}) = first(scan_markdown(lines))
-
-"""
-    in_code(lines, blocks) -> BitVector
-
-Whether each line of `lines` is a fence or the content of one of the fenced code
-`blocks`.
-"""
-function in_code(lines::AbstractVector{<:AbstractString}, blocks)
-    inside = falses(length(lines))
-    for block in blocks
-        inside[block.open] = true
-        block.close == 0 || (inside[block.close] = true)
-        inside[block.content] .= true
+function plain_text(node)
+    io = IOBuffer()
+    for (child, entering) in node
+        entering || continue
+        if child.t isa CommonMark.Text || child.t isa CommonMark.Code
+            print(io, child.literal)
+        elseif child.t isa CommonMark.SoftBreak || child.t isa CommonMark.LineBreak
+            print(io, ' ')
+        end
     end
-    return inside
+    return String(strip(String(take!(io))))
 end
 
 """
-    markdown_headings(lines, hidden)
-        -> Vector{@NamedTuple{line::Int, level::Int, text::String}}
+    markdown_document(lines) -> MarkdownDocument
 
-The headings of Markdown `lines` outside the `hidden` lines (code blocks and comments), in
-line order: ATX headings (`#` to `######` after at most three spaces) and setext headings
-(a line of text underlined with `=`, level 1, or `-`, level 2). `line` is the line of the
-heading text.
+Parse Markdown `lines` with the CommonMark parser of CommonMark.jl, which follows the
+CommonMark specification (https://spec.commonmark.org), and read the blocks, hidden lines
+and headings by their source positions.
 """
-function markdown_headings(
-    lines::AbstractVector{<:AbstractString},
-    hidden::AbstractVector{Bool},
-)
-    headings = @NamedTuple{line::Int, level::Int, text::String}[]
+function markdown_document(lines::AbstractVector{<:AbstractString})
     n = length(lines)
-    for (i, line) in enumerate(lines)
-        hidden[i] && continue
-        m = match(HEADING, line)
-        if m !== nothing
-            rest = strip(SubString(line, ncodeunits(m.match) + 1))
-            text = String(strip(replace(rest, r"(?:^|[ \t])#+$" => "")))
-            push!(headings, (; line = i, level = length(m.captures[1]), text))
-            continue
+    blocks = @NamedTuple{open::Int, close::Int, content::Vector{Int}}[]
+    hidden = falses(n)
+    headings = @NamedTuple{line::Int, last::Int, level::Int, text::String}[]
+    parser = CommonMark.Parser()
+    tree = parser(join(lines, "\n"))
+    for (node, entering) in tree
+        entering || continue
+        (first_line, _), (last_line, _) = node.sourcepos
+        if node.t isa CommonMark.CodeBlock
+            hidden[max(first_line, 1):min(last_line, n)] .= true
+            if node.t.is_fenced
+                open = first_line
+                closed = false
+                if first_line < last_line <= n
+                    stripped = strip(lines[last_line])
+                    closed =
+                        length(stripped) >= node.t.fence_length &&
+                        all(==(node.t.fence_char), stripped)
+                end
+                close = closed ? last_line : 0
+                content =
+                    closed ? ((first_line + 1):(last_line - 1)) :
+                    ((first_line + 1):min(last_line, n))
+                push!(blocks, (; open, close, content = collect(content)))
+            end
+        elseif node.t isa CommonMark.HtmlBlock
+            if startswith(lstrip(node.literal), "<!--")
+                hidden[max(first_line, 1):min(last_line, n)] .= true
+            end
+        elseif node.t isa CommonMark.Heading
+            push!(
+                headings,
+                (;
+                    line = first_line,
+                    last = last_line,
+                    level = node.t.level,
+                    text = plain_text(node),
+                ),
+            )
         end
-        i < n || continue
-        hidden[i + 1] && continue
-        !isempty(strip(line)) || continue
-        occursin(r"^ {0,3}[^ \t]", line) || continue
-        occursin(r"^ {0,3}(?:[-+*]|\d{1,9}[.)])(?:[ \t]|$)", line) && continue
-        (occursin(SETEXT_UNDERLINE, line) || occursin(r"^ {0,3}-+[ \t]*$", line)) &&
-            continue
-        next = lines[i + 1]
-        level =
-            occursin(SETEXT_UNDERLINE, next) ? 1 :
-            occursin(r"^ {0,3}-+[ \t]*$", next) ? 2 : 0
-        level == 0 && continue
-        push!(headings, (; line = i, level, text = String(strip(line))))
     end
-    return headings
+    return MarkdownDocument(blocks, hidden, headings)
 end
+
+"""
+    code_blocks(lines) -> Vector{@NamedTuple{open::Int, close::Int, content::Vector{Int}}}
+
+Fenced code blocks of Markdown `lines`; see [`markdown_document`](@ref).
+"""
+code_blocks(lines::AbstractVector{<:AbstractString}) = markdown_document(lines).blocks
 
 """
     UniqueKeyDict()
@@ -1020,17 +967,16 @@ function check_cite_section(repo::Repository, ::Settings, ::RepositoryOptions)
     text = read_tracked(repo, "README.md")
     text === nothing && return outcome("cite-section", ["no README.md"])
     lines = text_lines(text)
-    blocks, comment = scan_markdown(lines)
-    inside = in_code(lines, blocks) .| comment
-    headings = markdown_headings(lines, inside)
+    document = markdown_document(lines)
+    headings = document.headings
     cite = [(k, h) for (k, h) in enumerate(headings) if occursin(CITE_WORDS, h.text)]
     isempty(cite) && return outcome("cite-section", ["README.md: no heading on citing"])
     details = String[]
     for (k, heading) in cite
         following = findfirst(h -> h.level <= heading.level, headings[(k + 1):end])
         stop = following === nothing ? length(lines) + 1 : headings[k + following].line
-        entry = any(blocks) do block
-            heading.line < block.open < stop &&
+        entry = any(document.blocks) do block
+            heading.last < block.open < stop &&
                 any(i -> occursin(BIBTEX_ENTRY, lines[i]), block.content)
         end
         entry && return outcome("cite-section", String[])
@@ -1878,43 +1824,32 @@ end
 """
     readme_badges(text::AbstractString) -> Vector{Badge}
 
-The badge row of a README: the consecutive lines after the title (the first `# ` line, or
-a line underlined with `=`), past blank lines and comments, that consist only of badges
-`[![alt](image)](link)` separated by whitespace. The badges carry the kind `""`; the
-vector is empty when there is no title or no such line.
+The badge row of a README: the consecutive lines after the title (the first level-1 heading,
+ATX `#` or a setext heading underlined with `=`, as CommonMark reads it), past blank lines,
+code blocks and HTML comments, that consist only of badges `[![alt](image)](link)`
+separated by whitespace. The badges carry the kind `""`; the vector is empty when there is
+no title or no such line.
 """
 readme_badges(text::AbstractString) = first(badge_row(text))
 
 """
     badge_row(text::AbstractString) -> Tuple{Vector{Badge}, Vector{String}}
 
-The badge row of a README as [`readme_badges`](@ref) reads it, and what stands where
-only the row may: a line that continues the paragraph of the row (an image, a badge
-followed by text), a second line of badges elsewhere in the README, a badge above the
-title. Lines in code blocks and comments are not read.
+The badge row of a README as [`readme_badges`](@ref) reads it (with the title being the
+first level-1 heading, ATX `#` or a setext heading underlined with `=`, as CommonMark reads
+it), and what stands where only the row may: a line that continues the paragraph of the row
+(an image, a badge followed by text), a second line of badges elsewhere in the README, a
+badge above the title. Lines in code blocks and HTML comments are not read.
 """
 function badge_row(text::AbstractString)
     lines = text_lines(text)
-    blocks, comment = scan_markdown(lines)
-    hidden = in_code(lines, blocks) .| comment
-    # the title: a line `# ...`, or a line underlined with `=`
-    at = 0
-    for (i, line) in enumerate(lines)
-        hidden[i] && continue
-        if occursin(r"^ {0,3}#(?:[ \t]|$)", line)
-            at = i + 1
-            break
-        elseif i < length(lines) &&
-               !isempty(strip(line)) &&
-               !hidden[i + 1] &&
-               occursin(SETEXT_UNDERLINE, lines[i + 1])
-            at = i + 2
-            break
-        end
-    end
-    at == 0 && return (Badge[], String[])
-    title = at - 1
-    while at <= length(lines) && (isempty(strip(lines[at])) || comment[at])
+    document = markdown_document(lines)
+    hidden = document.hidden
+    first_h1 = findfirst(h -> h.level == 1, document.headings)
+    first_h1 === nothing && return (Badge[], String[])
+    title = document.headings[first_h1].last
+    at = title + 1
+    while at <= length(lines) && (isempty(strip(lines[at])) || hidden[at])
         at += 1
     end
     row_start = at

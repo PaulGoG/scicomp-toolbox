@@ -17,7 +17,7 @@ launch-check/
 ├── activate.jl                  # environment activation
 ├── config.toml                  # Julia channels, Dependabot ecosystems, README tree limits; validated on load
 ├── launch-check.jl              # entry point, checks and badge generation
-├── Project.toml                 # TOML and YAML; Test serves the test suite only
+├── Project.toml                 # CommonMark, TOML and YAML; Test serves the test suite only
 ├── README.md
 └── test/
     └── runtests.jl              # repositories written at test time; checks, badges, options, CLI
@@ -87,23 +87,23 @@ Files count only when git tracks them. Workflows are the files
 A version written as a number in the matrix, such as `1.10` unquoted, is loaded by YAML as
 the number 1.1 and reported as such; a quoted release number is reported as pinned.
 
-The README is read as Markdown: a leading byte-order mark is ignored; headings are ATX
-headings (up to three spaces of indentation) and setext headings; a fenced code block
-opens with up to three spaces of indentation, or up to three beyond the content offset of
-a list item, and closes as in CommonMark (same character, at least the length of the
-opening fence); the lines of an HTML comment that starts a line count neither as headings
-nor as badges. The limit of twenty lines on the file tree is `tree_max_lines` of
-`config.toml`. Workflow, Dependabot and citation files are read as YAML of one document; a
-second document or a key repeated in a mapping makes the file invalid, where YAML.jl alone
-would keep the first document and the last value.
+The README is read as Markdown with the CommonMark parser of CommonMark.jl: headings (ATX
+and setext), fenced and indented code blocks and HTML comments as the CommonMark
+specification defines them; lines of code blocks and comments count neither as headings
+nor as badges, and the title is the first level-1 heading. The limit of twenty lines on
+the file tree is `tree_max_lines` of `config.toml`. Workflow, Dependabot and citation
+files are read as YAML of one document; a second document or a key repeated in a mapping
+makes the file invalid, where YAML.jl alone would keep the first document and the last
+value.
 
 The verdict describes the checkout, not a commit. Tracked files are read as they are in
 the work tree, so an uncommitted edit counts. A tracked file deleted from the work tree
-counts as absent. A tracked symbolic link is not read: git and GitHub hold the link, not
-the file it points to. Where `origin/HEAD` is not set, the badge row is generated for the
-current branch: name the default branch in `.launch-check.toml`. The stable documentation
-badge needs the release tags, which a shallow clone without tags does not have. A failed
-`self-contained` or `history` check prints the command that lists its findings.
+counts as absent, and so does a tracked symbolic link or a file reached through a linked
+directory: git and GitHub hold the link, not the file it points to. Where `origin/HEAD` is
+not set, the badge row is generated for the current branch: name the default branch in
+`.launch-check.toml`. The stable documentation badge needs the release tags, which a
+shallow clone without tags does not have. A failed `self-contained` or `history` check
+prints the command that lists its findings.
 
 ## Badges
 

@@ -1432,7 +1432,7 @@ end
         end
     end
 
-    @testset "review of 2026-11-30, deferred findings" begin
+    @testset "matrices, compat, Markdown, tracked files, YAML and badges" begin
         sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
         ci_text(matrix) = """
         name: CI
@@ -1452,7 +1452,7 @@ end
               - uses: actions/checkout@$sha # v7.0.1
         """
 
-        # a. expanded matrices
+        # expanded matrices
         matrix(m) = fixture(".github/workflows/CI.yml" => ci_text(m))
         @test passes(
             "ci-matrix",
@@ -1490,7 +1490,7 @@ end
             matrix("        version: ['1']\n        include:\n          - version: 'min'"),
         )
 
-        # b. compat of sibling packages and of environments
+        # compat of sibling packages and of environments
         sub = """
             name = "Sub"
             uuid = "00000000-0000-0000-0000-000000000002"
@@ -1512,7 +1512,7 @@ end
         )
         @test passes("compat", environment)
 
-        # c. uses values in other line forms
+        # uses values in other line forms
         head =
             "name: CI\non: push\npermissions:\n  contents: read\nconcurrency:\n" *
             "  group: ci-\${{ github.ref }}\n  cancel-in-progress: true\n"
@@ -1528,7 +1528,7 @@ end
         @test count("has no release comment", detail("workflow-pins", flow)) == 1
         @test passes("workflow-pins", two_jobs("      - run: echo actions/checkout@$sha"))
 
-        # d. Markdown headings and list fences
+        # Markdown headings and list fences
         bib = "```bibtex\n@software{pkg,\n  title = {Pkg}\n}\n```\n"
         cite(text) = check("cite-section", fixture("README.md" => text))
         @test cite("# Pkg\n\nHow to cite\n-----------\n\n$bib").status == :ok
@@ -1545,12 +1545,45 @@ end
             code_blocks(text_lines("# Pkg\n\nText.\n\n    ```julia\n    x = 1\n    ```\n")),
         )
         @test length(code_blocks(text_lines("- item\n\n  ```julia\n  x = 1\n  ```\n"))) == 1
+        # CommonMark: a fence two spaces into the content of a list item, indented code
+        # after a heading or a thematic break, the fence of the outer of two nested items,
+        # a code span of three backticks
+        fences(text) = [(b.open, b.close) for b in code_blocks(text_lines(text))]
+        @test fences("- item\n\n    ```julia\n    x = 1\n    ```\n") == [(3, 5)]
+        @test isempty(fences("- item\n## Usage\n\n    ```julia\n    x = 1\n    ```\n"))
+        @test isempty(fences("- - -\n\n    ```julia\n    x = 1\n    ```\n"))
+        @test fences("1.  outer\n    - inner\n\n    ```bibtex\n    @misc{a,}\n    ```\n") ==
+              [(4, 6)]
+        @test isempty(fences("``` ``x`` ```\n\n## After\n"))
+        # no setext heading under a quote, an HTML block, a list item, a thematic break or
+        # a link reference; a setext heading of two lines
+        headings(text) = [
+            (h.line, h.last, h.level, h.text) for
+            h in markdown_document(text_lines(text)).headings
+        ]
+        for text in (
+            "> Note.\n---\n",
+            "</details>\n---\n",
+            "- a\n  b\n---\n",
+            "***\n---\n",
+            "[r]: https://example.org\n---\n",
+        )
+            @test isempty(headings(text))
+        end
+        @test headings("How to cite\nPkg.jl\n------\n") == [(1, 3, 2, "How to cite Pkg.jl")]
+        @test headings("## How to cite ##\n") == [(1, 1, 2, "How to cite")]
+        @test cite("# Pkg\n\n## How to cite\n\n> Note.\n---\n\n$bib").status == :ok
+        @test cite("# Pkg\n\nHow to cite\nPkg.jl\n------\n\n$bib").status == :ok
+        # the title: an indented ATX heading, a setext heading; a list item is none
+        @test length(readme_badges("  # Pkg\n\n" * BADGE_ROW[2] * "\n")) == 1
+        @test length(readme_badges("Pkg\n===\n\n" * BADGE_ROW[2] * "\n")) == 1
+        @test length(readme_badges("- x\n===\n\n" * BADGE_ROW[2] * "\n")) == 0
 
-        # e. byte-order mark
+        # byte-order mark
         @test text_lines("\ufeffa\nb") == ["a", "b"]
         @test length(readme_badges("\ufeff# Pkg\n\n" * BADGE_ROW[2] * "\n")) == 1
 
-        # f. tracked links and deletions
+        # tracked links and deletions
         root = git_repository()
         outside = joinpath(mktempdir(), "LICENSE")
         write(outside, "MIT License\n\nCopyright (c) 2026 Someone Else\n")
@@ -1559,15 +1592,33 @@ end
         git_run(root, "add", "-A")
         git_run(root, "commit", "-m", "chore: link")
         linked = read_repository(root)
-        @test "LICENSE" in linked.tracked
+        @test !("LICENSE" in linked.tracked)
         @test read_tracked(linked, "LICENSE") === nothing
         @test fails("license", linked)
+        # a linked formatter configuration, and a file reached through a linked directory
+        elsewhere = mkpath(joinpath(mktempdir(), "docs"))
+        write(joinpath(elsewhere, "make.jl"), "using Documenter\n")
+        write(joinpath(dirname(outside), "format.toml"), "style = \"blue\"\n")
+        rm(joinpath(root, ".JuliaFormatter.toml"))
+        symlink(
+            joinpath(dirname(outside), "format.toml"),
+            joinpath(root, ".JuliaFormatter.toml"),
+        )
+        git_run(root, "add", "-A")
+        git_run(root, "commit", "-m", "chore: link the formatter configuration")
+        rm(joinpath(root, "docs"); recursive = true)
+        symlink(elsewhere, joinpath(root, "docs"))
+        relinked = read_repository(root)
+        @test !(".JuliaFormatter.toml" in relinked.tracked)
+        @test fails("format", relinked)
+        @test !("docs/make.jl" in relinked.tracked)
+        @test fails("docs", relinked)
         rm(joinpath(root, "CHANGELOG.md"))
         deleted = read_repository(root)
         @test !("CHANGELOG.md" in deleted.tracked)
         @test fails("changelog", deleted)
 
-        # g. strict YAML
+        # strict YAML
         @test load_yaml("a: 1\n") == (true, Dict{Any, Any}("a" => 1))
         @test load_yaml("") == (true, nothing)
         @test load_yaml("a: 1\n---\nb: 2\n") == (false, nothing)
@@ -1585,7 +1636,7 @@ end
             detail("workflow-permissions", fixture(".github/workflows/CI.yml" => doubled)),
         )
 
-        # h. percent-encoded badges
+        # percent-encoded badges
         @test shields_escape("Linux x86_64") == "Linux%20x86__64"
         @test shields_escape("CUDA (sm_80)") == "CUDA%20%28sm__80%29"
         @test shields_escape("a-b/c") == "a--b%2Fc"
@@ -1608,13 +1659,28 @@ end
             @test all(b -> !occursin('#', b.image), generated)
             @test all(b -> b.kind == "platform" || !occursin('#', b.link), generated)
         end
+        # the URLs themselves, percent-encoded by hand
+        odd = expected_badges(
+            fixture(; branch = "dev&test"),
+            SETTINGS,
+            RepositoryOptions("", "GPU: 50% & more?", "", "", "", Dict{String, String}()),
+        )
+        image(kind) = only(filter(b -> b.kind == kind, odd)).image
+        @test image("platform") ==
+              "https://img.shields.io/badge/platform-GPU%3A%2050%25%20%26%20more%3F-lightgrey"
+        @test image("ci") ==
+              "https://github.com/user/Pkg.jl/actions/workflows/CI.yml/badge.svg?branch=dev%26test"
+        @test only(filter(b -> b.kind == "ci", odd)).link ==
+              "https://github.com/user/Pkg.jl/actions/workflows/CI.yml?query=branch%3Adev%26test"
+        @test image("coverage") ==
+              "https://codecov.io/gh/user/Pkg.jl/branch/dev%26test/graph/badge.svg"
         nightly = fixture(
             ".github/workflows/Nightly.yml" => "name: Tests [nightly]\non: push\njobs: {}\n",
         )
         row = expected_badges(nightly, SETTINGS, PLATFORM)
         @test only(filter(b -> b.kind == "workflow", row)).alt == "Tests nightly"
 
-        # i. origin/HEAD and the precedence of the options
+        # origin/HEAD and the precedence of the options
         trunk = git_repository()
         git_run(trunk, "update-ref", "refs/remotes/origin/trunk", "HEAD")
         git_run(
