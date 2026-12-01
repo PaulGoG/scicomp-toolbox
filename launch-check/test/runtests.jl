@@ -4,7 +4,7 @@
 # repositories made with `git init`. The expected badge row is written out from the badge
 # table of the conventions, not taken from the generator.
 
-using Test: @test, @test_throws, @testset
+using Test: @test, @test_logs, @test_throws, @testset
 
 # Git reads neither the configuration of the user nor that of the system here. A
 # `core.hooksPath` set globally would run foreign hooks on every test commit.
@@ -1430,5 +1430,215 @@ end
             end
             isreadable || @test_throws ArgumentError load_settings(config)
         end
+    end
+
+    @testset "review of 2026-11-30, deferred findings" begin
+        sha = "3d3c42e5aac5ba805825da76410c181273ba90b1"
+        ci_text(matrix) = """
+        name: CI
+        on: push
+        permissions:
+          contents: read
+        concurrency:
+          group: ci-\${{ github.ref }}
+          cancel-in-progress: true
+        jobs:
+          test:
+            runs-on: ubuntu-latest
+            strategy:
+              matrix:
+        $matrix
+            steps:
+              - uses: actions/checkout@$sha # v7.0.1
+        """
+
+        # a. expanded matrices
+        matrix(m) = fixture(".github/workflows/CI.yml" => ci_text(m))
+        @test passes(
+            "ci-matrix",
+            matrix(
+                "        include:\n          - version: 'min'\n          - version: '1'",
+            ),
+        )
+        @test occursin(
+            "no matrix holds all of: min, 1",
+            detail(
+                "ci-matrix",
+                matrix(
+                    "        version: ['min', '1']\n        os: [ubuntu-latest]\n" *
+                    "        exclude:\n          - version: 'min'",
+                ),
+            ),
+        )
+        @test fails(
+            "ci-matrix",
+            matrix(
+                "        version: ['min', '1']\n        os: [ubuntu-latest]\n" *
+                "        exclude:\n          - version: 'min'",
+            ),
+        )
+        @test passes(
+            "ci-matrix",
+            matrix(
+                "        version: ['min', '1']\n" *
+                "        os: [ubuntu-latest, macos-latest]\n" *
+                "        exclude:\n          - version: 'min'\n            os: macos-latest",
+            ),
+        )
+        @test passes(
+            "ci-matrix",
+            matrix("        version: ['1']\n        include:\n          - version: 'min'"),
+        )
+
+        # b. compat of sibling packages and of environments
+        sub = """
+            name = "Sub"
+            uuid = "00000000-0000-0000-0000-000000000002"
+            version = "0.1.0"
+
+            [compat]
+            julia = "1.10"
+            """
+        root_with_sub = replace(
+            conforming_files()["Project.toml"],
+            "[deps]\n" => "[deps]\nSub = \"00000000-0000-0000-0000-000000000002\"\n";
+            count = 1,
+        )
+        sibling = fixture("Sub/Project.toml" => sub, "Project.toml" => root_with_sub)
+        @test fails("compat", sibling)
+        @test occursin("Project.toml: Sub has no [compat] entry", detail("compat", sibling))
+        environment = fixture(
+            "docs/Project.toml" => "[deps]\nPkg = \"00000000-0000-0000-0000-000000000001\"\n\n[compat]\njulia = \"1.10\"\n",
+        )
+        @test passes("compat", environment)
+
+        # c. uses values in other line forms
+        head =
+            "name: CI\non: push\npermissions:\n  contents: read\nconcurrency:\n" *
+            "  group: ci-\${{ github.ref }}\n  cancel-in-progress: true\n"
+        two_jobs(step) = fixture(
+            ".github/workflows/CI.yml" =>
+                head *
+                "jobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n" *
+                "      - uses: actions/checkout@$sha # v7.0.1\n" *
+                "  b:\n    runs-on: ubuntu-latest\n    steps:\n$step\n",
+        )
+        flow = two_jobs("      - {uses: actions/checkout@$sha}")
+        @test fails("workflow-pins", flow)
+        @test count("has no release comment", detail("workflow-pins", flow)) == 1
+        @test passes("workflow-pins", two_jobs("      - run: echo actions/checkout@$sha"))
+
+        # d. Markdown headings and list fences
+        bib = "```bibtex\n@software{pkg,\n  title = {Pkg}\n}\n```\n"
+        cite(text) = check("cite-section", fixture("README.md" => text))
+        @test cite("# Pkg\n\nHow to cite\n-----------\n\n$bib").status == :ok
+        @test cite("# Pkg\n\nCitation\n========\n\n$bib").status == :ok
+        @test cite("# Pkg\n\n  ## How to cite\n\n$bib").status == :ok
+        @test cite("# Pkg\n\n## How to cite ##\n\n$bib").status == :ok
+        listed =
+            "1.  Cite the software:\n\n    ```bibtex\n    @software{pkg,\n" *
+            "      title = {Pkg}\n    }\n    ```\n"
+        @test cite("# Pkg\n\n## How to cite\n\n$listed").status == :ok
+        @test cite("# Pkg\n\nHow to cite\n-----------\n\nUsage\n-----\n\n$bib").status ==
+              :fail
+        @test isempty(
+            code_blocks(text_lines("# Pkg\n\nText.\n\n    ```julia\n    x = 1\n    ```\n")),
+        )
+        @test length(code_blocks(text_lines("- item\n\n  ```julia\n  x = 1\n  ```\n"))) == 1
+
+        # e. byte-order mark
+        @test text_lines("\ufeffa\nb") == ["a", "b"]
+        @test length(readme_badges("\ufeff# Pkg\n\n" * BADGE_ROW[2] * "\n")) == 1
+
+        # f. tracked links and deletions
+        root = git_repository()
+        outside = joinpath(mktempdir(), "LICENSE")
+        write(outside, "MIT License\n\nCopyright (c) 2026 Someone Else\n")
+        rm(joinpath(root, "LICENSE"))
+        symlink(outside, joinpath(root, "LICENSE"))
+        git_run(root, "add", "-A")
+        git_run(root, "commit", "-m", "chore: link")
+        linked = read_repository(root)
+        @test "LICENSE" in linked.tracked
+        @test read_tracked(linked, "LICENSE") === nothing
+        @test fails("license", linked)
+        rm(joinpath(root, "CHANGELOG.md"))
+        deleted = read_repository(root)
+        @test !("CHANGELOG.md" in deleted.tracked)
+        @test fails("changelog", deleted)
+
+        # g. strict YAML
+        @test load_yaml("a: 1\n") == (true, Dict{Any, Any}("a" => 1))
+        @test load_yaml("") == (true, nothing)
+        @test load_yaml("a: 1\n---\nb: 2\n") == (false, nothing)
+        @test load_yaml("a: 1\na: 2\n") == (false, nothing)
+        @test load_yaml("jobs:\n  x:\n    a: 1\n  x:\n    b: 2\n") == (false, nothing)
+        # YAML.jl logs a repeated key; the refusal is the verdict, without a log line
+        @test (@test_logs load_yaml("a: 1\na: 2\n")) == (false, nothing)
+        doubled = replace(
+            CI_WORKFLOW,
+            "permissions:\n" => "permissions: write-all\npermissions:\n";
+            count = 1,
+        )
+        @test occursin(
+            "not valid YAML",
+            detail("workflow-permissions", fixture(".github/workflows/CI.yml" => doubled)),
+        )
+
+        # h. percent-encoded badges
+        @test shields_escape("Linux x86_64") == "Linux%20x86__64"
+        @test shields_escape("CUDA (sm_80)") == "CUDA%20%28sm__80%29"
+        @test shields_escape("a-b/c") == "a--b%2Fc"
+        @test branch_escape("main") == "main"
+        @test branch_escape("release/1.x") == "release/1.x"
+        @test branch_escape("release#1") == "release%231"
+        @test branch_escape("dev&test") == "dev%26test"
+        for (platform, branch) in [
+            ("CUDA (sm_80)", "main"),
+            ("GPU: 50% & more?", "main"),
+            ("Linux x86_64", "release#1"),
+            ("Linux x86_64", "dev&test"),
+            ("Linux x86_64", "release/1.x"),
+        ]
+            repo = fixture(; branch)
+            options = RepositoryOptions("", platform, "", "", "", Dict{String, String}())
+            generated = expected_badges(repo, SETTINGS, options)
+            parsed = readme_badges("# Pkg\n\n" * join(markdown.(generated), "\n") * "\n")
+            @test [(b.image, b.link) for b in parsed] == [(b.image, b.link) for b in generated]
+            @test all(b -> !occursin('#', b.image), generated)
+            @test all(b -> b.kind == "platform" || !occursin('#', b.link), generated)
+        end
+        nightly = fixture(
+            ".github/workflows/Nightly.yml" => "name: Tests [nightly]\non: push\njobs: {}\n",
+        )
+        row = expected_badges(nightly, SETTINGS, PLATFORM)
+        @test only(filter(b -> b.kind == "workflow", row)).alt == "Tests nightly"
+
+        # i. origin/HEAD and the precedence of the options
+        trunk = git_repository()
+        git_run(trunk, "update-ref", "refs/remotes/origin/trunk", "HEAD")
+        git_run(
+            trunk,
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/trunk",
+        )
+        @test read_repository(trunk).branch == "trunk"
+        badge_text(args) = (io = IOBuffer(); main(args; io); String(take!(io)))
+        @test occursin("branch=trunk", badge_text(["badges", trunk]))
+        write(
+            joinpath(trunk, ".launch-check.toml"),
+            "branch = \"dev\"\nrepository = \"org/File\"\n",
+        )
+        git_run(trunk, "add", "-A")
+        git_run(trunk, "commit", "-m", "chore: options")
+        from_file = badge_text(["badges", trunk])
+        @test occursin("branch=dev", from_file)
+        @test occursin("github.com/org/File/", from_file)
+        from_cli =
+            badge_text(["badges", trunk, "--branch", "cli", "--repository", "org/Cli"])
+        @test occursin("branch=cli", from_cli)
+        @test occursin("github.com/org/Cli/", from_cli)
+        @test !occursin("branch=dev", from_cli)
     end
 end
