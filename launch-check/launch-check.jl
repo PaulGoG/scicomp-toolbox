@@ -689,21 +689,39 @@ value_line(value::AbstractString) = Regex(
 """
     uses_occurrences(lines, value) -> Vector{Tuple{Int, Union{String, Nothing}}}
 
-Line number and comment of every line that gives the `uses` value `value`: the lines of
-the form `uses: <value>`, or, when there is none, those that end with the value in
-another YAML form. A value found on no line is returned once with line 0.
+Line number and comment of every line that gives the `uses` value `value`: in line
+order, every line matching [`uses_line`](@ref) and every other non-comment line matching
+[`value_line`](@ref) whose prefix before the match has a `uses:` key (in another YAML
+form such as a flow mapping, a quoted key or an anchor). When none of those match, falls
+back to every line matching `value_line(value)`, or `[(0, nothing)]` if none does.
 """
 function uses_occurrences(lines::AbstractVector{<:AbstractString}, value::AbstractString)
-    for pattern in (uses_line(value), value_line(value))
-        occurrences = Tuple{Int, Union{String, Nothing}}[]
-        for (i, line) in enumerate(lines)
-            m = match(pattern, line)
-            m === nothing && continue
-            comment = last(m.captures)
-            push!(occurrences, (i, comment === nothing ? nothing : String(comment)))
+    uses_pattern = uses_line(value)
+    value_pattern = value_line(value)
+    other_uses = r"(?<![\w-])[\"']?uses[\"']?\s*:"
+    occurrences = Tuple{Int, Union{String, Nothing}}[]
+    for (i, line) in enumerate(lines)
+        m = match(uses_pattern, line)
+        if m === nothing && !startswith(lstrip(line), '#')
+            candidate = match(value_pattern, line)
+            if candidate !== nothing &&
+               candidate.offset > 1 &&
+               occursin(other_uses, SubString(line, 1, prevind(line, candidate.offset)))
+                m = candidate
+            end
         end
-        isempty(occurrences) || return occurrences
+        m === nothing && continue
+        comment = last(m.captures)
+        push!(occurrences, (i, comment === nothing ? nothing : String(comment)))
     end
+    isempty(occurrences) || return occurrences
+    for (i, line) in enumerate(lines)
+        m = match(value_pattern, line)
+        m === nothing && continue
+        comment = last(m.captures)
+        push!(occurrences, (i, comment === nothing ? nothing : String(comment)))
+    end
+    isempty(occurrences) || return occurrences
     return Tuple{Int, Union{String, Nothing}}[(0, nothing)]
 end
 
@@ -995,8 +1013,9 @@ end
     check_compat(repo, settings, options) -> CheckResult
 
 Every tracked project file is valid TOML with a `[compat]` entry for `julia` and for
-every name of `[deps]`, `[weakdeps]` and `[extras]` (a name with a `[sources]` path is
-exempt), and every `[compat]` entry carries an upper bound.
+every name of `[deps]`, `[weakdeps]` and `[extras]` (exempt: a name with a `[sources]`
+path, and, in a project file without `uuid`, a package of this repository), and every
+`[compat]` entry carries an upper bound.
 """
 function check_compat(repo::Repository, ::Settings, ::RepositoryOptions)
     paths = project_files(repo)
@@ -1025,12 +1044,15 @@ function check_compat(repo::Repository, ::Settings, ::RepositoryOptions)
         end
         delete!(uuids, "julia")
         checked = ["julia"; sort!(collect(keys(uuids)))]
+        is_package = haskey(project, "uuid")
         for name in checked
             if haskey(compat, name)
                 compat_finding!(details, path, name, compat[name])
-            elseif name == "julia" ||
-                   !(path_source(sources, name) || get(uuids, name, nothing) in packages)
-                # a package of this repository is taken by path and has no version
+            elseif name == "julia" || !(
+                path_source(sources, name) ||
+                (!is_package && get(uuids, name, nothing) in packages)
+            )
+                # an environment takes a repo package by path without a version
                 push!(details, "$path: $name has no [compat] entry")
             end
         end
@@ -1247,9 +1269,11 @@ end
 """
     check_ci_matrix(repo, settings, options) -> CheckResult
 
-Some job matrix lists Julia versions under a key of `version_keys` and holds every
-required one; every version of a matrix, of its `include` entries and of a literal
-`with: version:` of `julia-actions/setup-julia` is an allowed name, not a number.
+Some job matrix lists Julia versions under a key of `version_keys` (as a matrix
+dimension or in `include`) and its jobs run every required one after `exclude` is applied
+and `include` entries are added, as GitHub expands it; every version of a matrix list, of
+its `include` entries and of a literal `with: version:` of `julia-actions/setup-julia` is
+an allowed name, not a number.
 """
 function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptions)
     allowed = union(settings.required_versions, settings.optional_versions)
@@ -1284,19 +1308,68 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
             for key in settings.version_keys
                 versions = get(matrix, key, nothing)
                 versions isa AbstractVector || continue
-                push!(matrices, collect(Any, versions))
                 for entry in versions
                     version_finding!(details, context, entry, allowed)
                 end
             end
             additions = get(matrix, "include", nothing)
-            for item in (additions isa AbstractVector ? additions : Any[])
+            include_entries = additions isa AbstractVector ? additions : Any[]
+            for item in include_entries
                 item isa AbstractDict || continue
                 for key in settings.version_keys
                     haskey(item, key) &&
                         version_finding!(details, context, item[key], allowed)
                 end
             end
+            dimensions = sort!(
+                Pair{String, AbstractVector}[
+                    string(k) => v for (k, v) in matrix if
+                    !(string(k) in ("include", "exclude")) && v isa AbstractVector
+                ];
+                by = first,
+            )
+            lists_versions =
+                any(d -> first(d) in settings.version_keys, dimensions) || any(
+                    item ->
+                        item isa AbstractDict &&
+                        any(k -> haskey(item, k), settings.version_keys),
+                    include_entries,
+                )
+            lists_versions || continue
+            combinations = Dict{String, Any}[]
+            if !isempty(dimensions)
+                dim_keys = first.(dimensions)
+                for values in Iterators.product(last.(dimensions)...)
+                    push!(
+                        combinations,
+                        Dict{String, Any}(k => v for (k, v) in zip(dim_keys, values)),
+                    )
+                end
+            end
+            exclusions = get(matrix, "exclude", nothing)
+            exclude_entries = exclusions isa AbstractVector ? exclusions : Any[]
+            filter!(combinations) do c
+                !any(exclude_entries) do e
+                    e isa AbstractDict &&
+                        !isempty(e) &&
+                        all(k -> haskey(c, k) && isequal(c[k], e[k]), keys(e))
+                end
+            end
+            effective = Any[]
+            for c in combinations
+                for key in settings.version_keys
+                    haskey(c, key) || continue
+                    any(isequal(c[key]), effective) || push!(effective, c[key])
+                end
+            end
+            for item in include_entries
+                item isa AbstractDict || continue
+                for key in settings.version_keys
+                    haskey(item, key) || continue
+                    any(isequal(item[key]), effective) || push!(effective, item[key])
+                end
+            end
+            push!(matrices, effective)
         end
     end
     if isempty(matrices)
