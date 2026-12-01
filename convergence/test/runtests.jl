@@ -613,14 +613,37 @@ end
             text = String(take!(io))
             @test occursin("GCI", text) && occursin("three-grid", text)
             @test !occursin("exact power law", text)
+            # the three-grid results go to their own file, stamped as the levels file
+            @test basename(studied.grid_csv) ==
+                  replace(basename(studied.csv), ".csv" => "_three-grid.csv")
+            header, row = readlines(studied.grid_csv)
+            @test header ==
+                  "series,h1,h2,h3,value1,value2,value3,r21,r32,order,extrapolated," *
+                  "relative_error,extrapolated_relative_error,gci_fine,gci_medium," *
+                  "asymptotic_ratio,oscillatory"
+            cells = split(row, ',')
+            @test length(cells) == 17 && cells[1] == "\"energy\"" && cells[17] == "false"
+            numbers = parse.(Float64, cells[2:16])
+            q1, q2, q3 = synthetic_quantity.([0.025, 0.05, 0.1])
+            @test numbers[1:3] == [0.025, 0.05, 0.1]
+            @test numbers[4:6] == [q1, q2, q3]
+            @test numbers[7:8] == [2.0, 2.0]
+            @test numbers[9] ≈ 1.7 atol = 1e-8
+            @test numbers[10] ≈ 1.5 atol = 1e-8
+            @test numbers[11] ≈ (q2 - q1) / q1 rtol = 1e-12
+            @test numbers[12] ≈ (q1 - 1.5) / 1.5 rtol = 1e-6
+            @test numbers[13] ≈ 1.25 * (q2 - q1) / q1 / (2^1.7 - 1) rtol = 1e-6
+            @test numbers[14] ≈ 1.25 * (q3 - q2) / q2 / (2^1.7 - 1) rtol = 1e-6
+            @test numbers[15] ≈ q1 / q2 rtol = 1e-6
             # three arbitrary monotone levels are not reported as an exact power law
             arbitrary = joinpath(dir, "arbitrary.csv")
             write(arbitrary, "h,q\n0.4,10.0\n0.2,3.0\n0.1,2.0\n")
             io = IOBuffer()
             three = main([arbitrary, "--quantity", "--no-csv", "--no-figure"]; io)
             @test three.grids[1].second.extrapolated ≈ 11 / 6
+            @test three.grid_csv === nothing
             @test !occursin("exact power law", String(take!(io)))
-            # oscillatory convergence: the three-grid report alone, no outputs
+            # oscillatory convergence: the three-grid report and its row, no other output
             wavy = joinpath(dir, "wavy.csv")
             write(wavy, "h,q\n0.4,1.3\n0.2,0.9\n0.1,1.0\n")
             io = IOBuffer()
@@ -629,6 +652,9 @@ end
             @test isempty(waved.estimates) &&
                   waved.csv === nothing &&
                   waved.figure === nothing
+            _, row = readlines(waved.grid_csv)
+            @test startswith(row, "\"q\",0.1,0.2,0.4,1.0,0.9,1.3,2.0,2.0,")
+            @test endswith(row, ",true")
             @test occursin("oscillatory convergence", String(take!(io)))
             # differences that grow under refinement are refused
             growing = joinpath(dir, "growing.csv")

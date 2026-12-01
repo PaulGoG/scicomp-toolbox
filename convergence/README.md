@@ -44,8 +44,9 @@ Every column besides `h` is a series. The report gives, per series, the table of
 with their pairwise orders and the fitted order with its interval. The CSV file
 `convergence_<stem>_<timestamp>.csv` goes to `data/` and the figure
 `convergence_<stem>.<format>` to `plots/`, or both to `--out-dir`; existing files are
-never overwritten (`#1`, `#2`, ... suffixes). `--no-csv` and `--no-figure` suppress
-either output.
+never overwritten (`#1`, `#2`, ... suffixes). With `--quantity` a second CSV file
+`convergence_<stem>_<timestamp>_three-grid.csv` holds the results of the three-grid
+procedure. `--no-csv` suppresses the CSV files and `--no-figure` the figure.
 
 With `--quantity` the columns hold values of a quantity of interest instead of errors.
 The three finest levels of each series go through the three-grid procedure, whose report
@@ -54,8 +55,8 @@ level from the extrapolated value, with the order of the three-grid procedure. T
 three levels lie on that power law by construction, so no fit is made and no interval is
 given; coarser levels show whether the sequence was already on it, and `--skip` and
 `--confidence` are refused. A series that converges in an oscillatory manner gets the
-three-grid report only; a series the procedure refuses stops the run with an error that
-names its column.
+three-grid report and its row of the three-grid file only; a series the procedure
+refuses stops the run with an error that names its column.
 
 ## Method
 
@@ -210,7 +211,11 @@ csv_directory = "data"  # path; relative to this tool
 The CSV file has the columns `series, h, error, order, fitted`, one row per level of
 every series; `order` is the pairwise order and is empty for the coarsest level. With
 `--quantity` the `error` column holds |q − q_ext| and `fitted` marks the three levels of
-the three-grid procedure, whose results are printed in the report only.
+the three-grid procedure, whose results go to the second file, one row per series,
+oscillatory ones included, with the columns `series, h1, h2, h3, value1, value2, value3,
+r21, r32, order, extrapolated, relative_error, extrapolated_relative_error, gci_fine,
+gci_medium, asymptotic_ratio, oscillatory`: fine, medium and coarse grid in that order,
+relative errors and indices as fractions.
 
 ## Tests
 

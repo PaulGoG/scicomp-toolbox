@@ -73,6 +73,71 @@ function write_csv(path::AbstractString, estimates::Vector{Pair{String, OrderEst
     return path
 end
 
+"""
+    write_grid_csv(path, grids) -> path
+
+The results of the three-grid procedure of every series as a CSV file with the columns
+`series,h1,h2,h3,value1,value2,value3,r21,r32,order,extrapolated,relative_error,
+extrapolated_relative_error,gci_fine,gci_medium,asymptotic_ratio,oscillatory`, one row per
+series; fine, medium and coarse grid in that order, the relative errors and indices as
+fractions.
+"""
+function write_grid_csv(path::AbstractString, grids::Vector{Pair{String, GridConvergence}})
+    header = join(
+        (
+            "series",
+            "h1",
+            "h2",
+            "h3",
+            "value1",
+            "value2",
+            "value3",
+            "r21",
+            "r32",
+            "order",
+            "extrapolated",
+            "relative_error",
+            "extrapolated_relative_error",
+            "gci_fine",
+            "gci_medium",
+            "asymptotic_ratio",
+            "oscillatory",
+        ),
+        ",",
+    )
+    open(path, "w") do out
+        println(out, header)
+        for (name, grid) in grids
+            println(
+                out,
+                join(
+                    (
+                        csv_text(name),
+                        string(grid.h[1]),
+                        string(grid.h[2]),
+                        string(grid.h[3]),
+                        string(grid.values[1]),
+                        string(grid.values[2]),
+                        string(grid.values[3]),
+                        string(grid.refinement_ratios[1]),
+                        string(grid.refinement_ratios[2]),
+                        string(grid.order),
+                        string(grid.extrapolated),
+                        string(grid.relative_error),
+                        string(grid.extrapolated_relative_error),
+                        string(grid.gci_fine),
+                        string(grid.gci_medium),
+                        string(grid.asymptotic_ratio),
+                        string(grid.oscillatory),
+                    ),
+                    ",",
+                ),
+            )
+        end
+    end
+    return path
+end
+
 function usage(io::IO = stdout)
     print(
         io,
@@ -92,6 +157,7 @@ function usage(io::IO = stdout)
                                   three finest levels give the order, the extrapolated
                                   value and the grid convergence index, and the error of
                                   each level is its distance from the extrapolated value;
+                                  the results of the procedure go to a second CSV file;
                                   no fit is made, so --skip and --confidence are refused
           --reference-orders L    comma-separated slopes > 0 of the reference lines
                                   (default: [figures].reference_orders)
@@ -140,15 +206,19 @@ end
 Parse the command line (see `--help`), fit the order of every series of the input CSV,
 print the tables to `io`, write the CSV of the levels and the figure. With `--quantity`
 the three finest levels of each series go through [`grid_convergence`](@ref), whose
-report is printed, and the levels are tabulated by [`extrapolated_estimate`](@ref): the
-errors are the distances |q - q_ext| from the extrapolated value and the order is that of
-the three-grid procedure, without a fit. A series that converges in an oscillatory manner
-gets the three-grid report only.
+report is printed; the results of the three-grid procedure of every series, oscillatory
+ones included, go to `convergence_<stem>_<timestamp>_three-grid.csv` beside the levels
+CSV, and the levels are tabulated by [`extrapolated_estimate`](@ref): the errors are the
+distances |q - q_ext| from the extrapolated value and the order is that of the three-grid
+procedure, without a fit. A series that converges in an oscillatory manner gets the
+three-grid report and its row of the three-grid CSV only.
 
-Returns `(; estimates, grids, csv, figure)`: the estimates and three-grid results as
-`name => result` pairs (`grids` empty without `--quantity`) and the paths written
-(`nothing` for an output not written); `nothing` after `--help`. Invalid arguments,
-configurations and inputs throw an `ArgumentError`.
+Returns `(; estimates, grids, csv, grid_csv, figure)`: the estimates and three-grid
+results as `name => result` pairs (`grids` empty without `--quantity`) and the paths
+written (`grid_csv` is the path of the three-grid CSV, `nothing` without `--quantity`,
+with `--no-csv`, or when nothing was written; `nothing` for any other output not written);
+`nothing` after `--help`. Invalid arguments, configurations and inputs throw an
+`ArgumentError`.
 """
 function main(args::Vector{String} = ARGS; io::IO = stdout)
     config_path = joinpath(TOOL_DIR, "config.toml")
@@ -296,14 +366,22 @@ function main(args::Vector{String} = ARGS; io::IO = stdout)
     figure_directory =
         out_dir === nothing ? resolve(settings.figure_directory) : abspath(out_dir)
     stem = first(splitext(basename(file)))
+    stamp = Libc.strftime("%Y-%m-%d_%H-%M-%S", time())
     csv_path = nothing
     if write_table && !isempty(estimates)
         mkpath(csv_directory)
-        stamp = Libc.strftime("%Y-%m-%d_%H-%M-%S", time())
         target = joinpath(csv_directory, "convergence_$(stem)_$(stamp).csv")
         csv_path = write_csv(safe_filepath(target), estimates)
         println(io)
         println(io, "CSV written to ", csv_path)
+    end
+    grid_csv = nothing
+    if write_table && !isempty(grids)
+        mkpath(csv_directory)
+        target = joinpath(csv_directory, "convergence_$(stem)_$(stamp)_three-grid.csv")
+        grid_csv = write_grid_csv(safe_filepath(target), grids)
+        csv_path === nothing && println(io)
+        println(io, "Three-grid results written to ", grid_csv)
     end
     figure_path = nothing
     if draw_figure && !isempty(estimates)
@@ -321,5 +399,5 @@ function main(args::Vector{String} = ARGS; io::IO = stdout)
         csv_path === nothing && println(io)
         println(io, "Figure written to ", figure_path)
     end
-    return (; estimates, grids, csv = csv_path, figure = figure_path)
+    return (; estimates, grids, csv = csv_path, grid_csv, figure = figure_path)
 end
