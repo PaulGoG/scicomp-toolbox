@@ -20,6 +20,7 @@ try
     using Pkg
     Pkg.activate(@__DIR__; io = devnull)
     Pkg.instantiate(; io = devnull)
+    using Logging: NullLogger, with_logger
     using Printf: @sprintf
     using TOML: TOML
     using YAML: YAML
@@ -617,20 +618,45 @@ function markdown_headings(
 end
 
 """
+    UniqueKeyDict()
+
+Mapping type for YAML.jl that refuses a key given twice in one mapping, which YAML.jl
+would otherwise resolve silently to the last value. Used only to validate a text.
+"""
+struct UniqueKeyDict <: AbstractDict{Any, Any}
+    entries::Dict{Any, Any}
+end
+UniqueKeyDict() = UniqueKeyDict(Dict{Any, Any}())
+function Base.setindex!(dict::UniqueKeyDict, value, key)
+    haskey(dict.entries, key) && throw(ArgumentError("duplicate key $(repr(key))"))
+    dict.entries[key] = value
+    return dict
+end
+Base.getindex(dict::UniqueKeyDict, key) = dict.entries[key]
+Base.get(dict::UniqueKeyDict, key, default) = get(dict.entries, key, default)
+Base.haskey(dict::UniqueKeyDict, key) = haskey(dict.entries, key)
+Base.length(dict::UniqueKeyDict) = length(dict.entries)
+Base.iterate(dict::UniqueKeyDict, state...) = iterate(dict.entries, state...)
+
+"""
     load_yaml(text::AbstractString) -> Tuple{Bool, Any}
 
-Whether `text` is valid YAML, and the value of its first document (`nothing` for an
-empty document or invalid YAML).
+Whether `text` is valid YAML of at most one document without a key repeated in a mapping,
+and the value of that document (`nothing` for an empty text or an invalid one).
 """
 function load_yaml(text::AbstractString)
-    value = try
-        YAML.load(text)
+    documents = try
+        # YAML.jl logs a repeated key before storing it; the refusal is the verdict
+        with_logger(NullLogger()) do
+            collect(YAML.load_all(text; dicttype = UniqueKeyDict))
+        end
     catch err
         # what the parser reports about the text; any other error is a failure of the tool
         err isa YAML_ERRORS || rethrow()
         return (false, nothing)
     end
-    return (true, value)
+    length(documents) > 1 && return (false, nothing)
+    return (true, isempty(documents) ? nothing : YAML.load(text))
 end
 
 "Errors by which YAML.jl reports a text that is not valid YAML."
@@ -1793,7 +1819,8 @@ markdown(badge::Badge) = "[![$(badge.alt)]($(badge.image))]($(badge.link))"
     shields_escape(text) -> String
 
 `text` escaped for a path segment of a static shields.io badge: `-` becomes `--`, `_`
-becomes `__`, a space `%20` and `/` `%2F`.
+becomes `__`, and every other character outside `A-Z`, `a-z`, `0-9`, `.` and `~` is
+percent-encoded as UTF-8 bytes (a space `%20`, `/` `%2F`, parentheses `%28` and `%29`).
 """
 function shields_escape(text::AbstractString)
     io = IOBuffer()
@@ -1802,12 +1829,8 @@ function shields_escape(text::AbstractString)
             print(io, "--")
         elseif c == '_'
             print(io, "__")
-        elseif c == ' '
-            print(io, "%20")
-        elseif c == '/'
-            print(io, "%2F")
         else
-            print(io, c)
+            print(io, url_encode(string(c)))
         end
     end
     return String(take!(io))
@@ -1824,6 +1847,26 @@ function url_encode(text::AbstractString)
     for byte in codeunits(String(text))
         c = Char(byte)
         if byte < 0x80 && (isletter(c) || isdigit(c) || c in ('-', '.', '_', '~'))
+            print(io, c)
+        else
+            print(io, @sprintf("%%%02X", byte))
+        end
+    end
+    return String(take!(io))
+end
+
+"""
+    branch_escape(branch) -> String
+
+`branch` percent-encoded for a URL path or query value, like [`url_encode`](@ref) but
+keeping `/`, so that `release/1.x` stays readable while `#`, `&`, `?`, `%`, spaces and
+parentheses cannot end the URL or the Markdown link.
+"""
+function branch_escape(branch::AbstractString)
+    io = IOBuffer()
+    for byte in codeunits(String(branch))
+        c = Char(byte)
+        if byte < 0x80 && (isletter(c) || isdigit(c) || c in ('-', '.', '_', '~', '/'))
             print(io, c)
         else
             print(io, @sprintf("%%%02X", byte))
@@ -1921,11 +1964,13 @@ function workflow_badge(
     path::AbstractString,
 )
     file = basename(path)
+    b = branch_escape(branch)
+    f = url_encode(file)
     return Badge(
         kind,
         alt,
-        "https://github.com/$slug/actions/workflows/$file/badge.svg?branch=$branch",
-        "https://github.com/$slug/actions/workflows/$file?query=branch%3A$branch",
+        "https://github.com/$slug/actions/workflows/$f/badge.svg?branch=$b",
+        "https://github.com/$slug/actions/workflows/$f?query=branch%3A$b",
     )
 end
 
@@ -2036,6 +2081,7 @@ function expected_badges(repo::Repository, settings::Settings, options::Reposito
         document = workflow.document
         title = document === nothing ? nothing : get(document, "name", nothing)
         alt = title isa AbstractString ? String(title) : stem(workflow.path)
+        alt = replace(alt, r"[\[\]]" => "")
         push!(badges, workflow_badge("workflow", alt, slug, branch, workflow.path))
     end
     if any(v -> startswith(v, "codecov/codecov-action@"), all_uses(repo))
@@ -2044,7 +2090,8 @@ function expected_badges(repo::Repository, settings::Settings, options::Reposito
             Badge(
                 "coverage",
                 "Coverage",
-                "https://codecov.io/gh/$slug/branch/$branch/graph/badge.svg",
+                "https://codecov.io/gh/$slug/branch/" *
+                "$(branch_escape(branch))/graph/badge.svg",
                 "https://codecov.io/gh/$slug",
             ),
         )
@@ -2105,7 +2152,9 @@ function expected_badges(repo::Repository, settings::Settings, options::Reposito
         !isempty(options.project_file) ? options.project_file :
         "Project.toml" in repo.tracked ? "Project.toml" : nothing
     if project !== nothing
-        raw = url_encode("https://raw.githubusercontent.com/$slug/$branch/$project")
+        raw = url_encode(
+            "https://raw.githubusercontent.com/$slug/$(branch_escape(branch))/$project",
+        )
         push!(
             badges,
             Badge(
@@ -2125,7 +2174,7 @@ function expected_badges(repo::Repository, settings::Settings, options::Reposito
             image = "https://joss.theoj.org/papers/$doi/status.svg"
             push!(badges, Badge("joss", "JOSS", image, link))
         else
-            label = replace(shields_escape(doi), "(" => "%28", ")" => "%29")
+            label = shields_escape(doi)
             image = "https://img.shields.io/badge/DOI-$label-blue?logo=doi"
             push!(badges, Badge("doi", "DOI", image, link))
         end

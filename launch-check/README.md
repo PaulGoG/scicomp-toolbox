@@ -93,7 +93,9 @@ opens with up to three spaces of indentation, or up to three beyond the content 
 a list item, and closes as in CommonMark (same character, at least the length of the
 opening fence); the lines of an HTML comment that starts a line count neither as headings
 nor as badges. The limit of twenty lines on the file tree is `tree_max_lines` of
-`config.toml`.
+`config.toml`. Workflow, Dependabot and citation files are read as YAML of one document; a
+second document or a key repeated in a mapping makes the file invalid, where YAML.jl alone
+would keep the first document and the last value.
 
 The verdict describes the checkout, not a commit. Tracked files are read as they are in
 the work tree, so an uncommitted edit counts. A tracked file deleted from the work tree
@@ -124,7 +126,9 @@ The row follows the order below; a badge appears only when its condition holds.
 
 Only the Blue and SciML styles have a badge; the default style and the others get none.
 A DOI and an arXiv number each get a badge, also when they belong to the same paper.
-Parentheses in a DOI are percent-encoded, since they would end the Markdown link.
+The branch name, the platform text and a DOI are percent-encoded where they enter a URL,
+so that no character of theirs ends the Markdown link or changes the URL; brackets are
+dropped from the alternative text of a workflow badge.
 Every badge needs the GitHub slug, so `badges` and the `badges` check fail while the
 repository is unknown.
 
