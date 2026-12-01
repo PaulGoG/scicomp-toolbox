@@ -70,18 +70,19 @@ function print_accelerator_report(
 end
 
 """
-    run_verification(config, backends, reporter)
+    run_verification(config, backends, reporter) -> Vector{VerificationOutcome}
 
 Compare every configured kernel engine with the `mul!` reference on every backend and
-element type at `verification_size`. Element types the library cannot multiply on a
-backend are reported as unverifiable; a deviation above the rounding-error bound of
-[`verify_engines`](@ref) aborts the run with an error.
+element type at `verification_size`, returning the outcomes. Element types the library
+cannot multiply on a backend are recorded as `"unavailable"`; the check stops at the
+first failed engine and leaves the abort to the caller.
 """
 function run_verification(
     config::BenchmarkConfig,
     backends::AbstractVector,
     reporter::Reporter,
 )
+    outcomes = VerificationOutcome[]
     engines = filter(in(KERNEL_ENGINES), config.engines)
     emit(reporter, "")
     emit(
@@ -90,7 +91,7 @@ function run_verification(
     )
     if isempty(engines)
         emit(reporter, "  no kernel engine configured")
-        return nothing
+        return outcomes
     end
     for backend in backends, T in config.target_types
         results = try
@@ -98,13 +99,26 @@ function run_verification(
             verify_engines(backend, T, config.verification_size, rng; engines)
         catch err
             err isa InterruptException && rethrow()
+            reason = String(first_line(sprint(showerror, err)))
             emit(
                 reporter,
                 @sprintf(
                     "  %-8s %-10s unavailable: %s",
                     backend_label(backend),
                     string(T),
-                    first_line(sprint(showerror, err))
+                    reason
+                ),
+            )
+            push!(
+                outcomes,
+                (;
+                    backend = backend_label(backend),
+                    type = string(T),
+                    engine = "",
+                    status = "unavailable",
+                    bound_ratio = NaN,
+                    max_relative_deviation = NaN,
+                    reason,
                 ),
             )
             continue
@@ -122,15 +136,22 @@ function run_verification(
                     result.passed ? "passed" : "FAILED"
                 ),
             )
-            result.passed || begin
-                finish!(reporter)
-                error(
-                    "cross-engine verification failed for $T with $(result.engine) on $(backend_label(backend)): deviation $(result.bound_ratio) times the rounding-error bound",
-                )
-            end
+            push!(
+                outcomes,
+                (;
+                    backend = backend_label(backend),
+                    type = string(T),
+                    engine = string(result.engine),
+                    status = result.passed ? "passed" : "failed",
+                    bound_ratio = Float64(result.bound_ratio),
+                    max_relative_deviation = Float64(result.max_relative_deviation),
+                    reason = "",
+                ),
+            )
+            result.passed || return outcomes
         end
     end
-    return nothing
+    return outcomes
 end
 
 """
@@ -138,13 +159,14 @@ end
         -> Vector{BenchmarkRecord}
 
 Execute a run: host and accelerator reports, cross-engine verification, the CPU and
-accelerator benchmark stages, with the CSV dataset and TOML sidecar in the output
-directory (relative paths resolve against `base_dir`). The TOML sidecar is written
-before the stages and the CSV dataset grows by one row per completed point, so an
-interrupted run keeps its provenance and its measured points. Report lines go to the
-console and, when enabled, to a log file free of terminal escape sequences. Throws
-`ArgumentError` before any file is created when the plan is empty (host disabled, no
-functional accelerator).
+accelerator benchmark stages, with the CSV dataset, TOML sidecar and manifest copy in
+the output directory (relative paths resolve against `base_dir`). The TOML sidecar is
+written before the stages, with a copy of the manifest of the active environment beside
+it, and written again with the verification outcome when verification ends, also when
+it fails; the CSV dataset grows by one row per completed point, so an interrupted run
+keeps its provenance and its measured points. Report lines go to the console and, when
+enabled, to a log file free of terminal escape sequences. Throws `ArgumentError` before
+any file is created when the plan is empty (host disabled, no functional accelerator).
 """
 function run_diagnostics(
     config::BenchmarkConfig;
@@ -174,6 +196,8 @@ function run_diagnostics(
     wall_start = time()
     writer = nothing
     written = Ref(0)
+    commit = "unavailable"
+    manifest = "unavailable"
     try
         if config.log_to_file
             log_io = open(log_path, "w")
@@ -221,15 +245,19 @@ function run_diagnostics(
         emit(reporter, "  Seed                  : $(config.seed)")
         log_io === nothing || emit(reporter, "  Log file              : $log_path")
         if config.export_metadata
+            commit = repository_commit(base_dir)
+            manifest = copy_manifest(output_dir, stamp)
             export_metadata_to_toml(
                 config,
                 host,
                 devices,
                 toml_path;
                 loaded_backends = collect(loaded_backends),
-                toolbox_commit = repository_commit(base_dir),
+                toolbox_commit = commit,
+                manifest,
             )
             emit(reporter, "  Provenance            : $toml_path")
+            emit(reporter, "  Manifest              : $manifest")
         end
         if config.export_csv
             writer = DatasetWriter(csv_path)
@@ -246,7 +274,26 @@ function run_diagnostics(
             backends = Any[]
             config.run_cpu && push!(backends, CPU())
             append!(backends, [device.backend for device in devices])
-            run_verification(config, backends, reporter)
+            outcomes = run_verification(config, backends, reporter)
+            if config.export_metadata
+                export_metadata_to_toml(
+                    config,
+                    host,
+                    devices,
+                    toml_path;
+                    loaded_backends = collect(loaded_backends),
+                    toolbox_commit = commit,
+                    verification = outcomes,
+                    manifest,
+                )
+            end
+            failed = findfirst(outcome -> outcome.status == "failed", outcomes)
+            if failed !== nothing
+                outcome = outcomes[failed]
+                error(
+                    "cross-engine verification failed for $(outcome.type) with $(outcome.engine) on $(outcome.backend): deviation $(outcome.bound_ratio) times the rounding-error bound",
+                )
+            end
         end
         append!(records, run_benchmark_plan(plan, config, host, reporter; on_record))
 

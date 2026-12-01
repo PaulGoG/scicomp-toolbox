@@ -215,12 +215,12 @@ record_hostname = true  # boolean
 
 ## Outputs
 
-Each run writes three files named `hardware_benchmark_<timestamp>.*` into the output
+Each run writes four files named `hardware_benchmark_<timestamp>*` into the output
 directory; an existing file is never overwritten (`#1`, `#2`, ... suffixes), and a run
 with nothing to benchmark (host disabled, no functional accelerator) stops before any
-file is created. The sidecar
-is written before the benchmark stages and the dataset grows by one row as each point
-completes, so an interrupted run keeps its provenance and every measured point.
+file is created. The sidecar is written before the verification and again with its
+outcome, also when it fails, and the dataset grows by one row as each point completes,
+so an interrupted run keeps its provenance and every measured point.
 
 - `.log`: the report as printed to the console, without progress line or escape
   sequences: host and accelerator sections, verification, the three stages, summary.
@@ -235,10 +235,14 @@ completes, so an interrupted run keeps its provenance and every measured point.
   `GPUArrays generic`, `KernelAbstractions naive` or `KernelAbstractions tiled`);
   `status` is `ok`, `skipped: <reason>` or `failed: <error>`. `mad_time_ms` and
   `dispersion_pct` are empty for single-sample points.
-- `.toml`: provenance sidecar with the host fingerprint (CPU model, physical and logical
-  counts, thread pools, BLAS library, memory, ISA flags, Julia and KernelAbstractions
-  versions, toolbox commit), the effective configuration and the accelerator inventory
-  including the GPU package's `versioninfo` report.
+- `.toml`: provenance sidecar with the package version, the host fingerprint (CPU model,
+  physical and logical counts, thread pools, BLAS library, memory, ISA flags, Julia and
+  KernelAbstractions versions, toolbox commit), the effective configuration, the
+  accelerator inventory including the GPU package's `versioninfo` report, the file name
+  of the manifest copy, and the outcome of the verification per backend, element type and
+  engine (status, deviation as a multiple of the rounding-error bound, largest relative
+  deviation, or the reason an element type could not be verified).
+- `_Manifest.toml`: copy of the manifest of the environment that ran the tool.
 
 ## Tests
 

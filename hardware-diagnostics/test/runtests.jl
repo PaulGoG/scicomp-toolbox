@@ -836,6 +836,76 @@ end
             @test parsed["configuration"]["gpu_backend"] == "none"
             @test parsed["configuration"]["target_types"] == ["Float32", "Int32"]
             @test parsed["accelerators"] == []
+            # package version and manifest; no verification table before it has run
+            @test parsed["provenance"]["package_version"] ==
+                  string(pkgversion(HardwareDiagnostics))
+            @test parsed["provenance"]["manifest"] == "unavailable"
+            @test !haskey(parsed, "verification")
+            outcomes = HD.VerificationOutcome[
+                (;
+                    backend = "CPU",
+                    type = "Float32",
+                    engine = "ka",
+                    status = "passed",
+                    bound_ratio = 0.25,
+                    max_relative_deviation = 1.5e-7,
+                    reason = "",
+                ),
+                (;
+                    backend = "CPU",
+                    type = "Float16",
+                    engine = "ka_tiled",
+                    status = "failed",
+                    bound_ratio = Inf,
+                    max_relative_deviation = 0.5,
+                    reason = "",
+                ),
+                (;
+                    backend = "CPU",
+                    type = "Int8",
+                    engine = "",
+                    status = "unavailable",
+                    bound_ratio = NaN,
+                    max_relative_deviation = NaN,
+                    reason = "no method",
+                ),
+            ]
+            export_metadata_to_toml(
+                config,
+                host,
+                AcceleratorDevice[],
+                metadata;
+                toolbox_commit = "abc1234",
+                verification = outcomes,
+                manifest = "run_Manifest.toml",
+            )
+            parsed = TOML.parsefile(metadata)
+            @test parsed["provenance"]["manifest"] == "run_Manifest.toml"
+            @test parsed["verification"] == [
+                Dict(
+                    "backend" => "CPU",
+                    "type" => "Float32",
+                    "engine" => "ka",
+                    "status" => "passed",
+                    "bound_ratio" => 0.25,
+                    "max_relative_deviation" => 1.5e-7,
+                ),
+                Dict(
+                    "backend" => "CPU",
+                    "type" => "Float16",
+                    "engine" => "ka_tiled",
+                    "status" => "failed",
+                    "bound_ratio" => Inf,
+                    "max_relative_deviation" => 0.5,
+                ),
+                Dict(
+                    "backend" => "CPU",
+                    "type" => "Int8",
+                    "engine" => "",
+                    "status" => "unavailable",
+                    "reason" => "no method",
+                ),
+            ]
 
             existing = joinpath(dir, "run.log")
             write(existing, "x")
@@ -865,13 +935,31 @@ end
             files = readdir(dir)
             @test count(endswith(".log"), files) == 1
             @test count(endswith(".csv"), files) == 1
-            @test count(endswith(".toml"), files) == 1
+            sidecars =
+                filter(f -> endswith(f, ".toml") && !endswith(f, "_Manifest.toml"), files)
+            manifests = filter(endswith("_Manifest.toml"), files)
+            @test length(sidecars) == 1 && length(manifests) == 1
             log_text = read(joinpath(dir, only(filter(endswith(".log"), files))), String)
             @test occursin("CPU thread scaling", log_text)
             @test !occursin("\e[", log_text)
             csv_lines = readlines(joinpath(dir, only(filter(endswith(".csv"), files))))
             @test length(csv_lines) == length(records) + 1
-            metadata = TOML.parsefile(joinpath(dir, only(filter(endswith(".toml"), files))))
+            metadata = TOML.parsefile(joinpath(dir, only(sidecars)))
+            # the manifest copy is the manifest of the environment running the suite
+            @test metadata["provenance"]["manifest"] == only(manifests)
+            @test read(joinpath(dir, only(manifests))) == read(HD.active_manifest())
+            @test metadata["provenance"]["package_version"] ==
+                  string(pkgversion(HardwareDiagnostics))
+            # every kernel engine against mul! on the CPU, for both element types
+            verification = metadata["verification"]
+            @test sort!([(v["type"], v["engine"]) for v in verification]) == [
+                ("Float32", "ka"),
+                ("Float32", "ka_tiled"),
+                ("Int32", "ka"),
+                ("Int32", "ka_tiled"),
+            ]
+            @test all(v -> v["backend"] == "CPU" && v["status"] == "passed", verification)
+            @test all(v -> 0 <= v["bound_ratio"] <= 1, verification)
             @test metadata["configuration"]["preset"] == "config"
             @test metadata["provenance"]["hostname"] == ""
         end

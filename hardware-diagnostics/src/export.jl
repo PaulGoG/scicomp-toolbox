@@ -88,12 +88,80 @@ function export_records_to_csv(
 end
 
 """
-    export_metadata_to_toml(config, host, devices, filepath;
-                            loaded_backends = Symbol[], toolbox_commit = "unavailable")
-        -> filepath
+    VerificationOutcome
 
-Write the provenance sidecar: host fingerprint, run configuration and accelerator
-inventory, all integers in decimal notation.
+One line of the cross-engine verification: backend label, element type, engine, status
+(`"passed"`, `"failed"` or `"unavailable"`), the deviation as a multiple of the
+rounding-error bound and the largest relative deviation (`NaN` when unavailable), and
+the reason an element type could not be verified (`""` otherwise).
+"""
+const VerificationOutcome = @NamedTuple{
+    backend::String,
+    type::String,
+    engine::String,
+    status::String,
+    bound_ratio::Float64,
+    max_relative_deviation::Float64,
+    reason::String,
+}
+
+"""
+    active_manifest() -> Union{String, Nothing}
+
+Path of the manifest of the active environment: in the directory of
+`Base.active_project()`, the first existing file of `JuliaManifest-vX.Y.toml`,
+`Manifest-vX.Y.toml` (X.Y the running Julia), `JuliaManifest.toml`, `Manifest.toml`;
+`nothing` when there is no active project or none of them exists.
+"""
+function active_manifest()
+    project = Base.active_project()
+    project === nothing && return nothing
+    directory = dirname(project)
+    version = "$(VERSION.major).$(VERSION.minor)"
+    candidates = (
+        "JuliaManifest-v$(version).toml",
+        "Manifest-v$(version).toml",
+        "JuliaManifest.toml",
+        "Manifest.toml",
+    )
+    for name in candidates
+        path = joinpath(directory, name)
+        isfile(path) && return path
+    end
+    return nothing
+end
+
+"""
+    copy_manifest(directory::AbstractString, stamp::AbstractString) -> String
+
+Copy the manifest of the active environment to
+`hardware_benchmark_<stamp>_Manifest.toml` in `directory` (a collision-free path from
+[`safe_filepath`](@ref)) and return the file name of the copy, or `"unavailable"` when
+[`active_manifest`](@ref) finds none.
+"""
+function copy_manifest(directory::AbstractString, stamp::AbstractString)
+    source = active_manifest()
+    source === nothing && return "unavailable"
+    target = safe_filepath(joinpath(directory, "hardware_benchmark_$(stamp)_Manifest.toml"))
+    cp(source, target)
+    return basename(target)
+end
+
+"""
+    export_metadata_to_toml(
+        config,
+        host,
+        devices,
+        filepath;
+        loaded_backends = Symbol[],
+        toolbox_commit = "unavailable",
+        verification = nothing,
+        manifest = "unavailable",
+    ) -> filepath
+
+Write the provenance sidecar: host fingerprint, package version, run configuration,
+accelerator inventory, file name of the manifest copy and, once the verification has
+run, its outcome per backend, element type and engine, all integers in decimal notation.
 """
 function export_metadata_to_toml(
     config::BenchmarkConfig,
@@ -102,10 +170,14 @@ function export_metadata_to_toml(
     filepath::AbstractString;
     loaded_backends::AbstractVector{Symbol} = Symbol[],
     toolbox_commit::AbstractString = "unavailable",
+    verification::Union{Nothing, AbstractVector{VerificationOutcome}} = nothing,
+    manifest::AbstractString = "unavailable",
 )
     provenance = Dict{String, Any}(
         "timestamp" => Dates.format(now(), "yyyy-mm-ddTHH:MM:SS"),
+        "package_version" => string(pkgversion(@__MODULE__)),
         "toolbox_commit" => String(toolbox_commit),
+        "manifest" => String(manifest),
         "hostname" => host.hostname,
         "julia_version" => host.julia_version,
         "julia_commit" => host.julia_commit,
@@ -164,16 +236,32 @@ function export_metadata_to_toml(
             "fingerprint" => device_fingerprint(device.backend),
         ) for device in devices
     ]
+    payload = Dict{String, Any}(
+        "provenance" => provenance,
+        "configuration" => configuration,
+        "accelerators" => accelerators,
+    )
+    if verification !== nothing
+        entries = Dict{String, Any}[]
+        for outcome in verification
+            entry = Dict{String, Any}(
+                "backend" => outcome.backend,
+                "type" => outcome.type,
+                "engine" => outcome.engine,
+                "status" => outcome.status,
+            )
+            if outcome.status == "unavailable"
+                entry["reason"] = outcome.reason
+            else
+                entry["bound_ratio"] = outcome.bound_ratio
+                entry["max_relative_deviation"] = outcome.max_relative_deviation
+            end
+            push!(entries, entry)
+        end
+        payload["verification"] = entries
+    end
     open(filepath, "w") do io
-        TOML.print(
-            io,
-            Dict{String, Any}(
-                "provenance" => provenance,
-                "configuration" => configuration,
-                "accelerators" => accelerators,
-            );
-            sorted = true,
-        )
+        TOML.print(io, payload; sorted = true)
     end
     return filepath
 end
