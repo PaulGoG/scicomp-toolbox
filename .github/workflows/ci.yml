@@ -73,3 +73,27 @@ jobs:
           --cpu-only --sizes 256 --types Float32,Int32
           --min-time 0.05 --max-samples 3 --no-log
           --out-dir "$RUNNER_TEMP/hardware-diagnostics"
+
+  floor:
+    name: Generated package on the compat floor
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      actions: write # julia-actions/cache prunes the caches it created
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # the floor of the generated packages is the long-term support release
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+        with:
+          version: 'lts'
+      - name: Record the Julia of the floor
+        run: echo "PROJECT_SCAFFOLD_FLOOR_JULIA=$(command -v julia)" >> "$GITHUB_ENV"
+      - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+        with:
+          version: '1'
+      - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
+      - name: project-scaffold suite with the floor run
+        run: julia --color=yes test.jl project-scaffold

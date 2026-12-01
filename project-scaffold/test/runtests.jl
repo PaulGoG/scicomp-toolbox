@@ -80,16 +80,42 @@ end
 
 Exit status of a Julia child process started in `dir` with `args`. Its output is shown
 when the status is not zero, so that a failure in the suite explains itself, unless the
-failure is the expected outcome (`expected = false`).
+failure is the expected outcome (`expected = false`). `julia` is the command that starts
+Julia, the running one by default.
 """
-function julia_status(dir::AbstractString, args::Vector{String}; expected::Bool = true)
-    command = ignorestatus(Cmd(`$(Base.julia_cmd()) --startup-file=no $args`; dir))
+function julia_status(
+    dir::AbstractString,
+    args::Vector{String};
+    expected::Bool = true,
+    julia::Cmd = Base.julia_cmd(),
+)
+    command = ignorestatus(Cmd(`$julia --startup-file=no $args`; dir))
     output = IOBuffer()
     status =
         run(pipeline(command; stdin = devnull, stdout = output, stderr = output)).exitcode
     (status == 0 || !expected) ||
         println("julia ", join(args, ' '), " in ", dir, ":\n", String(take!(output)))
     return status
+end
+
+"""
+    floor_copy(dir) -> String
+
+Copy of the generated package `dir` in a new temporary directory, without its manifests
+(`Manifest.toml`, `JuliaManifest.toml`, versioned ones, in any subdirectory) and without
+`docs/build`, so that another Julia resolves every environment afresh.
+"""
+function floor_copy(dir::AbstractString)
+    target = joinpath(mktempdir(), basename(dir))
+    cp(dir, target)
+    for (root, _, files) in walkdir(target)
+        for file in files
+            occursin(r"^(?:Julia)?Manifest(?:-v\d+\.\d+)?\.toml$", file) &&
+                rm(joinpath(root, file))
+        end
+    end
+    rm(joinpath(target, "docs", "build"); recursive = true, force = true)
+    return target
 end
 
 "Statuses of the launch check of `dir`: check id => `ok`, `FAIL`, `note` or `waived`."
@@ -570,6 +596,28 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
         @test julia_status(dir, ["bench/benchmarks.jl"]) == 0
         @test julia_status(dir, ["docs/make.jl"]) == 0
         @test isfile(joinpath(dir, "docs", "build", "index.html"))
+        # the compat floor, when PROJECT_SCAFFOLD_FLOOR_JULIA names a Julia of its series
+        # (a command line such as `julia +lts` or the path of an executable)
+        floor_julia = strip(get(ENV, "PROJECT_SCAFFOLD_FLOOR_JULIA", ""))
+        if isempty(floor_julia)
+            @info "floor run skipped: PROJECT_SCAFFOLD_FLOOR_JULIA is not set"
+        else
+            julia = Cmd(String.(split(floor_julia)))
+            series = readchomp(
+                `$julia --startup-file=no -e 'print(VERSION.major, ".", VERSION.minor)'`,
+            )
+            @test series == root["compat"]["julia"]
+            floor_dir = floor_copy(dir)
+            for args in (
+                ["test/activate.jl"],
+                ["-e", "include(\"activate.jl\"); Pkg.test()"],
+                ["scripts/run.jl"],
+                ["bench/benchmarks.jl"],
+                ["docs/make.jl"],
+            )
+                @test julia_status(floor_dir, args; julia) == 0
+            end
+        end
         # manifests and the built site are ignored: the tree is still clean
         @test isfile(joinpath(dir, "Manifest.toml"))
         @test isempty(git_text(dir, "status", "--porcelain"))

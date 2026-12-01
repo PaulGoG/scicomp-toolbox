@@ -177,6 +177,15 @@ The JuliaFormatter version of `Format.yml` is not a setting: it is the exact ver
 pinned in `formatter/Project.toml` of the workbench, so that the workflow and the local
 formatter agree.
 
+## Tests
+
+`julia test.jl project-scaffold` at the root of the toolbox generates packages into
+temporary directories and runs their tests, scripts, benchmarks and documentation build on
+the running Julia. With `PROJECT_SCAFFOLD_FLOOR_JULIA` set to a Julia of the compat floor
+of the configuration, a command line such as `julia +lts` or the path of an executable,
+the suite also runs a copy of a generated package on it, every environment resolved
+afresh; the CI job `floor` does this on every push.
+
 ## Return values
 
 The exit status is 0 when the package was generated, also when the first commit could
