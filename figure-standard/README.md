@@ -328,5 +328,5 @@ same at three font sizes, and that it is not when only the named lengths are sca
 The gallery is part of the suite: its configuration and command line, every figure drawn
 at the standard layout with its legend inside the canvas, the equal scales of the two
 fitted figures, an export of every figure whose page width and fonts are read back, and
-the images of the gallery page against their record. Static QA runs with Aqua,
-ExplicitImports and JET.
+the images of the gallery page against their record. Static QA runs with Aqua and
+ExplicitImports, and with JET from Julia 1.13 on.

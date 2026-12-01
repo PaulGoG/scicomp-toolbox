@@ -2,7 +2,11 @@ using HardwareDiagnostics
 using Test
 using Aqua
 using ExplicitImports
-using JET
+# JET follows the compiler: its analysis runs on the release series this suite was
+# written on and later, not on the older ones of the CI matrix
+@static if VERSION >= v"1.13"
+    using JET
+end
 using KernelAbstractions: KernelAbstractions, CPU
 using LinearAlgebra: BLAS
 using Random: Xoshiro
@@ -69,22 +73,26 @@ end
               nothing
         @test ExplicitImports.check_all_explicit_imports_via_owners(HardwareDiagnostics) ===
               nothing
-        report =
-            JET.report_package(HardwareDiagnostics; target_modules = (HardwareDiagnostics,))
-        # The launch of a KernelAbstractions kernel on a GPU backend has no method until a
-        # GPU package is loaded (the backend packages define it), so JET reports the GPU
-        # branch of the `Kernel{<:Backend}` union split in `launch_dual_gemm!` as a missing
-        # method. That branch is unreachable without a loaded backend and is the one
-        # accepted artifact per kernel engine.
-        reports = filter(JET.get_reports(report)) do r
-            !(
-                r isa JET.MethodErrorReport &&
-                occursin("KernelAbstractions.Kernel", sprint(show, r))
+        @static if VERSION >= v"1.13"
+            report = JET.report_package(
+                HardwareDiagnostics;
+                target_modules = (HardwareDiagnostics,),
             )
+            # The launch of a KernelAbstractions kernel on a GPU backend has no method
+            # until a GPU package is loaded (the backend packages define it), so JET
+            # reports the GPU branch of the `Kernel{<:Backend}` union split in
+            # `launch_dual_gemm!` as a missing method. That branch is unreachable without
+            # a loaded backend and is the one accepted artifact per kernel engine.
+            reports = filter(JET.get_reports(report)) do r
+                !(
+                    r isa JET.MethodErrorReport &&
+                    occursin("KernelAbstractions.Kernel", sprint(show, r))
+                )
+            end
+            isempty(reports) || show(stdout, MIME"text/plain"(), report)
+            @test isempty(reports)
+            @test length(JET.get_reports(report)) <= length(HD.KERNEL_ENGINES)
         end
-        isempty(reports) || show(stdout, MIME"text/plain"(), report)
-        @test isempty(reports)
-        @test length(JET.get_reports(report)) <= length(HD.KERNEL_ENGINES)
     end
 
     @testset "Formatting" begin

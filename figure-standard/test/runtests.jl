@@ -12,7 +12,11 @@ using FigureStandard
 using Test
 using Aqua
 using ExplicitImports
-using JET
+# JET follows the compiler: its analysis runs on the release series this suite was
+# written on and later, not on the older ones of the CI matrix
+@static if VERSION >= v"1.13"
+    using JET
+end
 using CairoMakie
 using MathTeXEngine: texfont
 using Poppler_jll: pdffonts, pdfinfo
@@ -226,10 +230,12 @@ end
         Aqua.test_all(FigureStandard)
         @test ExplicitImports.check_no_implicit_imports(FigureStandard) === nothing
         @test ExplicitImports.check_no_stale_explicit_imports(FigureStandard) === nothing
-        report = JET.report_package(FigureStandard; target_modules = (FigureStandard,))
-        reports = JET.get_reports(report)
-        isempty(reports) || show(stdout, MIME"text/plain"(), report)
-        @test isempty(reports)
+        @static if VERSION >= v"1.13"
+            report = JET.report_package(FigureStandard; target_modules = (FigureStandard,))
+            reports = JET.get_reports(report)
+            isempty(reports) || show(stdout, MIME"text/plain"(), report)
+            @test isempty(reports)
+        end
     end
 
     @testset "Loading the package leaves the active theme alone" begin

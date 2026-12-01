@@ -246,9 +246,9 @@ completes, so an interrupted run keeps its provenance and every measured point.
 julia test.jl hardware-diagnostics
 ```
 
-The suite runs Aqua, ExplicitImports and JET on the package, then unit tests of both
-kernels (against `A*B + A*C`, including sizes that are not multiples of the tile), the
-sampling rule, the configuration constraints, the command line, the host topology, the
-backend probes, the benchmark plan at N = 32, the accelerator stage on a host-backed
-mock device (allocation-limit skip and speedup paths) and an end-to-end run into a
-temporary directory.
+The suite runs Aqua, ExplicitImports and, from Julia 1.13 on, JET on the package, then
+unit tests of both kernels (against `A*B + A*C`, including sizes that are not multiples
+of the tile), the sampling rule, the configuration constraints, the command line, the
+host topology, the backend probes, the benchmark plan at N = 32, the accelerator stage
+on a host-backed mock device (allocation-limit skip and speedup paths) and an end-to-end
+run into a temporary directory.

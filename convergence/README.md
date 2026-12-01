@@ -218,7 +218,7 @@ the three-grid procedure, whose results are printed in the report only.
 julia test.jl convergence
 ```
 
-The suite runs the static checks of Aqua, JET and ExplicitImports on the package
-together with the unit tests. The fit is compared with a least-squares solve in extended
-precision and the three-grid procedure with the worked example of Celik et al. (their
-Table 1).
+The suite runs the static checks of Aqua and ExplicitImports on the package, from Julia
+1.13 on also those of JET, together with the unit tests. The fit is compared with a
+least-squares solve in extended precision and the three-grid procedure with the worked
+example of Celik et al. (their Table 1).

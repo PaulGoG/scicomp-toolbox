@@ -18,7 +18,11 @@ using RunProvenance:
 using Test
 using Aqua
 using ExplicitImports
-using JET
+# JET follows the compiler: its analysis runs on the release series this suite was
+# written on and later, not on the older ones of the CI matrix
+@static if VERSION >= v"1.13"
+    using JET
+end
 using SHA: sha256
 using TOML: TOML
 
@@ -76,10 +80,12 @@ end
         @test ExplicitImports.check_no_stale_explicit_imports(RunProvenance) === nothing
         @test ExplicitImports.check_all_explicit_imports_via_owners(RunProvenance) ===
               nothing
-        report = JET.report_package(RunProvenance; target_modules = (RunProvenance,))
-        reports = JET.get_reports(report)
-        isempty(reports) || show(stdout, MIME"text/plain"(), report)
-        @test isempty(reports)
+        @static if VERSION >= v"1.13"
+            report = JET.report_package(RunProvenance; target_modules = (RunProvenance,))
+            reports = JET.get_reports(report)
+            isempty(reports) || show(stdout, MIME"text/plain"(), report)
+            @test isempty(reports)
+        end
     end
 
     @testset "SHA-256" begin

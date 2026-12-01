@@ -7,7 +7,11 @@ using Convergence: StudySettings, load_settings, main, read_series, validate_set
 using Test
 using Aqua
 using ExplicitImports
-using JET
+# JET follows the compiler: its analysis runs on the release series this suite was
+# written on and later, not on the older ones of the CI matrix
+@static if VERSION >= v"1.13"
+    using JET
+end
 using LinearAlgebra: diag
 
 const TOOL_DIR = normpath(joinpath(@__DIR__, ".."))
@@ -76,10 +80,12 @@ end
         @test ExplicitImports.check_no_implicit_imports(Convergence) === nothing
         @test ExplicitImports.check_no_stale_explicit_imports(Convergence) === nothing
         @test ExplicitImports.check_all_explicit_imports_via_owners(Convergence) === nothing
-        report = JET.report_package(Convergence; target_modules = (Convergence,))
-        reports = JET.get_reports(report)
-        isempty(reports) || show(stdout, MIME"text/plain"(), report)
-        @test isempty(reports)
+        @static if VERSION >= v"1.13"
+            report = JET.report_package(Convergence; target_modules = (Convergence,))
+            reports = JET.get_reports(report)
+            isempty(reports) || show(stdout, MIME"text/plain"(), report)
+            @test isempty(reports)
+        end
     end
 
     @testset "Error norms" begin
