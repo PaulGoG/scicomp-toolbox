@@ -87,10 +87,15 @@ jobs:
           persist-credentials: false
       # the floor of the generated packages is the long-term support release
       - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
+        id: floor
         with:
           version: 'lts'
       - name: Record the Julia of the floor
-        run: echo "PROJECT_SCAFFOLD_FLOOR_JULIA=$(command -v julia)" >> "$GITHUB_ENV"
+        env:
+          FLOOR_BINDIR: ${{ steps.floor.outputs.julia-bindir }}
+        run: |
+          test -x "$FLOOR_BINDIR/julia"
+          echo "PROJECT_SCAFFOLD_FLOOR_JULIA=$FLOOR_BINDIR/julia" >> "$GITHUB_ENV"
       - uses: julia-actions/setup-julia@da908477b5db94c10ffce8cfea9f2b3b9d5db687 # v3.0.3
         with:
           version: '1'

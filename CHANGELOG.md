@@ -6,8 +6,6 @@ a change belongs to it.
 
 ## 2026-12-02
 
-Repairs of the minor findings the review of 2026-11-30 left open.
-
 ### Changed
 
 - `HardwareDiagnostics` 0.4.2: the provenance sidecar records the package version, the
