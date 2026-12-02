@@ -51,7 +51,10 @@ a change belongs to it.
   keeps distinct tick positions. A power of ten below the normal floats gave `NaN` and
   `Inf` labels or mantissas 1 % off; it is divided out in two steps. `power_label`,
   `log_ticks` and `axis_multiplier` throw `ArgumentError` instead of `InexactError` for
-  values beyond the range of `Float64`.
+  values beyond the range of `Float64`, `axis_multiplier(typemin(Int), 0)` gives 18
+  instead of 0, and `multiplier_format` refuses exponents outside −324 to 308. A tick
+  within the label tolerance below a power of ten takes that decade, so no mantissa
+  prints as 10.
 
 ## 2026-11-30
 
