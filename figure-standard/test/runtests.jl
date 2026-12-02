@@ -871,6 +871,8 @@ end
         for bad in (0, -1, NaN, Inf)
             @test_throws ArgumentError power_label(bad)
         end
+        @test_throws ArgumentError power_label(big"1e400")
+        @test_throws ArgumentError power_label(big"1e-400")
     end
 
     @testset "Ticks of a logarithmic axis" begin
@@ -1079,6 +1081,14 @@ end
                 @test isfile(save_figure(joinpath(dir, "log.pdf"), fig; width_mm = 86))
             end
         end
+        # review fs-ticks-b: a very narrow range keeps distinct ticks and labels
+        for high in (1.0 + 1.0e-9, 1.0 + 1.0e-13)
+            positions, labels = log_ticks(1.0, high)
+            @test allunique(positions)
+            @test allunique(flat.(labels))
+        end
+        @test_throws ArgumentError log_ticks(big"1e-400", big"1e-350")
+        @test_throws ArgumentError log_ticks(1, big"1e400")
     end
 
     @testset "Multiplier of a linear axis" begin
@@ -1123,6 +1133,45 @@ end
         @test multiplier_format(-4)([1.0e-4, 2.0e-4, 3.0000000000000003e-4]) ==
               ["1", "2", "3"]
         @test multiplier_format(-1)([0.1, 0.2, 0.30000000000000004]) == ["1", "2", "3"]
+        # review fs-ticks-b (2026-12-02); expected values derived by hand
+        # F1: a power of ten that is no normal float is divided out in two steps;
+        # 5.0e-324 is 2⁻¹⁰⁷⁴ = 4.9406564584124654e-324
+        tiny = multiplier_format(axis_multiplier(0, 5.0e-324))([0.0, 5.0e-324])
+        @test !any(l -> occursin("NaN", l) || occursin("Inf", l), tiny)
+        @test startswith(tiny[2], "4.94")
+        # 3.0e-322 is stored as 61 × 2⁻¹⁰⁷⁴ = 3.0138e-322, 4.0e-322 as 81 × 2⁻¹⁰⁷⁴ =
+        # 4.0019e-322; the labels show those values, not the 1.2 % error of 10.0^-322
+        sub = flat.(FigureStandard.linear_labels([3.0e-322, 3.5e-322, 4.0e-322], false))
+        @test startswith(sub[1], "3.01") && startswith(sub[3], "4.00")
+        @test all(l -> endswith(l, "×10^{−322}"), sub)
+        # F3: ticks closer than the tolerance still get distinct labels
+        @test multiplier_format(0)([
+            8.0,
+            8.000000005,
+            8.00000001,
+            8.000000015,
+            8.00000002,
+        ]) == ["8.000000000", "8.000000005", "8.000000010", "8.000000015", "8.000000020"]
+        @test multiplier_format(0)([
+            8000.0,
+            8000.000005,
+            8000.00001,
+            8000.000015,
+            8000.00002,
+        ]) == ["8000.000000", "8000.000005", "8000.000010", "8000.000015", "8000.000020"]
+        @test FigureStandard.linear_labels(
+            [8.0, 8.000000005, 8.00000001, 8.000000015, 8.00000002],
+            true,
+        ) == ["8.000000000", "8.000000005", "8.000000010", "8.000000015", "8.000000020"]
+        # F2: the near-power margin of the decade, as documented
+        @test FigureStandard.decade_exponent(1000.0) == 3
+        @test FigureStandard.decade_exponent(99999.9) == 4
+        @test FigureStandard.decade_exponent(99999.99999999) == 5
+        # F5: values beyond the range of Float64
+        @test_throws ArgumentError axis_multiplier(0, big"1e400")
+        @test axis_multiplier(0, big"1e-400") == 0
+        # values within binary noise of each other are one tick and may share a label
+        @test multiplier_format(0)([-1.0e-17, 0.0, 1.0]) == ["0", "0", "1"]
         @test_throws ArgumentError multiplier_format(1)
 
         # as tick format of an axis

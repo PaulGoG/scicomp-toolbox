@@ -64,7 +64,7 @@ Tick label of the positive magnitude `value`, rounded to three significant digit
 `2.5×10⁻⁴`), with the exponent as a superscript and the minus sign U+2212. A written-out
 label is a `String`, a power of ten `Makie.RichText`.
 
-Throws `ArgumentError` when `value` is not positive and finite.
+Throws `ArgumentError` unless `value` converted to `Float64` is positive and finite.
 
 # Example
 ```julia
@@ -75,9 +75,10 @@ power_label(9.996)   # "10"
 ```
 """
 function power_label(value::Real; plain::Bool = false)
-    (isfinite(value) && value > 0) ||
+    v = Float64(value)
+    (isfinite(v) && v > 0) ||
         throw(ArgumentError("value must be positive and finite, got $value"))
-    m, k = decompose(Float64(value))
+    m, k = decompose(v)
     plain && return plain_decimal(m, k)
     exponent = minus_sign(string(k))
     if m == 1
@@ -108,8 +109,8 @@ style, for the sibling figures of a set. On an axis of powers that carries a 2×
 value, the decade 10⁻¹ is written `0.1`, like its neighbours `0.2` and `0.5`; on an axis
 of decades alone it stays 10⁻¹.
 
-Throws `ArgumentError` unless `low` and `high` are finite with `0 < low < high`, and for
-a `style` other than `:auto`, `:plain` and `:power`.
+Throws `ArgumentError` unless `low` and `high` converted to `Float64` are finite with
+`0 < low < high`, and for a `style` other than `:auto`, `:plain` and `:power`.
 
 # Example
 ```julia
@@ -120,13 +121,13 @@ log_ticks(0.01, 100; style = :power)  # 10⁻², 10⁻¹, 1, 10, 10²
 ```
 """
 function log_ticks(low::Real, high::Real; style::Symbol = :auto)
-    (isfinite(low) && isfinite(high) && 0 < low < high) ||
+    lo = Float64(low)
+    hi = Float64(high)
+    (isfinite(lo) && isfinite(hi) && 0 < lo < hi) ||
         throw(ArgumentError("need finite 0 < low < high, got low = $low, high = $high"))
     style in (:auto, :plain, :power) || throw(
         ArgumentError("style must be one of :auto, :plain, :power, got $(repr(style))"),
     )
-    lo = Float64(low)
-    hi = Float64(high)
     # the tolerance carries the upper end of the range to infinity near `floatmax()`
     inside(v) = isfinite(v) && lo * (1 - TICK_TOLERANCE) <= v <= hi * (1 + TICK_TOLERANCE)
     in_plain_window(v) = 1.0e-3 * (1 - TICK_TOLERANCE) <= v <= 1.0e4 * (1 + TICK_TOLERANCE)
@@ -157,7 +158,9 @@ function log_ticks(low::Real, high::Real; style::Symbol = :auto)
             # binary noise of the linear ticks, such as 1.2000000000000002, is dropped
             locator = Makie.WilkinsonTicks(5; k_min = 3, k_max = 6)
             linear = Makie.get_tickvalues(locator, lo, hi)
-            positions = Float64[round(v; sigdigits = 12) for v in linear]
+            rounded = Float64[round(v; sigdigits = 12) for v in linear]
+            # the rounding drops binary noise unless it merges ticks of a very narrow range
+            positions = allunique(rounded) ? rounded : Float64.(linear)
             sort!(filter!(inside, positions))
             return (positions, linear_labels(positions, plain_style(positions)))
         end
@@ -186,9 +189,10 @@ end
 Exponent `n` of the common factor 10ⁿ to take out of the tick labels of a linear axis
 holding `[low, high]`: 0 when the larger magnitude `max(|low|, |high|)` is zero or lies
 within `[10⁻³, 10⁴)`, where the values read well as they are; otherwise the decade of
-that magnitude. The result is never 1, so neither ×10⁰ nor ×10¹ is ever shown.
+that magnitude as [`decade_exponent`](@ref) counts it. The result is never 1, so neither
+×10⁰ nor ×10¹ is ever shown.
 
-Throws `ArgumentError` when `low` or `high` is not finite.
+Throws `ArgumentError` when `low` or `high` converted to `Float64` is not finite.
 
 # Example
 ```julia
@@ -200,6 +204,11 @@ function axis_multiplier(low::Real, high::Real)
     (isfinite(low) && isfinite(high)) ||
         throw(ArgumentError("low and high must be finite, got $low and $high"))
     m = Float64(max(abs(low), abs(high)))
+    isfinite(m) || throw(
+        ArgumentError(
+            "low and high must lie within the range of Float64, got $low and $high",
+        ),
+    )
     m == 0 && return 0
     1.0e-3 <= m < 1.0e4 && return 0
     return decade_exponent(m)
@@ -208,8 +217,11 @@ end
 """
     decade_exponent(value::Float64) -> Int
 
-The exponent n with 10ⁿ ≤ `value` < 10ⁿ⁺¹ for a positive finite `value`, exact at the
-powers of ten, where `log10` may fall short of the integer.
+The exponent n with 10ⁿ ≤ `value` < 10ⁿ⁺¹ for a positive finite `value`, where a value
+less than a relative 10⁻¹² below 10ⁿ⁺¹ counts as 10ⁿ⁺¹. The margin covers the powers of
+ten, at which `log10` may fall short of the integer, and values that the labels, which
+round at `TICK_TOLERANCE`, would print as 10ⁿ⁺¹ anyway: a mantissa that prints as 10 is
+never produced.
 """
 function decade_exponent(value::Float64)
     k = floor(Int, log10(value))
@@ -240,13 +252,39 @@ end
 "Largest number of decimals of a tick label; the tolerance of the ticks ends there."
 const MAX_DECIMALS = 9
 
-"Decimals, at most `MAX_DECIMALS`, at which every value of `values` is printed exactly."
+"Largest number of decimals of a label that tells ticks closer than the tolerance apart."
+const MAX_DECIMALS_APART = 17
+
+"""
+    label_decimals(values::Vector{Float64}) -> Int
+
+Decimals at which every value of `values` is printed exactly within the tolerance, at most
+`MAX_DECIMALS`, and at which values that are not the same tick print different labels,
+if need be with up to `MAX_DECIMALS_APART` decimals. Values within 16 units in the last
+place of the largest magnitude count as the same tick written with binary noise.
+"""
 function label_decimals(values::Vector{Float64})
+    noise = 16 * eps(maximum(abs, values; init = 0.0))
+    pairs = [
+        (i, j) for i in eachindex(values) for
+        j in eachindex(values) if i < j && abs(values[i] - values[j]) > noise
+    ]
+    # compared as printed, since `round` and `@sprintf` may round a halfway value
+    # differently, and after the sign of a zero is dropped
+    function apart(d)
+        labels = [signed_label(@sprintf("%.*f", d, c)) for c in values]
+        return all(((i, j),) -> labels[i] != labels[j], pairs)
+    end
     for d in 0:MAX_DECIMALS
         exact(c) = abs(round(c; digits = d) - c) <= TICK_TOLERANCE * max(1, abs(c))
-        all(exact, values) && return d
+        all(exact, values) && apart(d) && return d
     end
-    return MAX_DECIMALS
+    # not exact within MAX_DECIMALS: that many decimals, more only where ticks would
+    # otherwise share a label
+    for d in MAX_DECIMALS:MAX_DECIMALS_APART
+        apart(d) && return d
+    end
+    return MAX_DECIMALS_APART
 end
 
 "A printed number with the minus sign U+2212, and a negative zero without sign."
@@ -257,15 +295,26 @@ function signed_label(text::String)
     return minus_sign(text)
 end
 
+"""
+    scaled_values(values, exponent::Integer) -> Vector{Float64}
+
+`values` divided by 10^`exponent`, in two steps where 10^`exponent` is not a normal
+float (below `floatmin(Float64)` or beyond `floatmax(Float64)`), so that the quotient
+keeps full precision.
+"""
+function scaled_values(values, exponent::Integer)
+    scale = 10.0^exponent
+    floatmin(Float64) <= scale <= floatmax(Float64) &&
+        return Float64[Float64(v) / scale for v in values]
+    half = exponent ÷ 2
+    return Float64[Float64(v) / 10.0^half / 10.0^(exponent - half) for v in values]
+end
+
 "Labels of `values`, all with the same decimals: the fewest that represent every value."
 function decimal_labels(values::Vector{Float64})
     d = label_decimals(values)
     return String[signed_label(@sprintf("%.*f", d, c)) for c in values]
 end
-
-"Labels of the tick values `values` divided by `scale`, all with the same decimals."
-scaled_labels(values, scale::Float64) =
-    decimal_labels(Float64[Float64(v) / scale for v in values])
 
 """
     shift_decimal(text::AbstractString, places::Integer) -> String
@@ -302,12 +351,7 @@ function linear_labels(positions::Vector{Float64}, plain::Bool)
     # the decade of the largest tick itself: rounded to three digits first, 99980 would
     # count as 10⁵ and give mantissas below one
     k = decade_exponent(maximum(positions))
-    scale = 10.0^k
-    # in two steps where the power of ten itself leaves the range of a float
-    half = k ÷ 2
-    scaled =
-        0 < scale < Inf ? positions ./ scale : positions ./ 10.0^half ./ 10.0^(k - half)
-    mantissas = decimal_labels(scaled)
+    mantissas = decimal_labels(scaled_values(positions, k))
     (plain || k in (-1, 0, 1)) && return Any[shift_decimal(m, k) for m in mantissas]
     exponent = minus_sign(string(k))
     labels = Any[]
@@ -324,8 +368,8 @@ end
 Tick format of a linear axis whose labels carry the common factor 10^`exponent`, for
 `Axis(...; ytickformat = multiplier_format(n))`. The returned function maps the tick
 values to labels: each value divided by 10^`exponent`, all printed with the fewest
-decimals (at most nine) that represent every one of them, the minus sign U+2212, and no
-sign on zero.
+decimals (at most nine) that represent every one of them and tell distinct values apart,
+more where ticks lie closer than that, the minus sign U+2212, and no sign on zero.
 
 Throws `ArgumentError` for `exponent = 1`, which is folded into the tick values.
 
@@ -337,6 +381,5 @@ multiplier_format(-4)([2.5e-4, 5e-4])  # ["2.5", "5.0"]
 function multiplier_format(exponent::Integer)
     exponent == 1 &&
         throw(ArgumentError("exponent must not be 1, which is folded into the tick values"))
-    scale = 10.0^exponent
-    return values -> scaled_labels(values, scale)
+    return values -> decimal_labels(scaled_values(values, exponent))
 end

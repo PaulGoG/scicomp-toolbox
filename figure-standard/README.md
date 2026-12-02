@@ -231,7 +231,7 @@ axis in the form `Axis(...; yticks = log_ticks(low, high))` takes:
 One style holds for the whole axis: plain decimals when every tick lies within
 [10⁻³, 10⁴] and the ticks span at most four decades (`0.01, 0.1, 1, 10, 100`), powers of
 ten otherwise. On an axis of decades in powers, 10⁻¹ keeps its exponent beside `1` and
-`10`; where the axis also carries `0.2` and `0.5`, it reads `0.1` like them. The sibling
+`10`; where the axis also carries 2× or 5× values, it reads `0.1` like them. The sibling
 figures of a set share one style whatever their data: `style = :plain` or `:power` fixes
 it.
 

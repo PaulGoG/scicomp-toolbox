@@ -46,6 +46,14 @@ a change belongs to it.
   malformed badge URLs; a `uses` value in a flow mapping followed by further keys went
   unjudged, or failed on line 0.
 
+- `FigureStandard` 0.1.1: linear tick labels repeated where ticks lay closer than the
+  label tolerance (`8.00000001` three times for ticks 5×10⁻⁹ apart at 8); they now carry
+  as many decimals as tell distinct ticks apart, and a very narrow logarithmic range
+  keeps distinct tick positions. A power of ten below the normal floats gave `NaN` and
+  `Inf` labels or mantissas 1 % off; it is divided out in two steps. `power_label`,
+  `log_ticks` and `axis_multiplier` throw `ArgumentError` instead of `InexactError` for
+  values beyond the range of `Float64`.
+
 ## 2026-11-30
 
 Outcome of a review of every tool that was new or changed since 2026-11-23.
