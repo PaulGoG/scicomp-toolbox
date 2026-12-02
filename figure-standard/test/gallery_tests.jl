@@ -461,7 +461,7 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
                 @test VersionNumber(render["packages"][name]) isa VersionNumber
             end
             @test any(startswith("FreeType"), keys(render["packages"]))
-            @test render["packages"]["FigureStandard"] == "0.1.0"
+            @test render["packages"]["FigureStandard"] == string(pkgversion(FigureStandard))
             # a second run replaces what is there and records it again
             first_digest = record["assets"]["scaling.png"]["sha256"]
             Gallery.render_documentation(assets, settings; commit, dirty = false)
