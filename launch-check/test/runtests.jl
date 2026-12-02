@@ -954,6 +954,22 @@ end
         @test isempty(papers("doi: \"  \"\nidentifiers:\n  - type: doi\n    value: \"\"\n"))
         @test links("identifiers:\n  - type: doi\n    value: \" 10.1000/a \"\n") ==
               [doi("10.1000/a")]
+        padded = only(papers("doi: \" 10.1000/a \"\n"))
+        @test (padded.link, padded.image) == (
+            doi("10.1000/a"),
+            "https://img.shields.io/badge/DOI-10.1000%2Fa-blue?logo=doi",
+        )
+        @test links(
+            "identifiers:\n  - type: other\n    value: \"  arXiv:2401.01234 \"\n",
+        ) == [arxiv("2401.01234")]
+        # a blank doi key leaves the identifiers to decide; padding does not stop a merge
+        @test links("doi: \"  \"\nidentifiers:\n  - type: doi\n    value: 10.1000/b\n") ==
+              [doi("10.1000/b")]
+        @test links(
+            "doi: \" 10.1000/a \"\n" * preferred(
+                "  doi: 10.1000/A\n  identifiers:\n    - type: other\n      value: \"arXiv:2401.01234\"\n",
+            ),
+        ) == [arxiv("2401.01234")]
         @test isempty(
             papers(
                 "references:\n  - type: article\n    title: \"R\"\n    authors:\n      - name: X\n    doi: 10.1000/r\n",

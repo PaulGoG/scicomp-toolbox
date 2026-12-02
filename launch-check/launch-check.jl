@@ -1830,7 +1830,8 @@ end
     Badge(kind, alt, image, link)
 
 A README badge: its kind (`"docs"`, `"ci"`, `"workflow"`, `"coverage"`, `"aqua"`,
-`"jet"`, `"style"`, `"format"`, `"julia"`, `"doi"`, `"arxiv"`, `"platform"`; `""` for a
+`"jet"`, `"style"`, `"format"`, `"julia"`, `"doi"`, `"joss"`, `"arxiv"`, `"platform"`;
+`""` for a
 badge read from a README), the alternative text, the image URL and the link URL.
 """
 struct Badge
@@ -2002,44 +2003,35 @@ end
         -> @NamedTuple{dois::Vector{String}, arxiv::Vector{String}}
 
 The distinct DOIs and arXiv numbers of one CFF record, in the order of its `doi` key and
-then its `identifiers` list. An `identifiers` entry of type `doi` or a `doi` key that is
-a DOI of arXiv (`10.48550/arXiv.NNNN.NNNNN`) counts as the arXiv number; an entry of
-type `other` written `arXiv:NNNN.NNNNN` is an arXiv number (four or five digits after
-the point, any letter case, a version suffix dropped). Values are stripped of surrounding
-whitespace and blank ones skipped. DOIs compare case-insensitively.
+then its `identifiers` list. Values are stripped of surrounding whitespace and blank ones
+skipped. An arXiv number has four digits, a point and four or five digits; it is read
+from a `doi` key or an `identifiers` entry of type `doi` written
+`10.48550/arXiv.NNNN.NNNNN`, the DOI arXiv registers, and from an entry of type `other`
+written `arXiv:NNNN.NNNNN`, both in any letter case, a version suffix `vK` dropped. Any
+other DOI is a DOI; DOIs compare case-insensitively.
 """
 function citation_record(record::AbstractDict)
     dois = String[]
     arxiv = String[]
-    function add_doi(value)
+    add_arxiv(m::RegexMatch) = (id = String(m.captures[1]); id in arxiv || push!(arxiv, id))
+    function add(kind, value)
         # a blank value would give a badge that links to doi.org itself
         nonempty_string(value) || return nothing
-        value = strip(value)
-        m = match(ARXIV_DOI, value)
-        if m === nothing
-            push_doi!(dois, value)
-        else
-            id = String(m.captures[1])
-            id in arxiv || push!(arxiv, id)
+        value = String(strip(value))
+        if kind == "doi"
+            m = match(ARXIV_DOI, value)
+            m === nothing ? push_doi!(dois, value) : add_arxiv(m)
+        elseif kind == "other"
+            m = match(ARXIV_ID, value)
+            m === nothing || add_arxiv(m)
         end
         return nothing
     end
-    add_doi(get(record, "doi", nothing))
+    add("doi", get(record, "doi", nothing))
     identifiers = get(record, "identifiers", nothing)
     for entry in (identifiers isa AbstractVector ? identifiers : Any[])
-        entry isa AbstractDict || continue
-        value = get(entry, "value", nothing)
-        nonempty_string(value) || continue
-        value = strip(value)
-        kind = get(entry, "type", nothing)
-        if kind == "doi"
-            add_doi(value)
-        elseif kind == "other"
-            m = match(ARXIV_ID, value)
-            m === nothing && continue
-            id = String(m.captures[1])
-            id in arxiv || push!(arxiv, id)
-        end
+        entry isa AbstractDict &&
+            add(get(entry, "type", nothing), get(entry, "value", nothing))
     end
     return (; dois, arxiv)
 end
@@ -2118,7 +2110,7 @@ end
 The README badge row the repository warrants, in order: stable docs (with `docs/make.jl`
 and a `vX.Y.Z` tag), CI, further user-facing workflows, coverage (Codecov upload), Aqua,
 JET, code style (Blue or SciML), formatter workflow, Julia compat, one badge per paper of
-`CITATION.cff` with its arXiv number first, platform. Throws an `ArgumentError` when the
+`CITATION.cff` (its arXiv number, else its JOSS DOI, else its first DOI), platform. Throws an `ArgumentError` when the
 repository slug is unknown.
 """
 function expected_badges(repo::Repository, settings::Settings, options::RepositoryOptions)
