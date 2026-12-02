@@ -101,9 +101,9 @@ the work tree, so an uncommitted edit counts. A tracked file deleted from the wo
 counts as absent, and so does a tracked symbolic link, a directory or a file reached
 through a linked directory: git and GitHub hold the link, not the file it points to.
 Where `origin/HEAD` is not set, the badge row is generated for the current branch: name
-the default branch in `.launch-check.toml`. The stable documentation badge needs the release tags, which a
-shallow clone without tags does not have. A failed `self-contained` or `history` check
-prints the command that lists its findings.
+the default branch in `.launch-check.toml`. The stable documentation badge needs the
+release tags, which a shallow clone without tags does not have. A failed `self-contained`
+or `history` check prints the command that lists its findings.
 
 ## Badges
 
@@ -126,10 +126,11 @@ The row follows the order below; a badge appears only when its condition holds.
 
 Only the Blue and SciML styles have a badge; the default style and the others get none.
 A DOI and an arXiv number each get a badge, also when they belong to the same paper.
-The branch name, the platform text and a DOI are percent-encoded where they enter a URL,
-every character other than ASCII letters, digits and `-._~` (`/` kept in branch names
-and DOIs), so that no character of theirs ends the Markdown link or changes the URL;
-brackets are dropped from the alternative text of a workflow badge.
+In the URL paths of the badges, branch names and DOIs keep ASCII letters, digits and
+`-._~/` and are percent-encoded otherwise; the text of a static shields.io badge (platform,
+DOI label) encodes `/` as well and writes `-` and `_` as `--` and `__`. No character of
+theirs can end the Markdown link or change the URL. Brackets are dropped from the
+alternative text of a workflow badge.
 Every badge needs the GitHub slug, so `badges` and the `badges` check fail while the
 repository is unknown.
 

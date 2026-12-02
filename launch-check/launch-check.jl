@@ -344,8 +344,14 @@ function read_repository(
     tracked = sort!(String.(split(payload, '\0'; keepempty = false)))
     # a regular file at its own path: no link, no directory, no file reached through a
     # linked directory
-    own_file(full) = isfile(full) && !islink(full) && realpath(full) == full
-    filter!(path -> own_file(joinpath(top_level, path)), tracked)
+    function own_file(path)
+        full = joinpath(top_level, path)
+        (isfile(full) && !islink(full)) || return false
+        # no directory on the way is a link either
+        parts = split(path, '/')
+        return !any(k -> islink(joinpath(top_level, parts[1:k]...)), 1:(length(parts) - 1))
+    end
+    filter!(own_file, tracked)
 
     slug = String(repository)
     if isempty(slug)
@@ -539,6 +545,9 @@ function markdown_document(lines::AbstractVector{<:AbstractString})
                     ((first_line + 1):min(last_line, n))
                 push!(blocks, (; open, close, content = collect(content)))
             end
+        elseif node.t isa CommonMark.HtmlBlock && startswith(lstrip(node.literal), "<!--")
+            # a comment block inside a list item or a quote, which the line scan misses
+            comment[max(first_line, 1):min(last_line, n)] .= true
         elseif node.t isa CommonMark.Heading && node.parent === tree
             push!(
                 headings,
@@ -746,6 +755,29 @@ value_line(value::AbstractString) = Regex(
 )
 
 """
+    trailing_comment(text) -> Union{String, Nothing}
+
+The YAML comment of the rest of a line: the text after the first `#` that follows
+whitespace (or starts `text`) outside single- and double-quoted scalars, stripped;
+`nothing` when there is none.
+"""
+function trailing_comment(text::AbstractString)
+    quote_char = nothing
+    previous = ' '
+    for (i, c) in pairs(text)
+        if quote_char !== nothing
+            c == quote_char && (quote_char = nothing)
+        elseif c == '"' || c == '\''
+            quote_char = c
+        elseif c == '#' && isspace(previous)
+            return String(strip(SubString(text, nextind(text, i))))
+        end
+        previous = c
+    end
+    return nothing
+end
+
+"""
     uses_key_line(value::AbstractString) -> Regex
 
 Pattern of a line that gives the key `uses` the value `value` in a form other than a
@@ -781,8 +813,7 @@ function uses_occurrences(lines::AbstractVector{<:AbstractString}, value::Abstra
             m_key === nothing && continue
             after = m_key.offset + ncodeunits(m_key.match)
             tail = after <= ncodeunits(line) ? SubString(line, after) : ""
-            c = match(r"(?:^|\s)#\s*(.*?)\s*$", tail)
-            comment = c === nothing ? nothing : String(c.captures[1])
+            comment = trailing_comment(tail)
             push!(occurrences, (i, comment))
         end
     end
@@ -1881,7 +1912,7 @@ function badge_row(text::AbstractString)
     badges = Badge[]
     while at <= length(lines)
         line = strip(lines[at])
-        (!isempty(line) && occursin(BADGE_LINE, line)) || break
+        (!isempty(line) && !hidden[at] && occursin(BADGE_LINE, line)) || break
         for m in eachmatch(BADGE, line)
             push!(
                 badges,
@@ -2132,7 +2163,7 @@ function expected_badges(repo::Repository, settings::Settings, options::Reposito
         # percent-encoded
         link = "https://doi.org/" * path_escape(doi)
         if occursin(JOSS_DOI, doi)
-            image = "https://joss.theoj.org/papers/$doi/status.svg"
+            image = "https://joss.theoj.org/papers/$(path_escape(doi))/status.svg"
             push!(badges, Badge("joss", "JOSS", image, link))
         else
             label = shields_escape(doi)

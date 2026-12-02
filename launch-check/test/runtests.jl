@@ -1509,6 +1509,30 @@ end
                 "          - os: macos-latest\n            version: '1'",
             ),
         )
+        # a later entry does not merge into a combination an earlier entry created
+        @test passes(
+            "ci-matrix",
+            matrix(
+                "        include:\n          - version: 'min'\n" *
+                "          - version: '1'\n            os: ubuntu-latest",
+            ),
+        )
+        # an excluded combination comes back through include
+        @test passes(
+            "ci-matrix",
+            matrix(
+                "        version: ['min', '1']\n        exclude:\n          - version: 'min'\n" *
+                "        include:\n          - version: 'min'",
+            ),
+        )
+        # an entry of several keys whose original value matches no combination
+        @test passes(
+            "ci-matrix",
+            matrix(
+                "        version: ['min']\n        os: [ubuntu-latest]\n        include:\n" *
+                "          - version: '1'\n            os: windows-latest",
+            ),
+        )
 
         # compat of sibling packages and of environments
         sub = """
@@ -1557,6 +1581,16 @@ end
                 "      - {uses: actions/checkout@$sha, with: {fetch-depth: 0}} # v7.0.1\n",
         )
         @test passes("workflow-pins", commented)
+        # a '#' inside a quoted value of a later key opens no comment
+        quoted = fixture(
+            ".github/workflows/CI.yml" =>
+                head *
+                "jobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n" *
+                "      - {uses: actions/checkout@$sha, with: {args: \"x #y\"}} # v7.0.1\n",
+        )
+        @test passes("workflow-pins", quoted)
+        @test trailing_comment(" with: {args: 'a #b'}} # v1 ") == "v1"
+        @test trailing_comment("}") === nothing
 
         # Markdown headings and list fences
         bib = "```bibtex\n@software{pkg,\n  title = {Pkg}\n}\n```\n"
@@ -1608,6 +1642,12 @@ end
             BADGE_ROW[2] *
             "\n-->\n</details>\n"
         @test isempty(last(badge_row(folded)))
+        # an indented code line under the title is no badge row
+        @test isempty(readme_badges("# Pkg.jl\n\n    " * BADGE_ROW[2] * "\n"))
+        # a comment in a list item hides its badges
+        listed_comment =
+            "# Pkg.jl\n\n" * BADGE_ROW[1] * "\n\n- <!--\n  " * BADGE_ROW[2] * "\n  -->\n"
+        @test isempty(last(badge_row(listed_comment)))
         # no setext heading under a quote, an HTML block, a list item, a thematic break or
         # a link reference; a setext heading of two lines
         headings(text) = [
@@ -1762,6 +1802,14 @@ end
         doi =
             only(filter(b -> b.kind == "doi", expected_badges(hashed, SETTINGS, PLATFORM)))
         @test doi.link == "https://doi.org/10.1000/x%231"
+        joss = fixture(
+            "CITATION.cff" =>
+                replace(CITATION, "10.5281/zenodo.1234567" => "10.21105/joss.01234#x"),
+        )
+        joss_badge =
+            only(filter(b -> b.kind == "joss", expected_badges(joss, SETTINGS, PLATFORM)))
+        @test joss_badge.image ==
+              "https://joss.theoj.org/papers/10.21105/joss.01234%23x/status.svg"
         nightly = fixture(
             ".github/workflows/Nightly.yml" => "name: Tests [nightly]\non: push\njobs: {}\n",
         )
