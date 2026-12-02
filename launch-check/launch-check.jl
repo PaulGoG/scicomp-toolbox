@@ -484,7 +484,8 @@ What launch-check reads of a Markdown file, by line numbers of [`text_lines`](@r
 closing fence, `close` 0 for a block left open at the end, and the content lines);
 `hidden`, the lines of every code block, fenced or indented, and of every HTML comment,
 which count neither as headings nor as badges; `comment`, the lines of an HTML comment
-that starts a line outside code blocks, from that line to the first line holding `-->`;
+that starts a line outside code blocks, from that line to the first line holding `-->`,
+and of an HTML block that is a comment inside a list item or a block quote;
 `headings`, the headings of the document, not those inside block quotes or list items,
 ATX and setext as `(line, last, level, text)`, from the first to the last line of the
 heading (the underline of a setext heading included) with its plain text.
@@ -759,15 +760,33 @@ value_line(value::AbstractString) = Regex(
 
 The YAML comment of the rest of a line: the text after the first `#` that follows
 whitespace (or starts `text`) outside single- and double-quoted scalars, stripped;
-`nothing` when there is none.
+`nothing` when there is none. A quote opens a scalar only where a scalar can begin (after
+whitespace, `,`, `:`, `[` or `{`), so the apostrophe of a plain scalar (`it's`) opens
+none; a backslash escapes the next character inside double quotes, and `''` inside single
+quotes closes and reopens them.
 """
 function trailing_comment(text::AbstractString)
     quote_char = nothing
+    escaped = false
+    # a single quote just closed: a second one makes `''`, a quote inside the scalar
+    closed_single = false
     previous = ' '
     for (i, c) in pairs(text)
-        if quote_char !== nothing
-            c == quote_char && (quote_char = nothing)
-        elseif c == '"' || c == '\''
+        reopen = closed_single && c == '\''
+        closed_single = false
+        if reopen
+            quote_char = '\''
+        elseif quote_char == '"' && escaped
+            escaped = false
+        elseif quote_char == '"' && c == '\\'
+            escaped = true
+        elseif quote_char !== nothing
+            if c == quote_char
+                closed_single = c == '\''
+                quote_char = nothing
+            end
+        elseif (c == '"' || c == '\'') &&
+               (isspace(previous) || previous in (',', ':', '[', '{'))
             quote_char = c
         elseif c == '#' && isspace(previous)
             return String(strip(SubString(text, nextind(text, i))))

@@ -1591,6 +1591,11 @@ end
         @test passes("workflow-pins", quoted)
         @test trailing_comment(" with: {args: 'a #b'}} # v1 ") == "v1"
         @test trailing_comment("}") === nothing
+        # escapes in double quotes, an apostrophe in a plain scalar, a doubled quote
+        @test trailing_comment(", with: {args: \"x \\\" #y\"}} # v1") == "v1"
+        @test trailing_comment(", with: {args: \"x \\\\\"}} # v1") == "v1"
+        @test trailing_comment(", with: {msg: it's ok}} # v7.0.1") == "v7.0.1"
+        @test trailing_comment(", with: {msg: 'it''s #x'}} # v2") == "v2"
 
         # Markdown headings and list fences
         bib = "```bibtex\n@software{pkg,\n  title = {Pkg}\n}\n```\n"
@@ -1714,7 +1719,18 @@ end
         symlink(joinpath(inner, "real_docs"), joinpath(inner, "docs"))
         rm(joinpath(inner, "CHANGELOG.md"))
         mkdir(joinpath(inner, "CHANGELOG.md"))
+        # a link two levels down: test/sub is a link, test/sub/data.toml is tracked
+        mkpath(joinpath(inner, "test", "sub"))
+        write(joinpath(inner, "test", "sub", "data.toml"), "x = 1\n")
+        git_run(inner, "add", "-A")
+        git_run(inner, "commit", "-m", "test: data")
+        mkpath(joinpath(inner, "elsewhere"))
+        write(joinpath(inner, "elsewhere", "data.toml"), "x = 1\n")
+        rm(joinpath(inner, "test", "sub"); recursive = true)
+        symlink(joinpath(inner, "elsewhere"), joinpath(inner, "test", "sub"))
         inside = read_repository(inner)
+        @test !("test/sub/data.toml" in inside.tracked) &&
+              "test/Project.toml" in inside.tracked
         @test !("docs/make.jl" in inside.tracked) && fails("docs", inside)
         @test !("CHANGELOG.md" in inside.tracked) && fails("changelog", inside)
         # a file that became a link after the repository was read is not read either
