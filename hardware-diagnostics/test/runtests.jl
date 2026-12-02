@@ -881,7 +881,7 @@ end
             )
             parsed = TOML.parsefile(metadata)
             @test parsed["provenance"]["manifest"] == "run_Manifest.toml"
-            # rewritten in place through a renamed temporary file, readable by all
+            # rewritten through a renamed temporary file, its mode set by the umask
             @test !any(startswith("jl_"), readdir(dir))
             # the mode is the one the umask gives any new file
             reference = joinpath(dir, "reference")
@@ -903,9 +903,36 @@ end
                 backend = CPU(),
                 attributes = Dict{String, Any}("unwritable" => nothing),
             )
-            @test_throws Exception export_metadata_to_toml(config, host, [broken], metadata)
+            @test_throws ErrorException export_metadata_to_toml(
+                config,
+                host,
+                [broken],
+                metadata,
+            )
             @test read(metadata, String) == before
             @test !any(startswith("jl_"), readdir(dir))
+            # a directory in the sidecar's place is refused, not replaced
+            occupied = mkpath(joinpath(dir, "occupied.toml"))
+            write(joinpath(occupied, "kept"), "x")
+            @test_throws Base.IOError export_metadata_to_toml(
+                config,
+                host,
+                AcceleratorDevice[],
+                occupied,
+            )
+            @test read(joinpath(occupied, "kept"), String) == "x"
+            @test !any(startswith("jl_"), readdir(dir))
+            # under a restrictive umask the sidecar is private, like the other outputs
+            if Sys.isunix()
+                previous = ccall(:umask, Cuint, (Cuint,), 0o077)
+                try
+                    private = joinpath(dir, "private.toml")
+                    export_metadata_to_toml(config, host, AcceleratorDevice[], private)
+                    @test filemode(private) & 0o777 == 0o600
+                finally
+                    ccall(:umask, Cuint, (Cuint,), previous)
+                end
+            end
             export_metadata_to_toml(
                 config,
                 host,

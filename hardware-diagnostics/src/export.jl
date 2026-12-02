@@ -156,9 +156,9 @@ Write the provenance sidecar: host fingerprint, package version, run configurati
 accelerator inventory, file name of the manifest copy and, once the verification has
 run, its outcome per backend, element type and engine, all integers in decimal notation.
 `timestamp` is the start of the run, so that a rewritten sidecar keeps it. The file is
-written to a temporary file in the same directory and renamed over `filepath` (an atomic
-replacement), so that an
-interrupted rewrite leaves the previous sidecar.
+written to a temporary file in the same directory and renamed over `filepath`, which
+replaces it atomically on POSIX file systems, so that an interrupted rewrite leaves the
+previous sidecar.
 """
 function export_metadata_to_toml(
     config::BenchmarkConfig,
