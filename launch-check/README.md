@@ -94,14 +94,14 @@ nor as badges, and the title is the first level-1 heading. The limit of twenty l
 the file tree is `tree_max_lines` of `config.toml`. Workflow, Dependabot and citation
 files are read as YAML of one document; a second document or a key repeated in a mapping
 makes the file invalid, where YAML.jl alone would keep the first document and the last
-value.
+value; a merge key (`<<`) that overrides a merged key counts as a repeated key.
 
 The verdict describes the checkout, not a commit. Tracked files are read as they are in
 the work tree, so an uncommitted edit counts. A tracked file deleted from the work tree
-counts as absent, and so does a tracked symbolic link or a file reached through a linked
-directory: git and GitHub hold the link, not the file it points to. Where `origin/HEAD` is
-not set, the badge row is generated for the current branch: name the default branch in
-`.launch-check.toml`. The stable documentation badge needs the release tags, which a
+counts as absent, and so does a tracked symbolic link, a directory or a file reached
+through a linked directory: git and GitHub hold the link, not the file it points to.
+Where `origin/HEAD` is not set, the badge row is generated for the current branch: name
+the default branch in `.launch-check.toml`. The stable documentation badge needs the release tags, which a
 shallow clone without tags does not have. A failed `self-contained` or `history` check
 prints the command that lists its findings.
 
@@ -127,8 +127,9 @@ The row follows the order below; a badge appears only when its condition holds.
 Only the Blue and SciML styles have a badge; the default style and the others get none.
 A DOI and an arXiv number each get a badge, also when they belong to the same paper.
 The branch name, the platform text and a DOI are percent-encoded where they enter a URL,
-so that no character of theirs ends the Markdown link or changes the URL; brackets are
-dropped from the alternative text of a workflow badge.
+every character other than ASCII letters, digits and `-._~` (`/` kept in branch names
+and DOIs), so that no character of theirs ends the Markdown link or changes the URL;
+brackets are dropped from the alternative text of a workflow badge.
 Every badge needs the GitHub slug, so `badges` and the `badges` check fail while the
 repository is unknown.
 

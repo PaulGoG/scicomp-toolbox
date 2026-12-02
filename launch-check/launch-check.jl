@@ -316,14 +316,15 @@ end
 """
     read_repository(root::AbstractString; repository = "", branch = "") -> Repository
 
-Read the tracked files, GitHub slug, default branch and tags of the git work tree whose
-top level is `root`. The slug is `repository` when given, else parsed from the GitHub URL
-of the remote `origin`, else `""`; the branch is `branch` when given, else the target of
-`origin/HEAD`, else the current branch, else `"main"`. A tracked file deleted from the
-work tree, a tracked symbolic link and a file reached through a linked directory are left
-out. Throws an `ArgumentError` when `root` is not the top level of a work tree or
-`repository` is not of the form `USER/REPO`, and an `ErrorException`, a failure of the
-tool, when git is missing or cannot list the files. Nothing is written to the repository.
+Read the tracked paths that are regular files at their own path in the work tree, the
+GitHub slug, default branch and tags of the git work tree whose top level is `root`. The
+slug is `repository` when given, else parsed from the GitHub URL of the remote `origin`,
+else `""`; the branch is `branch` when given, else the target of `origin/HEAD`, else the
+current branch, else `"main"`. A deleted file, a symbolic link, a directory (a submodule)
+and a file reached through a linked directory are left out. Throws an `ArgumentError`
+when `root` is not the top level of a work tree or `repository` is not of the form
+`USER/REPO`, and an `ErrorException`, a failure of the tool, when git is missing or cannot
+list the files. Nothing is written to the repository.
 """
 function read_repository(
     root::AbstractString;
@@ -341,10 +342,10 @@ function read_repository(
     ok, payload = git(top_level, "ls-files", "-z")
     ok || error("git ls-files failed in $root")
     tracked = sort!(String.(split(payload, '\0'; keepempty = false)))
-    # a link, or a file reached through a linked directory, is not content of the repository
-    within(path) =
-        ispath(path) && !islink(path) && startswith(realpath(path), top_level * "/")
-    filter!(path -> within(joinpath(top_level, path)), tracked)
+    # a regular file at its own path: no link, no directory, no file reached through a
+    # linked directory
+    own_file(full) = isfile(full) && !islink(full) && realpath(full) == full
+    filter!(path -> own_file(joinpath(top_level, path)), tracked)
 
     slug = String(repository)
     if isempty(slug)
@@ -475,14 +476,17 @@ text_lines(text::AbstractString) = split(chomp(chopprefix(text, "\ufeff")), r"\r
 What launch-check reads of a Markdown file, by line numbers of [`text_lines`](@ref):
 `blocks`, the fenced code blocks as `(open, close, content)` (the lines of the opening and
 closing fence, `close` 0 for a block left open at the end, and the content lines);
-`hidden`, the lines of every code block, fenced or indented, and of every HTML block that
-is a comment (`<!--`), which count neither as headings nor as badges; `headings`, the ATX
-and setext headings as `(line, last, level, text)`, from the first to the last line of
-the heading (the underline of a setext heading included) with its plain text.
+`hidden`, the lines of every code block, fenced or indented, and of every HTML comment,
+which count neither as headings nor as badges; `comment`, the lines of an HTML comment
+that starts a line outside code blocks, from that line to the first line holding `-->`;
+`headings`, the headings of the document, not those inside block quotes or list items,
+ATX and setext as `(line, last, level, text)`, from the first to the last line of the
+heading (the underline of a setext heading included) with its plain text.
 """
 struct MarkdownDocument
     blocks::Vector{@NamedTuple{open::Int, close::Int, content::Vector{Int}}}
     hidden::BitVector
+    comment::BitVector
     headings::Vector{@NamedTuple{line::Int, last::Int, level::Int, text::String}}
 end
 
@@ -508,13 +512,14 @@ end
     markdown_document(lines) -> MarkdownDocument
 
 Parse Markdown `lines` with the CommonMark parser of CommonMark.jl, which follows the
-CommonMark specification (https://spec.commonmark.org), and read the blocks, hidden lines
-and headings by their source positions.
+CommonMark specification (https://spec.commonmark.org), and read the blocks, hidden and
+comment lines and headings by their source positions.
 """
 function markdown_document(lines::AbstractVector{<:AbstractString})
     n = length(lines)
     blocks = @NamedTuple{open::Int, close::Int, content::Vector{Int}}[]
     hidden = falses(n)
+    comment = falses(n)
     headings = @NamedTuple{line::Int, last::Int, level::Int, text::String}[]
     parser = CommonMark.Parser()
     tree = parser(join(lines, "\n"))
@@ -525,24 +530,16 @@ function markdown_document(lines::AbstractVector{<:AbstractString})
             hidden[max(first_line, 1):min(last_line, n)] .= true
             if node.t.is_fenced
                 open = first_line
-                closed = false
-                if first_line < last_line <= n
-                    stripped = strip(lines[last_line])
-                    closed =
-                        length(stripped) >= node.t.fence_length &&
-                        all(==(node.t.fence_char), stripped)
-                end
+                closed =
+                    first_line < last_line <= n &&
+                    last_line - first_line == count('\n', node.literal) + 1
                 close = closed ? last_line : 0
                 content =
                     closed ? ((first_line + 1):(last_line - 1)) :
                     ((first_line + 1):min(last_line, n))
                 push!(blocks, (; open, close, content = collect(content)))
             end
-        elseif node.t isa CommonMark.HtmlBlock
-            if startswith(lstrip(node.literal), "<!--")
-                hidden[max(first_line, 1):min(last_line, n)] .= true
-            end
-        elseif node.t isa CommonMark.Heading
+        elseif node.t isa CommonMark.Heading && node.parent === tree
             push!(
                 headings,
                 (;
@@ -554,7 +551,19 @@ function markdown_document(lines::AbstractVector{<:AbstractString})
             )
         end
     end
-    return MarkdownDocument(blocks, hidden, headings)
+    in_comment = false
+    for (i, line) in enumerate(lines)
+        hidden[i] && continue
+        if !in_comment && startswith(lstrip(line), "<!--")
+            in_comment = true
+        end
+        if in_comment
+            comment[i] = true
+            occursin("-->", line) && (in_comment = false)
+        end
+    end
+    hidden .|= comment
+    return MarkdownDocument(blocks, hidden, comment, headings)
 end
 
 """
@@ -737,34 +746,48 @@ value_line(value::AbstractString) = Regex(
 )
 
 """
+    uses_key_line(value::AbstractString) -> Regex
+
+Pattern of a line that gives the key `uses` the value `value` in a form other than a
+block line `uses: <value>`: in a flow mapping (`{uses: <value>, with: ...}`), under a
+quoted key, or after an anchor; the value may be followed by further keys. No capture.
+"""
+uses_key_line(value::AbstractString) = Regex(
+    "(?<![\\w-])[\"']?uses[\"']?\\s*:\\s*(?:&[\\w-]+\\s+)?([\"']?)" *
+    regex_escape(value) *
+    "\\1(?![\\w./@-])",
+)
+
+"""
     uses_occurrences(lines, value) -> Vector{Tuple{Int, Union{String, Nothing}}}
 
 Line number and comment of every line that gives the `uses` value `value`: in line
 order, every line matching [`uses_line`](@ref) and every other non-comment line matching
-[`value_line`](@ref) whose prefix before the match has a `uses:` key (in another YAML
-form such as a flow mapping, a quoted key or an anchor). When none of those match, falls
-back to every line matching `value_line(value)`, or `[(0, nothing)]` if none does.
+[`uses_key_line`](@ref) (its comment taken from the remainder of the line). When none of
+those match, falls back to every line matching [`value_line`](@ref), or `[(0, nothing)]`
+if none does.
 """
 function uses_occurrences(lines::AbstractVector{<:AbstractString}, value::AbstractString)
     uses_pattern = uses_line(value)
-    value_pattern = value_line(value)
-    other_uses = r"(?<![\w-])[\"']?uses[\"']?\s*:"
+    key_pattern = uses_key_line(value)
     occurrences = Tuple{Int, Union{String, Nothing}}[]
     for (i, line) in enumerate(lines)
         m = match(uses_pattern, line)
-        if m === nothing && !startswith(lstrip(line), '#')
-            candidate = match(value_pattern, line)
-            if candidate !== nothing &&
-               candidate.offset > 1 &&
-               occursin(other_uses, SubString(line, 1, prevind(line, candidate.offset)))
-                m = candidate
-            end
+        if m !== nothing
+            comment = last(m.captures)
+            push!(occurrences, (i, comment === nothing ? nothing : String(comment)))
+        elseif !startswith(lstrip(line), '#')
+            m_key = match(key_pattern, line)
+            m_key === nothing && continue
+            after = m_key.offset + ncodeunits(m_key.match)
+            tail = after <= ncodeunits(line) ? SubString(line, after) : ""
+            c = match(r"(?:^|\s)#\s*(.*?)\s*$", tail)
+            comment = c === nothing ? nothing : String(c.captures[1])
+            push!(occurrences, (i, comment))
         end
-        m === nothing && continue
-        comment = last(m.captures)
-        push!(occurrences, (i, comment === nothing ? nothing : String(comment)))
     end
     isempty(occurrences) || return occurrences
+    value_pattern = value_line(value)
     for (i, line) in enumerate(lines)
         m = match(value_pattern, line)
         m === nothing && continue
@@ -1312,7 +1335,9 @@ end
 
 Some job matrix lists Julia versions under a key of `version_keys` (as a matrix
 dimension or in `include`) and its jobs run every required one after `exclude` is applied
-and `include` entries are added, as GitHub expands it; every version of a matrix list, of
+and `include` entries are merged into the combinations whose original values they keep,
+later entries overwriting values added by earlier ones, and otherwise added as
+combinations of their own, as GitHub expands a matrix; every version of a matrix list, of
 its `include` entries and of a literal `with: version:` of `julia-actions/setup-julia` is
 an allowed name, not a number.
 """
@@ -1377,9 +1402,9 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
                     include_entries,
                 )
             lists_versions || continue
+            dim_keys = first.(dimensions)
             combinations = Dict{String, Any}[]
             if !isempty(dimensions)
-                dim_keys = first.(dimensions)
                 for values in Iterators.product(last.(dimensions)...)
                     push!(
                         combinations,
@@ -1396,19 +1421,29 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
                         all(k -> haskey(c, k) && isequal(c[k], e[k]), keys(e))
                 end
             end
-            effective = Any[]
-            for c in combinations
-                for key in settings.version_keys
-                    haskey(c, key) || continue
-                    any(isequal(c[key]), effective) || push!(effective, c[key])
-                end
-            end
+            # GitHub adds an include entry to every combination whose original values it
+            # leaves unchanged, overwriting values an earlier entry added, and makes it a
+            # combination of its own when it fits none
+            created = Dict{String, Any}[]
             for item in include_entries
                 item isa AbstractDict || continue
-                for key in settings.version_keys
-                    haskey(item, key) || continue
-                    any(isequal(item[key]), effective) || push!(effective, item[key])
+                entry = Dict{String, Any}(string(k) => v for (k, v) in item)
+                merged = false
+                for c in combinations
+                    fits =
+                        all(k -> !(k in dim_keys) || isequal(c[k], entry[k]), keys(entry))
+                    fits || continue
+                    merge!(c, entry)
+                    merged = true
                 end
+                merged || push!(created, entry)
+            end
+            effective = Any[]
+            for c in Iterators.flatten((combinations, created)),
+                key in settings.version_keys
+
+                haskey(c, key) || continue
+                any(isequal(c[key]), effective) || push!(effective, c[key])
             end
             push!(matrices, effective)
         end
@@ -1783,16 +1818,16 @@ function shields_escape(text::AbstractString)
 end
 
 """
-    url_encode(text) -> String
+    url_encode(text; keep = ('-', '.', '_', '~')) -> String
 
 `text` percent-encoded byte by byte (UTF-8), with upper-case hexadecimal digits; only
-`A-Z`, `a-z`, `0-9` and `-._~` are left as they are.
+ASCII letters and digits and the characters of `keep` are left as they are.
 """
-function url_encode(text::AbstractString)
+function url_encode(text::AbstractString; keep = ('-', '.', '_', '~'))
     io = IOBuffer()
     for byte in codeunits(String(text))
         c = Char(byte)
-        if byte < 0x80 && (isletter(c) || isdigit(c) || c in ('-', '.', '_', '~'))
+        if byte < 0x80 && (isletter(c) || isdigit(c) || c in keep)
             print(io, c)
         else
             print(io, @sprintf("%%%02X", byte))
@@ -1802,33 +1837,22 @@ function url_encode(text::AbstractString)
 end
 
 """
-    branch_escape(branch) -> String
+    path_escape(text) -> String
 
-`branch` percent-encoded for a URL path or query value, like [`url_encode`](@ref) but
-keeping `/`, so that `release/1.x` stays readable while `#`, `&`, `?`, `%`, spaces and
-parentheses cannot end the URL or the Markdown link.
+`text` percent-encoded for a URL path or query value by [`url_encode`](@ref), keeping
+`/`: a branch name such as `release/1.x` or a DOI stays readable, while `#`, `&`, `?`,
+`%`, spaces and parentheses can end neither the URL nor the Markdown link.
 """
-function branch_escape(branch::AbstractString)
-    io = IOBuffer()
-    for byte in codeunits(String(branch))
-        c = Char(byte)
-        if byte < 0x80 && (isletter(c) || isdigit(c) || c in ('-', '.', '_', '~', '/'))
-            print(io, c)
-        else
-            print(io, @sprintf("%%%02X", byte))
-        end
-    end
-    return String(take!(io))
-end
+path_escape(text::AbstractString) = url_encode(text; keep = ('-', '.', '_', '~', '/'))
 
 """
     readme_badges(text::AbstractString) -> Vector{Badge}
 
 The badge row of a README: the consecutive lines after the title (the first level-1 heading,
-ATX `#` or a setext heading underlined with `=`, as CommonMark reads it), past blank lines,
-code blocks and HTML comments, that consist only of badges `[![alt](image)](link)`
-separated by whitespace. The badges carry the kind `""`; the vector is empty when there is
-no title or no such line.
+ATX `#` or a setext heading underlined with `=`, as CommonMark reads it), past blank lines
+and HTML comments, that consist only of badges `[![alt](image)](link)` separated by
+whitespace. The badges carry the kind `""`; the vector is empty when there is no title or
+no such line.
 """
 readme_badges(text::AbstractString) = first(badge_row(text))
 
@@ -1845,11 +1869,12 @@ function badge_row(text::AbstractString)
     lines = text_lines(text)
     document = markdown_document(lines)
     hidden = document.hidden
+    comment = document.comment
     first_h1 = findfirst(h -> h.level == 1, document.headings)
     first_h1 === nothing && return (Badge[], String[])
     title = document.headings[first_h1].last
     at = title + 1
-    while at <= length(lines) && (isempty(strip(lines[at])) || hidden[at])
+    while at <= length(lines) && (isempty(strip(lines[at])) || comment[at])
         at += 1
     end
     row_start = at
@@ -1899,7 +1924,7 @@ function workflow_badge(
     path::AbstractString,
 )
     file = basename(path)
-    b = branch_escape(branch)
+    b = path_escape(branch)
     f = url_encode(file)
     return Badge(
         kind,
@@ -2026,7 +2051,7 @@ function expected_badges(repo::Repository, settings::Settings, options::Reposito
                 "coverage",
                 "Coverage",
                 "https://codecov.io/gh/$slug/branch/" *
-                "$(branch_escape(branch))/graph/badge.svg",
+                "$(path_escape(branch))/graph/badge.svg",
                 "https://codecov.io/gh/$slug",
             ),
         )
@@ -2088,7 +2113,7 @@ function expected_badges(repo::Repository, settings::Settings, options::Reposito
         "Project.toml" in repo.tracked ? "Project.toml" : nothing
     if project !== nothing
         raw = url_encode(
-            "https://raw.githubusercontent.com/$slug/$(branch_escape(branch))/$project",
+            "https://raw.githubusercontent.com/$slug/$(path_escape(branch))/$project",
         )
         push!(
             badges,
@@ -2103,8 +2128,9 @@ function expected_badges(repo::Repository, settings::Settings, options::Reposito
     end
     dois, arxiv = citation_identifiers(repo)
     for doi in dois
-        # a parenthesis would end the Markdown link the badge is written as
-        link = replace("https://doi.org/$doi", "(" => "%28", ")" => "%29")
+        # characters of a DOI that would end the Markdown link or change the URL are
+        # percent-encoded
+        link = "https://doi.org/" * path_escape(doi)
         if occursin(JOSS_DOI, doi)
             image = "https://joss.theoj.org/papers/$doi/status.svg"
             push!(badges, Badge("joss", "JOSS", image, link))

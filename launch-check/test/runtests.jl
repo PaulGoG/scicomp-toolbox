@@ -1489,6 +1489,26 @@ end
             "ci-matrix",
             matrix("        version: ['1']\n        include:\n          - version: 'min'"),
         )
+        # an include entry joins every combination whose original values it keeps; a
+        # later one overwrites what an earlier one added, so only '1' runs here
+        @test occursin(
+            "no matrix holds all of: min, 1",
+            detail(
+                "ci-matrix",
+                matrix(
+                    "        os: [ubuntu-latest]\n        include:\n" *
+                    "          - version: 'min'\n          - version: '1'",
+                ),
+            ),
+        )
+        @test passes(
+            "ci-matrix",
+            matrix(
+                "        os: [ubuntu-latest, macos-latest]\n        include:\n" *
+                "          - os: ubuntu-latest\n            version: 'min'\n" *
+                "          - os: macos-latest\n            version: '1'",
+            ),
+        )
 
         # compat of sibling packages and of environments
         sub = """
@@ -1527,6 +1547,16 @@ end
         @test fails("workflow-pins", flow)
         @test count("has no release comment", detail("workflow-pins", flow)) == 1
         @test passes("workflow-pins", two_jobs("      - run: echo actions/checkout@$sha"))
+        further = two_jobs("      - {uses: actions/checkout@$sha, with: {fetch-depth: 0}}")
+        @test count("has no release comment", detail("workflow-pins", further)) == 1
+        @test !occursin("CI.yml:0:", detail("workflow-pins", further))
+        commented = fixture(
+            ".github/workflows/CI.yml" =>
+                head *
+                "jobs:\n  b:\n    runs-on: ubuntu-latest\n    steps:\n" *
+                "      - {uses: actions/checkout@$sha, with: {fetch-depth: 0}} # v7.0.1\n",
+        )
+        @test passes("workflow-pins", commented)
 
         # Markdown headings and list fences
         bib = "```bibtex\n@software{pkg,\n  title = {Pkg}\n}\n```\n"
@@ -1555,6 +1585,29 @@ end
         @test fences("1.  outer\n    - inner\n\n    ```bibtex\n    @misc{a,}\n    ```\n") ==
               [(4, 6)]
         @test isempty(fences("``` ``x`` ```\n\n## After\n"))
+        @test fences("- ```julia\n  x = 1\n  ```\n") == [(1, 3)]
+        # a fence closes only as CommonMark closes it
+        blocks(text) = [(b.open, b.close, b.content) for b in code_blocks(text_lines(text))]
+        @test blocks("```markdown\n    ```\n") == [(1, 0, [2])]
+        @test blocks("```\nx\n") == [(1, 0, [2])]
+        @test blocks("```\nx\n```\n") == [(1, 3, [2])]
+        # indented code holds no heading and is hidden
+        indented = markdown_document(text_lines("# A\n\n    # not a heading\n"))
+        @test length(indented.headings) == 1 && indented.hidden[3]
+        # only the document's own headings: none inside a quote
+        @test length(readme_badges("> # Motto\n\n# Pkg.jl\n\n" * BADGE_ROW[2] * "\n")) == 1
+        @test cite("# Pkg.jl\n\n## How to cite\n\n> ## Note\n\n$bib").status == :ok
+        # a code block between the title and the row ends the search for the row
+        tree_first = "# Pkg.jl\n\n```\nPkg.jl/\n├── src/\n```\n\n" * BADGE_ROW[2] * "\n"
+        @test isempty(readme_badges(tree_first))
+        # an HTML comment inside an HTML block hides its badges
+        folded =
+            "# Pkg.jl\n\n" *
+            BADGE_ROW[1] *
+            "\n\n<details>\n<summary>x</summary>\n<!--\n" *
+            BADGE_ROW[2] *
+            "\n-->\n</details>\n"
+        @test isempty(last(badge_row(folded)))
         # no setext heading under a quote, an HTML block, a list item, a thematic break or
         # a link reference; a setext heading of two lines
         headings(text) = [
@@ -1613,6 +1666,22 @@ end
         @test fails("format", relinked)
         @test !("docs/make.jl" in relinked.tracked)
         @test fails("docs", relinked)
+        # a directory linked inside the repository, and a directory in place of a file
+        inner = git_repository()
+        mkpath(joinpath(inner, "real_docs"))
+        write(joinpath(inner, "real_docs", "make.jl"), "using Documenter\n")
+        rm(joinpath(inner, "docs"); recursive = true)
+        symlink(joinpath(inner, "real_docs"), joinpath(inner, "docs"))
+        rm(joinpath(inner, "CHANGELOG.md"))
+        mkdir(joinpath(inner, "CHANGELOG.md"))
+        inside = read_repository(inner)
+        @test !("docs/make.jl" in inside.tracked) && fails("docs", inside)
+        @test !("CHANGELOG.md" in inside.tracked) && fails("changelog", inside)
+        # a file that became a link after the repository was read is not read either
+        later = read_repository(git_repository())
+        rm(joinpath(later.root, "LICENSE"))
+        symlink(outside, joinpath(later.root, "LICENSE"))
+        @test "LICENSE" in later.tracked && read_tracked(later, "LICENSE") === nothing
         rm(joinpath(root, "CHANGELOG.md"))
         deleted = read_repository(root)
         @test !("CHANGELOG.md" in deleted.tracked)
@@ -1624,6 +1693,8 @@ end
         @test load_yaml("a: 1\n---\nb: 2\n") == (false, nothing)
         @test load_yaml("a: 1\na: 2\n") == (false, nothing)
         @test load_yaml("jobs:\n  x:\n    a: 1\n  x:\n    b: 2\n") == (false, nothing)
+        # a merge key that overrides a merged key counts as a repeated key (documented)
+        @test first(load_yaml("b: &b\n  a: 1\nd:\n  <<: *b\n  a: 2\n")) == false
         # YAML.jl logs a repeated key; the refusal is the verdict, without a log line
         @test (@test_logs load_yaml("a: 1\na: 2\n")) == (false, nothing)
         doubled = replace(
@@ -1640,10 +1711,10 @@ end
         @test shields_escape("Linux x86_64") == "Linux%20x86__64"
         @test shields_escape("CUDA (sm_80)") == "CUDA%20%28sm__80%29"
         @test shields_escape("a-b/c") == "a--b%2Fc"
-        @test branch_escape("main") == "main"
-        @test branch_escape("release/1.x") == "release/1.x"
-        @test branch_escape("release#1") == "release%231"
-        @test branch_escape("dev&test") == "dev%26test"
+        @test path_escape("main") == "main"
+        @test path_escape("release/1.x") == "release/1.x"
+        @test path_escape("release#1") == "release%231"
+        @test path_escape("dev&test") == "dev%26test"
         for (platform, branch) in [
             ("CUDA (sm_80)", "main"),
             ("GPU: 50% & more?", "main"),
@@ -1674,6 +1745,23 @@ end
               "https://github.com/user/Pkg.jl/actions/workflows/CI.yml?query=branch%3Adev%26test"
         @test image("coverage") ==
               "https://codecov.io/gh/user/Pkg.jl/branch/dev%26test/graph/badge.svg"
+        julia_image = only(
+            filter(
+                b -> b.kind == "julia",
+                expected_badges(fixture(; branch = "release#1"), SETTINGS, PLATFORM),
+            ),
+        ).image
+        @test julia_image ==
+              "https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com" *
+              "%2Fuser%2FPkg.jl%2Frelease%25231%2FProject.toml&query=%24.compat.julia&label=julia" *
+              "&logo=julia&color=9558b2"
+        hashed = fixture(
+            "CITATION.cff" =>
+                replace(CITATION, "10.5281/zenodo.1234567" => "10.1000/x#1"),
+        )
+        doi =
+            only(filter(b -> b.kind == "doi", expected_badges(hashed, SETTINGS, PLATFORM)))
+        @test doi.link == "https://doi.org/10.1000/x%231"
         nightly = fixture(
             ".github/workflows/Nightly.yml" => "name: Tests [nightly]\non: push\njobs: {}\n",
         )
