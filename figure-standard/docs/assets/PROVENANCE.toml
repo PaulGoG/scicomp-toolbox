@@ -46,12 +46,12 @@ height_px = 1507
 sha256 = "ebca09214fbf5b690b360292841518f5d05d24606eea8225dbbe1d73af86e002"
 width_px = 1600
 [render]
-commit = "b96a8c1aa7084e69586e3748d4b5d380742b330a"
+commit = "dc70cccc3aa23279e7328814dd87577a0b64f4c7"
 dirty = false
 julia = "1.13.4"
 px_per_unit = 1.3333333333333333
 seed = 20261127
-sources_sha256 = "2ce4309d53ab4ceaa3347cbf1bb8eb4ba3d05629d40a3272376536320bec1119"
+sources_sha256 = "1e370f2a1c12dc3309d702cb0581250e23c44a68bb4b48dd864daaa0f7947a97"
 
     [render.packages]
     AbstractFFTs = "1.5.0"
@@ -119,7 +119,7 @@ sources_sha256 = "2ce4309d53ab4ceaa3347cbf1bb8eb4ba3d05629d40a3272376536320bec11
     FastInterpolations = "0.4.20"
     FastInterpolationsChainRulesCoreExt = "0.4.20"
     FastInterpolationsColorVectorSpaceExt = "0.4.20"
-    FigureStandard = "0.1.0"
+    FigureStandard = "0.1.1"
     FileIO = "1.20.0"
     FilePaths = "0.9.0"
     FilePathsBase = "0.9.24"

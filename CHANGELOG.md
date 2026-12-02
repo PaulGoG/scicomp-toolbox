@@ -45,7 +45,6 @@ a change belongs to it.
   generated badge row, and `#`, `&`, `?` or `%` in a branch name or platform text gave
   malformed badge URLs; a `uses` value in a flow mapping followed by further keys went
   unjudged, or failed on line 0.
-
 - `FigureStandard` 0.1.1: linear tick labels repeated where ticks lay closer than the
   label tolerance (`8.00000001` three times for ticks 5×10⁻⁹ apart at 8); they now carry
   as many decimals as tell distinct ticks apart, and a very narrow logarithmic range
