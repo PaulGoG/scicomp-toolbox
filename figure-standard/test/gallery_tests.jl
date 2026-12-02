@@ -400,7 +400,8 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
         # drawn from the sources as they are: an image older than its code fails here,
         # and docs/render.jl is due
         @test render["sources_sha256"] == Gallery.drawing_digest()
-        @test haskey(render["packages"], "FigureStandard")
+        # the version drawn is the version of the package: a bump needs docs/render.jl
+        @test render["packages"]["FigureStandard"] == string(pkgversion(FigureStandard))
         @test haskey(render["packages"], "CairoMakie")
         # the page gives every image an alternative text
         @test length(collect(eachmatch(r"!\[[^\]]{20,}\]\(assets/", page))) == 7

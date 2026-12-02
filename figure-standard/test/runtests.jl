@@ -1086,6 +1086,9 @@ end
             positions, labels = log_ticks(1.0, high)
             @test allunique(positions)
             @test allunique(flat.(labels))
+            # each label states its tick to within a hundredth of the step
+            step = minimum(diff(positions))
+            @test all(abs.(parse.(Float64, labels) .- positions) .<= 0.01 * step)
         end
         @test_throws ArgumentError log_ticks(big"1e-400", big"1e-350")
         @test_throws ArgumentError log_ticks(1, big"1e400")
@@ -1172,6 +1175,27 @@ end
         @test axis_multiplier(0, big"1e-400") == 0
         # values within binary noise of each other are one tick and may share a label
         @test multiplier_format(0)([-1.0e-17, 0.0, 1.0]) == ["0", "0", "1"]
+        # review fs-ticks-fix: 1.0e-322 is stored as 20 × 2⁻¹⁰⁷⁴ = 9.8813129168e-323, a
+        # decade below the literal; the label states the stored value, mantissa above one
+        @test flat.(FigureStandard.linear_labels([1.0e-322], false)) ==
+              ["9.88131292×10^{−323}"]
+        # within the label tolerance below a decade the tick takes that decade, so no
+        # mantissa prints as 10: 99999.99999 is 10⁻¹⁰ below 10⁵, 99999.999 is 10⁻⁸ below
+        @test FigureStandard.decade_exponent(99999.99999) == 5
+        @test FigureStandard.decade_exponent(99999.999) == 4
+        @test flat.(FigureStandard.linear_labels([5.0e4, 99999.99999], false)) ==
+              ["0.5×10^{5}", "1.0×10^{5}"]
+        # ticks that share a label at nine decimals get more
+        @test multiplier_format(0)([1.0, 1.0000000001]) == ["1.0000000000", "1.0000000001"]
+        # around the smallest normal float: 10.0^-308 is subnormal, 10.0^-307 is not
+        @test multiplier_format(-308)([1.0e-308, 2.0e-308]) == ["1", "2"]
+        @test multiplier_format(-307)([1.0e-307, 2.0e-307]) == ["1", "2"]
+        @test multiplier_format(308)([1.0e308]) == ["1"]
+        @test_throws ArgumentError multiplier_format(309)
+        @test_throws ArgumentError multiplier_format(-325)
+        # the magnitude is taken after the conversion to Float64
+        @test axis_multiplier(typemin(Int), 0) == 18
+        @test axis_multiplier(typemin(Int) // 1, 0) == 18
         @test_throws ArgumentError multiplier_format(1)
 
         # as tick format of an axis
