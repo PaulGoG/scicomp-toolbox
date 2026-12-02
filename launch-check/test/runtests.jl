@@ -923,6 +923,42 @@ end
         @test links(
             "doi: 10.21105/joss.01234\nidentifiers:\n  - type: other\n    value: \"arXiv:2401.01234\"\n",
         ) == [arxiv("2401.01234")]
+        # a JOSS DOI wins over a DOI before it; of two JOSS DOIs or two arXiv numbers in
+        # one work, the first
+        joss_second = only(
+            papers(
+                "doi: 10.5281/zenodo.1\nidentifiers:\n  - type: doi\n    value: 10.21105/joss.01234\n",
+            ),
+        )
+        @test (joss_second.kind, joss_second.link) == ("joss", doi("10.21105/joss.01234"))
+        @test links(
+            "identifiers:\n  - type: doi\n    value: 10.21105/joss.01234\n  - type: doi\n    value: 10.21105/joss.05678\n",
+        ) == [doi("10.21105/joss.01234")]
+        @test links(
+            "identifiers:\n  - type: other\n    value: \"arXiv:2401.01234\"\n  - type: other\n    value: \"arXiv:2402.05678\"\n",
+        ) == [arxiv("2401.01234")]
+        # a JOSS DOI brought in by merging decides the badge of the merged work
+        merged = papers(
+            "doi: 10.5281/zenodo.1\n" * preferred(
+                "  doi: 10.5281/ZENODO.1\n  identifiers:\n    - type: doi\n      value: 10.21105/joss.01234\n",
+            ),
+        )
+        @test [(b.kind, b.link) for b in merged] == [("joss", doi("10.21105/joss.01234"))]
+        # values that are no string, empty or blank name nothing; references are not read
+        @test isempty(
+            papers(
+                "doi: 123\nidentifiers:\n  - type: doi\n    value: 2401\n  - type: other\n    value: 2401.01234\n",
+            ),
+        )
+        @test isempty(papers("doi: \"\"\n"))
+        @test isempty(papers("doi: \"  \"\nidentifiers:\n  - type: doi\n    value: \"\"\n"))
+        @test links("identifiers:\n  - type: doi\n    value: \" 10.1000/a \"\n") ==
+              [doi("10.1000/a")]
+        @test isempty(
+            papers(
+                "references:\n  - type: article\n    title: \"R\"\n    authors:\n      - name: X\n    doi: 10.1000/r\n",
+            ),
+        )
         # two DOIs, no arXiv number: the first, the doi key before the identifiers
         @test links(
             "doi: 10.1000/a\nidentifiers:\n  - type: doi\n    value: 10.1000/b\n",

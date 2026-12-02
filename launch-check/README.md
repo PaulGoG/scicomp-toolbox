@@ -120,7 +120,7 @@ The row follows the order below; a badge appears only when its condition holds.
 | Code style | `style = "blue"` or `style = "sciml"` in `.JuliaFormatter.toml` |
 | JuliaFormatter | a workflow `Format*.yml` |
 | Julia | a project file: `project_file` of `.launch-check.toml` or `--project-file`, else the root `Project.toml`; the badge reads its `compat.julia` from the default branch |
-| Paper | one per work of `CITATION.cff`, the top-level record and `preferred-citation`; a record that shares a DOI or an arXiv number with the top level is the same work. The badge is that of the work's arXiv number (an `identifiers` entry of type `other` written `arXiv:NNNN.NNNNN`, or a DOI `10.48550/arXiv.NNNN.NNNNN`), else of its DOI of the Journal of Open Source Software (`10.21105/joss.…`, the journal's status badge), else of its first DOI (`doi`, then the `identifiers` of type `doi`) |
+| Paper | one per work of `CITATION.cff`, the top-level record and `preferred-citation`; a record that shares a DOI or an arXiv number with the top level is the same work. The badge is that of the work's first arXiv number (an `identifiers` entry of type `other` written `arXiv:NNNN.NNNN` or `arXiv:NNNN.NNNNN`, or a DOI `10.48550/arXiv.…`; letter case free, a version suffix `vK` dropped), else of its first DOI of the Journal of Open Source Software (`10.21105/joss.…`, the journal's status badge), else of its first DOI (`doi`, then the `identifiers` of type `doi`; compared without regard to case). Blank values are passed over |
 | Platform | `platform` given, with `platform_logo` as the Simple Icons slug when set |
 
 Only the Blue and SciML styles have a badge; the default style and the others get none.

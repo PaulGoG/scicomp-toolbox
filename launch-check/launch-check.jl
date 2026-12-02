@@ -2004,14 +2004,17 @@ end
 The distinct DOIs and arXiv numbers of one CFF record, in the order of its `doi` key and
 then its `identifiers` list. An `identifiers` entry of type `doi` or a `doi` key that is
 a DOI of arXiv (`10.48550/arXiv.NNNN.NNNNN`) counts as the arXiv number; an entry of
-type `other` written `arXiv:NNNN.NNNNN` is an arXiv number. DOIs compare
-case-insensitively.
+type `other` written `arXiv:NNNN.NNNNN` is an arXiv number (four or five digits after
+the point, any letter case, a version suffix dropped). Values are stripped of surrounding
+whitespace and blank ones skipped. DOIs compare case-insensitively.
 """
 function citation_record(record::AbstractDict)
     dois = String[]
     arxiv = String[]
     function add_doi(value)
-        value isa AbstractString || return nothing
+        # a blank value would give a badge that links to doi.org itself
+        nonempty_string(value) || return nothing
+        value = strip(value)
         m = match(ARXIV_DOI, value)
         if m === nothing
             push_doi!(dois, value)
@@ -2026,7 +2029,8 @@ function citation_record(record::AbstractDict)
     for entry in (identifiers isa AbstractVector ? identifiers : Any[])
         entry isa AbstractDict || continue
         value = get(entry, "value", nothing)
-        value isa AbstractString || continue
+        nonempty_string(value) || continue
+        value = strip(value)
         kind = get(entry, "type", nothing)
         if kind == "doi"
             add_doi(value)
