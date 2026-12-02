@@ -120,12 +120,14 @@ The row follows the order below; a badge appears only when its condition holds.
 | Code style | `style = "blue"` or `style = "sciml"` in `.JuliaFormatter.toml` |
 | JuliaFormatter | a workflow `Format*.yml` |
 | Julia | a project file: `project_file` of `.launch-check.toml` or `--project-file`, else the root `Project.toml`; the badge reads its `compat.julia` from the default branch |
-| DOI | one per DOI of `CITATION.cff`: the top-level `doi`, the `identifiers` of type `doi`, `preferred-citation.doi`; a DOI of the Journal of Open Source Software (`10.21105/joss.…`) gets the status badge of the journal instead |
-| arXiv | one per `identifiers` entry of type `other` whose value is `arXiv:NNNN.NNNNN` |
+| Paper | one per work of `CITATION.cff`, the top-level record and `preferred-citation`; a record that shares a DOI or an arXiv number with the top level is the same work. The badge is that of the work's arXiv number (an `identifiers` entry of type `other` written `arXiv:NNNN.NNNNN`, or a DOI `10.48550/arXiv.NNNN.NNNNN`), else of its DOI of the Journal of Open Source Software (`10.21105/joss.…`, the journal's status badge), else of its first DOI (`doi`, then the `identifiers` of type `doi`) |
 | Platform | `platform` given, with `platform_logo` as the Simple Icons slug when set |
 
 Only the Blue and SciML styles have a badge; the default style and the others get none.
-A DOI and an arXiv number each get a badge, also when they belong to the same paper.
+A paper with both a DOI and an arXiv number gets the arXiv badge only. The identifiers of
+one CFF record are taken to name one work: list a paper in `preferred-citation`, with its
+DOI and arXiv number, to give it a badge of its own beside the DOI of the software at the
+top level.
 In the URL paths of the badges, branch names and DOIs keep ASCII letters, digits and
 `-._~/` and are percent-encoded otherwise; the text of a static shields.io badge (platform,
 DOI label) encodes `/` as well and writes `-` and `_` as `--` and `__`. No character of

@@ -105,9 +105,15 @@ authors:
   - family-names: Doe
     given-names: Jane
 doi: 10.5281/zenodo.1234567
-identifiers:
-  - type: other
-    value: "arXiv:2401.01234"
+preferred-citation:
+  type: article
+  title: "A paper on Pkg.jl"
+  authors:
+    - family-names: Doe
+      given-names: Jane
+  identifiers:
+    - type: other
+      value: "arXiv:2401.01234"
 """
 
 # the row of the badge table for the repository user/Pkg.jl on main: stable docs, CI,
@@ -870,6 +876,112 @@ end
         @test isempty(readme_badges("# T\n\n![figure](a.png)\n"))
     end
 
+    @testset "paper badges" begin
+        # expected values derived by hand from the rule of the README: one badge per work
+        # (top level, preferred-citation), merged when they share an identifier; arXiv
+        # number, else JOSS DOI, else first DOI
+        head = "cff-version: 1.2.0\nmessage: \"m\"\ntitle: \"Pkg.jl\"\nauthors:\n  - family-names: Doe\n    given-names: Jane\n"
+        papers(body) = filter(
+            b -> b.kind in ("doi", "joss", "arxiv"),
+            expected_badges(fixture("CITATION.cff" => head * body), SETTINGS, PLATFORM),
+        )
+        links(body) = [b.link for b in papers(body)]
+        doi(d) = "https://doi.org/" * d
+        arxiv(n) = "https://arxiv.org/abs/" * n
+        preferred(body) = "preferred-citation:\n  type: article\n  title: \"P\"\n" * body
+
+        # several DOIs and an arXiv number at the top level are one work: the arXiv badge;
+        # the preferred citation with a DOI alone is a second work
+        @test links(
+            "doi: 10.5281/zenodo.1234567\nidentifiers:\n  - type: doi\n    value: 10.5281/zenodo.1234567\n  - type: doi\n    value: 10.1000/x_y-z\n  - type: other\n    value: \"arxiv:2402.5678v3\"\n  - type: url\n    value: \"https://example.org\"\n" *
+            preferred("  doi: 10.1103/PhysRevD.1.1\n"),
+        ) == [arxiv("2402.5678"), doi("10.1103/PhysRevD.1.1")]
+        # a work with one DOI; label escaping of the static badge
+        only_doi = only(papers("doi: 10.1000/x_y-z\n"))
+        @test only_doi.kind == "doi"
+        @test only_doi.image ==
+              "https://img.shields.io/badge/DOI-10.1000%2Fx__y--z-blue?logo=doi"
+        # the same DOI in both records, case aside: one paper, its arXiv number shown
+        @test links(
+            "doi: 10.1103/PhysRevD.1.1\n" * preferred(
+                "  doi: 10.1103/physrevd.1.1\n  identifiers:\n    - type: other\n      value: \"arXiv:2401.01234\"\n",
+            ),
+        ) == [arxiv("2401.01234")]
+        # an arXiv DOI is an arXiv number, in identifiers and as the doi key
+        @test links(
+            "identifiers:\n  - type: doi\n    value: 10.48550/arXiv.2401.01234v2\n",
+        ) == [arxiv("2401.01234")]
+        @test only(papers("doi: 10.48550/ARXIV.2401.01234\n")).kind == "arxiv"
+        # records sharing an arXiv number merge although written differently
+        @test links(
+            "doi: 10.48550/arXiv.2401.01234\n" * preferred(
+                "  doi: 10.1103/PhysRevD.1.1\n  identifiers:\n    - type: other\n      value: \"arXiv:2401.01234v1\"\n",
+            ),
+        ) == [arxiv("2401.01234")]
+        # JOSS: the status badge, unless the work has an arXiv number
+        @test [b.kind for b in papers("doi: 10.21105/joss.01234\n")] == ["joss"]
+        @test links(
+            "doi: 10.21105/joss.01234\nidentifiers:\n  - type: other\n    value: \"arXiv:2401.01234\"\n",
+        ) == [arxiv("2401.01234")]
+        # two DOIs, no arXiv number: the first, the doi key before the identifiers
+        @test links(
+            "doi: 10.1000/a\nidentifiers:\n  - type: doi\n    value: 10.1000/b\n",
+        ) == [doi("10.1000/a")]
+        @test links(
+            "identifiers:\n  - type: doi\n    value: 10.1000/b\n  - type: doi\n    value: 10.1000/a\n",
+        ) == [doi("10.1000/b")]
+        # within a work, the first spelling of a DOI is kept
+        @test links(
+            "doi: 10.1000/A\nidentifiers:\n  - type: doi\n    value: 10.1000/a\n",
+        ) == [doi("10.1000/A")]
+        # records without identifiers name no work
+        @test isempty(papers(preferred("  journal: \"J\"\n")))
+        @test links(
+            preferred(
+                "  doi: 10.1000/a\n  identifiers:\n    - type: other\n      value: \"arXiv:2401.01234\"\n",
+            ),
+        ) == [arxiv("2401.01234")]
+        # malformed parts are passed over: a preferred citation that is no mapping,
+        # identifiers that are no list, entries that are no mapping, other identifiers
+        @test links("doi: 10.1000/a\npreferred-citation: \"see the paper\"\n") ==
+              [doi("10.1000/a")]
+        @test links(
+            "doi: 10.1000/a\nidentifiers:\n  type: other\n  value: \"arXiv:2401.01234\"\n",
+        ) == [doi("10.1000/a")]
+        @test links(
+            "identifiers:\n  - \"arXiv:2401.01234\"\n  - type: doi\n    value: 10.1000/a\n",
+        ) == [doi("10.1000/a")]
+        @test isempty(
+            papers(
+                "identifiers:\n  - type: url\n    value: \"https://arxiv.org/abs/2401.01234\"\n  - type: other\n    value: \"hep-th/9901001\"\n",
+            ),
+        )
+        # no file, or no mapping: no paper badge
+        @test isempty(
+            filter(
+                b -> b.kind in ("doi", "joss", "arxiv"),
+                expected_badges(fixture("CITATION.cff" => nothing), SETTINGS, PLATFORM),
+            ),
+        )
+        @test isempty(papers(""))
+        @test isempty(
+            filter(
+                b -> b.kind in ("doi", "joss", "arxiv"),
+                expected_badges(fixture("CITATION.cff" => "a: [\n"), SETTINGS, PLATFORM),
+            ),
+        )
+        @test isempty(
+            filter(
+                b -> b.kind in ("doi", "joss", "arxiv"),
+                expected_badges(
+                    fixture("CITATION.cff" => "- a\n- b\n"),
+                    SETTINGS,
+                    PLATFORM,
+                ),
+            ),
+        )
+    end
+
     @testset "expected badges" begin
         row(repo; options = PLATFORM) = expected_badges(repo, SETTINGS, options)
         badges = row(fixture())
@@ -936,33 +1048,6 @@ end
         )
         @test julia.image ==
               "https://img.shields.io/badge/dynamic/toml?url=https%3A%2F%2Fraw.githubusercontent.com%2Fuser%2FPkg.jl%2Fmain%2Ftest%2FProject.toml&query=%24.compat.julia&label=julia&logo=julia&color=9558b2"
-        # identifiers: every DOI once, an arXiv number without its version
-        cff =
-            CITATION *
-            "  - type: doi\n    value: 10.5281/zenodo.1234567\n  - type: doi\n    value: 10.1000/x_y-z\n  - type: other\n    value: \"arxiv:2402.5678v3\"\n  - type: url\n    value: \"https://example.org\"\npreferred-citation:\n  type: article\n  doi: 10.1103/PhysRevD.1.1\n"
-        papers =
-            filter(b -> b.kind in ("doi", "arxiv"), row(fixture("CITATION.cff" => cff)))
-        @test [b.link for b in papers] == [
-            "https://doi.org/10.5281/zenodo.1234567",
-            "https://doi.org/10.1000/x_y-z",
-            "https://doi.org/10.1103/PhysRevD.1.1",
-            "https://arxiv.org/abs/2401.01234",
-            "https://arxiv.org/abs/2402.5678",
-        ]
-        @test papers[2].image ==
-              "https://img.shields.io/badge/DOI-10.1000%2Fx__y--z-blue?logo=doi"
-        @test isempty(
-            filter(
-                b -> b.kind in ("doi", "arxiv"),
-                row(fixture("CITATION.cff" => nothing)),
-            ),
-        )
-        @test isempty(
-            filter(
-                b -> b.kind in ("doi", "arxiv"),
-                row(fixture("CITATION.cff" => "a: [\n")),
-            ),
-        )
         # another owner, repository and branch
         other = row(fixture(; slug = "org/Tool", branch = "trunk"); options = NO_OPTIONS)
         @test other[1].link == "https://org.github.io/Tool/stable/"

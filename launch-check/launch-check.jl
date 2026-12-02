@@ -60,6 +60,7 @@ const REMOTE_URL = r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$"
 const RELEASE_TAG = r"^v\d+\.\d+\.\d+$"
 const ARXIV_ID = r"^arXiv:(\d{4}\.\d{4,5})(?:v\d+)?$"i
 const JOSS_DOI = r"^10\.21105/joss\."i
+const ARXIV_DOI = r"^10\.48550/arXiv\.(\d{4}\.\d{4,5})(?:v\d+)?$"i
 const ACTION_NAMES = ("action.yml", "action.yaml")
 const SETUP_JULIA = "julia-actions/setup-julia@"
 const BADGE = r"\[!\[([^\]]*)\]\(([^)\s]+)\)\]\(([^)\s]+)\)"
@@ -1985,38 +1986,92 @@ function workflow_badge(
 end
 
 """
-    citation_identifiers(repo::Repository) -> Tuple{Vector{String}, Vector{String}}
+    push_doi!(dois::Vector{String}, doi::AbstractString) -> Vector{String}
 
-DOIs and arXiv identifiers of the tracked root `CITATION.cff`: the distinct DOIs of the
-top-level `doi`, of the `identifiers` of type `doi` and of `preferred-citation.doi`, in
-that order, and the arXiv numbers of the `identifiers` of type `other` written
-`arXiv:NNNN.NNNNN`. Both are empty when the file is absent or not a YAML mapping.
+Append `doi` to `dois` unless it equals an entry there case-insensitively; the first
+spelling stays.
 """
-function citation_identifiers(repo::Repository)
+function push_doi!(dois::Vector{String}, doi::AbstractString)
+    key = lowercase(doi)
+    any(known -> lowercase(known) == key, dois) || push!(dois, String(doi))
+    return dois
+end
+
+"""
+    citation_record(record::AbstractDict)
+        -> @NamedTuple{dois::Vector{String}, arxiv::Vector{String}}
+
+The distinct DOIs and arXiv numbers of one CFF record, in the order of its `doi` key and
+then its `identifiers` list. An `identifiers` entry of type `doi` or a `doi` key that is
+a DOI of arXiv (`10.48550/arXiv.NNNN.NNNNN`) counts as the arXiv number; an entry of
+type `other` written `arXiv:NNNN.NNNNN` is an arXiv number. DOIs compare
+case-insensitively.
+"""
+function citation_record(record::AbstractDict)
     dois = String[]
     arxiv = String[]
-    text = read_tracked(repo, "CITATION.cff")
-    text === nothing && return dois, arxiv
-    valid, document = load_yaml(text)
-    (valid && document isa AbstractDict) || return dois, arxiv
-    add_doi(value) = (value isa AbstractString && !(value in dois)) && push!(dois, value)
-    add_doi(get(document, "doi", nothing))
-    identifiers = get(document, "identifiers", nothing)
-    entries = identifiers isa AbstractVector ? identifiers : Any[]
-    for entry in entries
-        (entry isa AbstractDict && get(entry, "type", nothing) == "doi") &&
-            add_doi(get(entry, "value", nothing))
+    function add_doi(value)
+        value isa AbstractString || return nothing
+        m = match(ARXIV_DOI, value)
+        if m === nothing
+            push_doi!(dois, value)
+        else
+            id = String(m.captures[1])
+            id in arxiv || push!(arxiv, id)
+        end
+        return nothing
     end
-    preferred = get(document, "preferred-citation", nothing)
-    preferred isa AbstractDict && add_doi(get(preferred, "doi", nothing))
-    for entry in entries
-        (entry isa AbstractDict && get(entry, "type", nothing) == "other") || continue
+    add_doi(get(record, "doi", nothing))
+    identifiers = get(record, "identifiers", nothing)
+    for entry in (identifiers isa AbstractVector ? identifiers : Any[])
+        entry isa AbstractDict || continue
         value = get(entry, "value", nothing)
         value isa AbstractString || continue
-        m = match(ARXIV_ID, value)
-        m === nothing || push!(arxiv, String(m.captures[1]))
+        kind = get(entry, "type", nothing)
+        if kind == "doi"
+            add_doi(value)
+        elseif kind == "other"
+            m = match(ARXIV_ID, value)
+            m === nothing && continue
+            id = String(m.captures[1])
+            id in arxiv || push!(arxiv, id)
+        end
     end
-    return dois, arxiv
+    return (; dois, arxiv)
+end
+
+"""
+    citation_works(repo::Repository)
+        -> Vector{@NamedTuple{dois::Vector{String}, arxiv::Vector{String}}}
+
+The works named by the tracked root `CITATION.cff`, each with its distinct DOIs and arXiv
+numbers: the top-level record, then the `preferred-citation` mapping. Only the `doi` and
+`identifiers` keys of a record are read. A record without identifiers names no work. A
+`preferred-citation` that shares a DOI (case-insensitively) or an arXiv number with the
+top-level work is the same paper: its identifiers are appended to the top-level work. The
+result is empty when the file is absent, not valid YAML, or not a mapping.
+"""
+function citation_works(repo::Repository)
+    Work = @NamedTuple{dois::Vector{String}, arxiv::Vector{String}}
+    works = Work[]
+    text = read_tracked(repo, "CITATION.cff")
+    text === nothing && return works
+    valid, document = load_yaml(text)
+    (valid && document isa AbstractDict) || return works
+    top = citation_record(document)
+    preferred = get(document, "preferred-citation", nothing)
+    other = preferred isa AbstractDict ? citation_record(preferred) : top
+    names_work(work) = !(isempty(work.dois) && isempty(work.arxiv))
+    known = Set(lowercase.(top.dois))
+    shared =
+        any(doi -> lowercase(doi) in known, other.dois) || any(in(top.arxiv), other.arxiv)
+    if other !== top && shared
+        foreach(doi -> push_doi!(top.dois, doi), other.dois)
+        append!(top.arxiv, filter(!in(top.arxiv), other.arxiv))
+    end
+    names_work(top) && push!(works, top)
+    other !== top && !shared && names_work(other) && push!(works, other)
+    return works
 end
 
 """
@@ -2058,9 +2113,9 @@ end
 
 The README badge row the repository warrants, in order: stable docs (with `docs/make.jl`
 and a `vX.Y.Z` tag), CI, further user-facing workflows, coverage (Codecov upload), Aqua,
-JET, code style (Blue or SciML), formatter workflow, Julia compat, DOIs and arXiv
-preprints of `CITATION.cff`, platform. Throws an `ArgumentError` when the repository
-slug is unknown.
+JET, code style (Blue or SciML), formatter workflow, Julia compat, one badge per paper of
+`CITATION.cff` with its arXiv number first, platform. Throws an `ArgumentError` when the
+repository slug is unknown.
 """
 function expected_badges(repo::Repository, settings::Settings, options::RepositoryOptions)
     isempty(repo.slug) &&
@@ -2176,12 +2231,27 @@ function expected_badges(repo::Repository, settings::Settings, options::Reposito
             ),
         )
     end
-    dois, arxiv = citation_identifiers(repo)
-    for doi in dois
+    # one badge per paper: its arXiv number, else its JOSS DOI, else its first DOI
+    for work in citation_works(repo)
+        if !isempty(work.arxiv)
+            id = first(work.arxiv)
+            push!(
+                badges,
+                Badge(
+                    "arxiv",
+                    "arXiv",
+                    "https://img.shields.io/badge/arXiv-$id-b31b1b?logo=arxiv",
+                    "https://arxiv.org/abs/$id",
+                ),
+            )
+            continue
+        end
+        joss = findfirst(doi -> occursin(JOSS_DOI, doi), work.dois)
+        doi = work.dois[something(joss, 1)]
         # characters of a DOI that would end the Markdown link or change the URL are
         # percent-encoded
         link = "https://doi.org/" * path_escape(doi)
-        if occursin(JOSS_DOI, doi)
+        if joss !== nothing
             image = "https://joss.theoj.org/papers/$(path_escape(doi))/status.svg"
             push!(badges, Badge("joss", "JOSS", image, link))
         else
@@ -2189,17 +2259,6 @@ function expected_badges(repo::Repository, settings::Settings, options::Reposito
             image = "https://img.shields.io/badge/DOI-$label-blue?logo=doi"
             push!(badges, Badge("doi", "DOI", image, link))
         end
-    end
-    for id in arxiv
-        push!(
-            badges,
-            Badge(
-                "arxiv",
-                "arXiv",
-                "https://img.shields.io/badge/arXiv-$id-b31b1b?logo=arxiv",
-                "https://arxiv.org/abs/$id",
-            ),
-        )
     end
     if !isempty(options.platform)
         image =
