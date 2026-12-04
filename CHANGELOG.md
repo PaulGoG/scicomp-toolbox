@@ -8,13 +8,13 @@ a change belongs to it.
 
 ### Changed
 
-- CI: the test job may take 90 minutes, since a run from an empty depot compiles every
-  environment twice on the compat floor. A later run of the same ref and event cancels
-  the one in progress. The manifests each run resolved are kept for 30 days as a workflow
-  artifact. A manual run takes a prefix for its cache key, and a new prefix starts from
-  an empty depot.
+- CI: the test job may take 90 minutes, room for a run from an empty depot. A later run
+  of the same ref and event cancels the one in progress. The manifests the environments
+  were instantiated with are kept for 30 days as a workflow artifact (not those
+  `Pkg.test` resolves for a test environment, whose versions are in the log). A manual
+  run takes a prefix for its cache key, and a new prefix starts from an empty depot.
 - `test.jl` times the instantiation and the tests of a suite apart and prints Pkg's count
-  of the packages it precompiled.
+  of the packages it precompiled, or all of its output when one fails to precompile.
 - `test.jl` sets the bounds checking of every suite itself: `--check-bounds=yes` for
   `hardware-diagnostics`, whose kernels drop the checks with `@inbounds`, and `auto` for
   the others. Left to itself, `Pkg.test` forced `yes` on Julia 1.12, which compiled every
@@ -27,36 +27,62 @@ a change belongs to it.
   column) and `width_mm` (the canvas of any printed width) beside `wide = true`;
   `slide_size` gives the canvas of a 16:9 or 4:3 slide; `print_width` and
   `print_width_band` give the width a canvas is composed for and the range in which its
-  type stays within 8 to 12 pt. `save_figure` exports at the width of the canvas when
-  none is given, 130 mm for 900 units where it was 165 mm, and warns outside the band.
-  `PRINT_WIDTH_MM` is gone. `fit_legend!` sets a grouped legend that is wider than its
-  canvas as one row per group and wraps the entries of a plain one.
+  base text stays at 12 pt or less, its tick labels at 8 pt or more and their exponents at
+  5.5 pt or more, with the sizes read from the axes, colour bars and legends of the
+  figure. `save_figure` exports at the width of the canvas when none is given, 130 mm for
+  900 units where it was 165 mm, and warns outside the band. `PRINT_WIDTH_MM` is gone.
+  `fit_legend!` sets a grouped legend that is wider than its canvas as one row per group
+  and wraps the entries of a plain one, judged where the export will draw it.
 - `figure-standard`: the gallery exports every figure at the printed width of its
   canvas, so `[print].width_mm` is no longer a setting, and has an eighth figure, two
   panels side by side on one canvas with a shared axis and one legend. The README gives
-  the canvas and the inclusion width for the journal, thesis and slide classes measured.
+  the canvas and the width to export at for the journal, thesis and slide classes
+  measured.
 - `figure-audit`: sub- and superscripts of a PDF are judged against a floor of their
   own, `[typography].min_script_pt`, 5.5 pt by default, and no longer against
-  `min_font_pt`: a run is a script when it begins where a run at least a third larger
-  ends, on its line, or stands within the column of such a run in turned text. A figure
-  drawn to body-size type fails no more for its exponents alone.
+  `min_font_pt`. A run is a script by its place: it begins where a larger run ends, or
+  ends where it begins, on its line and off its baseline; in turned text it stands
+  beside the baseline of a larger run within its reach. Text set smaller on the baseline
+  of its neighbour stays lettering. A figure drawn to body-size type fails no more for
+  its exponents alone.
 - `figure-audit`: a new check, `numerals`, measures the lettering of a PNG and of a PDF
   without text, which `text_size` cannot read, as the printed height of the numerals
   Tesseract recognises in a render at the printed width; a median below
-  `[ocr].min_digit_mm` (1.6 mm, 7 pt in Computer Modern) warns. The check is skipped when
-  Tesseract is not installed and with `--no-ocr`. The tool now loads Cairo.
-- `RunProvenance` 0.1.1: with a `root` that lies in no repository, such as a workspace
-  that keeps data beside the repository, the commit is that of the repository that holds
-  the project; before, the record carried none. `inputs` takes one path as a string as
-  well as a collection of paths.
+  `[ocr].min_digit_mm` (1.6 mm, 7 pt in Computer Modern) warns, and the result names the
+  Tesseract version. The check is skipped when Tesseract is not installed and with
+  `--no-ocr`; `[ocr]` also sets the language data and the largest render. The tool now
+  loads Cairo.
+- `RunProvenance` 0.1.1: with a `root` that lies in no repository with a commit, such as
+  a workspace that keeps data beside the repository, the commit is that of the
+  repository below the root that holds the project file; before, the record carried
+  none. It is never that of a repository elsewhere. Scripts and project files below the
+  root that the commit does not hold are named in `untracked_sources`, also when they
+  lie outside the repository. `inputs` takes one path as a string as well as a
+  collection of paths.
+- `HardwareDiagnostics` 0.4.3: the sidecar records every package loaded in the session
+  with its version (`loaded_packages`), which names the GPU package and its dependencies
+  whatever environment they came from, the `versioninfo()` report of Julia, and the
+  SHA-256 of the manifest copy. A GPU package loaded at a version outside the supported
+  ones, as from a default environment that has moved on to KernelAbstractions 0.10, stops
+  the run with one line and status 2 where it ended in a `MethodError` of the device
+  probe.
+- `Convergence` 0.2.2: the three-grid CSV file carries the safety factor of its indices
+  in a last column, `safety_factor`, and the two CSV files of a run are named as a pair.
 
 ### Fixed
 
+- `Convergence`: the ratio GCI32 / (r21^p GCI21) of the three-grid report was presented
+  as a test of the asymptotic range. For a monotone series it equals |φ₁/φ₂| identically,
+  since the order comes from the same three levels, which fix the three unknowns of the
+  model and leave nothing to test it with. The report, the docstrings and the README say
+  so; the numbers are unchanged.
 - `FigureStandard`: tick values are read at nine significant digits, as printed
-  decimals, and the decade of a mantissa is decided on those digits: a largest tick such
-  as 9.99999999 × 10³⁵ no longer prints the mantissa 10. The ticks of a range a few units
-  in the last place wide keep distinct positions and labels, and up to 20 decimals tell
-  ticks apart, which separates any two values an axis without multiplier carries.
+  decimals, and the decade of the largest tick is the one its label reads: a largest
+  tick such as 9.99999999 × 10³⁵ no longer prints the mantissa 10. A label lies within a
+  tenth of the smallest tick distance of its tick, so ticks that agree in nine digits
+  get as many decimals as state them. The ticks of a range a few units in the last place
+  wide keep distinct positions and labels, and up to 20 decimals tell ticks apart, which
+  separates any two values an axis without multiplier carries.
 
 ## 2026-12-02
 
