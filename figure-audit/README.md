@@ -13,7 +13,7 @@ figure-audit/
 ├── activate.jl                  # environment activation
 ├── config.toml                  # column widths, typographic and raster limits; validated on load
 ├── figure-audit.jl              # entry point, readers and checks
-├── Project.toml                 # Poppler_jll; Cairo and Test serve the test suite only
+├── Project.toml                 # Poppler_jll and Cairo; Test serves the test suite only
 ├── README.md
 └── test/
     └── runtests.jl              # fixtures drawn with Cairo at test time; parsing, checks, report, CSV, CLI
@@ -46,9 +46,11 @@ on its own line. The exit status is 0 when no figure fails, 1 when one does, and
 invalid argument or configuration; under `--strict` a warning counts as a failure. A build
 can run the audit before LaTeX and stop on a non-zero status. The gate does not cover
 what the checks skip: the width of a PNG without a pHYs chunk or of an SVG without a
-size, text in SVG files and text drawn as outlines; a raster embedded in a PDF only
-warns. `--csv FILE` writes one row per check with the exported size and the scale
-factor, to `FILE#1`, `FILE#2`, ... when the file exists.
+size, and text in SVG files; a raster embedded in a PDF and numerals too small in a
+figure without readable text only warn. `--no-ocr` leaves the numerals of such figures
+unmeasured for the run, whatever `[ocr].enabled` says. `--csv FILE` writes one row per
+check with the exported size and the scale factor, to `FILE#1`, `FILE#2`, ... when the
+file exists.
 
 ## Checks
 
@@ -58,7 +60,8 @@ factor, to `FILE#1`, `FILE#2`, ... when the file exists.
 | `height` | PDF, PNG, SVG | height scaled to the target width at most `max_height_mm`; a PNG without physical size is taken at its pixel aspect ratio | fail; skip for an SVG without a size |
 | `pages` | PDF | one page | warn |
 | `fonts` | PDF | every font embedded and subset, none of Type 3 | fail when a font is not embedded; warn for Type 3 or an unsubset font, fail for the latter under `require_subset` (Type 3 fonts carry no subset tag and are exempt); info for live SVG text |
-| `text_size` | PDF | smallest text, scaled to the target width, at least `min_font_pt` | fail |
+| `text_size` | PDF | smallest lettering, scaled to the target width, at least `min_font_pt`; smallest sub- or superscript at least `min_script_pt` | fail |
+| `numerals` | PNG, PDF without text | median height of the numerals read by OCR at least `min_digit_mm` | warn; skip when Tesseract is not installed, when fewer than three numerals are read, or with `--no-ocr` |
 | `raster` | PNG, PDF, SVG | PNG: pixel width over the target width at least `min_dpi`; PDF: every embedded image at least `min_dpi` once printed, along its coarser axis | fail for a PNG; warn for a PDF, and for any image embedded in an SVG |
 | `vector` | PNG | no PDF or SVG of the same name in the directory | warn |
 | `colour` | PNG, PDF | information only: colour type and bit depth, colour spaces of embedded images | info |
@@ -76,20 +79,43 @@ target width is checked. An SVG gives its size in the `width` and `height` attri
 the root element, in pt, pc, px (0.75 pt), mm, cm or in. A missing one follows from the
 other and the aspect ratio of the viewBox; with neither, the viewBox is taken in px.
 
-Text sizes come from `pdftohtml -xml -zoom 3`, which lists every font size on a page scaled
-by the zoom. Dividing by the ratio of the reported page width to that of the MediaBox
-gives the size in points. The reported sizes are whole numbers, so a size is known to
-±0.17 pt and one that close to `min_font_pt` can fall on either side of it; the
-comparison uses the value rounded to 0.1 pt. The resolution of an image embedded in a PDF
-is the one `pdfimages -list` reports for the page, divided by the scale factor. An SVG produced by Cairo or Makie draws glyphs as outlines;
-only live `<text>` elements are counted, and their fonts depend on where the file is
-rendered.
+Text sizes come from `pdftohtml -xml -zoom 3`, which lists the text runs of the first
+page with their boxes and font sizes, scaled by the zoom. Dividing by the ratio of the
+reported page width to that of the MediaBox gives them in points. The reported sizes are
+whole numbers, so a size is known to ±0.17 pt and one that close to `min_font_pt` can
+fall on either side of it; the comparison uses the value rounded to 0.1 pt. The
+resolution of an image embedded in a PDF is the one `pdfimages -list` reports for the
+page, divided by the scale factor. An SVG produced by Cairo or Makie draws glyphs as
+outlines; only live `<text>` elements are counted, and their fonts depend on where the
+file is rendered.
+
+Sub- and superscripts are held to `min_script_pt` instead of `min_font_pt`, since
+publishers state a lower floor for them. A run is a script when it begins where a run at
+least a third larger ends, on its line, or, in text turned by a quarter, stands within
+the column of such a run. Digits that continue a script count with it, such as the `12`
+after the minus sign of `10⁻¹²`, which pdftohtml reports as a run of its own. A run is
+a script by its place beside a larger run, not by its size alone, so small lettering
+standing by itself is still judged against `min_font_pt`.
+
+A raster figure, or a PDF whose text was converted to outlines, gives `text_size`
+nothing to read; its numerals are measured by OCR instead. The figure is rendered at
+`render_dpi` at the printed width, Tesseract reads the render with `--psm 11`, and every
+word that reads as a number with a confidence of at least `min_confidence` contributes
+the height of its box. The median of these heights is compared with `min_digit_mm`.
+The height is that of the digits, 0.64 em in Computer Modern and about 0.70 to 0.73 em
+in Helvetica or DejaVu Sans, so the default of 1.6 mm corresponds to 7 pt in Computer
+Modern. Recognition has errors of its own, so a low median warns and does not fail.
+Tesseract is a system program (`dnf install tesseract` or `apt install tesseract-ocr`);
+without it the check is skipped.
 
 ## Configuration
 
 `config.toml` holds the column widths, the width tolerance and the largest printed height
-(`[columns]`), the smallest text size and whether unsubset fonts fail (`[typography]`),
-and the smallest raster resolution (`[raster]`). Absent keys take the shipped defaults;
+(`[columns]`), the smallest sizes of lettering and of sub- and superscripts and whether
+unsubset fonts fail (`[typography]`), the smallest raster resolution (`[raster]`), and
+the OCR measurement of figures without readable text: whether it runs, the Tesseract
+executable, the render resolution, the lowest word confidence and the smallest numeral
+height (`[ocr]`). Absent keys take the shipped defaults;
 unknown keys and out-of-range values are rejected with a message naming the key.
 
 ## Tests
@@ -107,9 +133,14 @@ The suite draws its fixtures with Cairo in `mktempdir()`, so none is committed: 
 double-column width with text at 9 and 7.5 pt, a narrower one, a tall two-page one, one
 without text and one with an embedded raster, a PNG with a pHYs chunk inserted at 300 dpi
 and a vector sibling, a PNG without physical size, an SVG, a PDF that references
-Helvetica without embedding it, and two broken files. Cairo and Test are in the
-environment for this reason only; the tool itself loads neither. The suite checks the
-settings validation, the PNG, SVG and PDF readers, every check on these fixtures, the
-file collection, the report, the CSV and the command line. The parsers of the `pdffonts`
-and `pdfimages` tables are tested on literal output, page boxes and rotation on PDF
-files written by hand.
+Helvetica without embedding it, and two broken files. Test is in the environment for
+this reason only; the tool itself loads Cairo to render PNG figures for OCR. The suite
+checks the settings validation, the PNG, SVG and PDF readers, every check on these
+fixtures, the file collection, the report, the CSV and the command line. The parsers of
+the `pdffonts` and `pdfimages` tables are tested on literal output, page boxes and
+rotation on PDF files written by hand. The reading of text runs is tested on literal
+`pdftohtml` output, the classification of scripts on runs set by hand at the limits of
+each rule and on labels drawn with an exponent, upright and turned. The OCR measurement
+runs through a stand-in for Tesseract that returns a fixed reading and records the size
+of the render it was given; where Tesseract is installed, numerals drawn at a known size
+are read with it and compared with the height of their ink.

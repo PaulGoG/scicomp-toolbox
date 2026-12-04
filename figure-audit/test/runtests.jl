@@ -8,7 +8,8 @@ include(joinpath(@__DIR__, "..", "figure-audit.jl"))
 
 const TOOL_DIR = normpath(joinpath(@__DIR__, ".."))
 const MM = 72 / 25.4
-const CHECK_ORDER = [:size, :height, :pages, :fonts, :text_size, :raster, :vector, :colour]
+const CHECK_ORDER =
+    [:size, :height, :pages, :fonts, :text_size, :numerals, :raster, :vector, :colour]
 const FIGURES = [
     "broken.pdf",
     "broken.png",
@@ -193,6 +194,55 @@ end
 status_of(report, check) = only(c.status for c in report.checks if c.check == check)
 detail_of(report, check) = only(c.detail for c in report.checks if c.check == check)
 
+"`settings` with the fields given replaced."
+function with_settings(settings::AuditSettings; changes...)
+    return AuditSettings(
+        (
+            get(changes, name, getfield(settings, name)) for
+            name in fieldnames(AuditSettings)
+        )...,
+    )
+end
+
+"""
+A stand-in for Tesseract in `dir`: an executable that records the pixel size of the PNG it
+is given and its arguments in `dir/calls.log`, writes `hocr` as its output and ends with
+`status`. It is started through the Julia that runs the tests.
+"""
+function tesseract_stub(dir::AbstractString, hocr::AbstractString; status::Integer = 0)
+    script = joinpath(dir, "stub.jl")
+    write(joinpath(dir, "canned.hocr"), hocr)
+    write(
+        script,
+        """
+        png, base = ARGS[1], ARGS[2]
+        bytes = read(png)
+        width = Int(ntoh(only(reinterpret(UInt32, bytes[17:20]))))
+        height = Int(ntoh(only(reinterpret(UInt32, bytes[21:24]))))
+        open(joinpath(@__DIR__, "calls.log"), "a") do io
+            println(io, width, " ", height, " ", join(ARGS[3:end], " "))
+        end
+        $(status) == 0 && cp(joinpath(@__DIR__, "canned.hocr"), base * ".hocr")
+        exit($(status))
+        """,
+    )
+    stub = joinpath(dir, "tesseract-stub")
+    julia = first(Base.julia_cmd().exec)
+    write(stub, "#!/bin/sh\nexec \"$julia\" --startup-file=no \"$script\" \"\$@\"\n")
+    chmod(stub, 0o755)
+    return stub
+end
+
+"One word element of hOCR as Tesseract writes it."
+hocr_word(
+    text,
+    x0,
+    y0,
+    x1,
+    y1,
+    confidence,
+) = "<span class='ocrx_word' id='w' title='bbox $x0 $y0 $x1 $y1; x_wconf $confidence'>$text</span>"
+
 @testset "figure-audit" begin
     @testset "Settings" begin
         shipped = load_settings(joinpath(TOOL_DIR, "config.toml"))
@@ -215,7 +265,24 @@ detail_of(report, check) = only(c.detail for c in report.checks if c.check == ch
             ("columns", "max_height_mm", 501),
             ("typography", "min_font_pt", 0),
             ("typography", "min_font_pt", 72.5),
+            ("typography", "min_script_pt", 0),
+            ("typography", "min_script_pt", 7.5),
+            ("typography", "min_script_pt", "5.5"),
             ("typography", "require_subset", "yes"),
+            ("ocr", "enabled", "yes"),
+            ("ocr", "enabled", 1),
+            ("ocr", "tesseract", ""),
+            ("ocr", "tesseract", 3),
+            ("ocr", "render_dpi", 149),
+            ("ocr", "render_dpi", 2401),
+            ("ocr", "render_dpi", 600.0),
+            ("ocr", "render_dpi", true),
+            ("ocr", "min_confidence", -1),
+            ("ocr", "min_confidence", 101),
+            ("ocr", "min_confidence", 80.5),
+            ("ocr", "min_digit_mm", 0),
+            ("ocr", "min_digit_mm", 25.1),
+            ("ocr", "min_digit_mm", "1.6"),
             ("raster", "min_dpi", 0),
             ("raster", "min_dpi", 10001),
             ("raster", "min_dpi", 300.0),
@@ -227,6 +294,40 @@ detail_of(report, check) = only(c.detail for c in report.checks if c.check == ch
             Dict("extra" => Dict()),
         )
         @test_throws "unknown key 'width' at [columns]" bad("columns", "width", 86.0)
+        @test_throws "unknown key 'language' at [ocr]" bad("ocr", "language", "eng")
+        @test (defaults.min_font_pt, defaults.min_script_pt) == (7.0, 5.5)
+        @test (
+            defaults.ocr_enabled,
+            defaults.tesseract,
+            defaults.ocr_render_dpi,
+            defaults.ocr_min_confidence,
+            defaults.min_digit_mm,
+        ) == (true, "tesseract", 600, 80, 1.6)
+        # the floor of the scripts may equal that of the lettering, and follows it down
+        # when only the lettering's is lowered
+        equal = validate_settings(
+            Dict("typography" => Dict("min_font_pt" => 6.0, "min_script_pt" => 6.0)),
+        )
+        @test (equal.min_font_pt, equal.min_script_pt) == (6.0, 6.0)
+        lowered = validate_settings(Dict("typography" => Dict("min_font_pt" => 5.0)))
+        @test (lowered.min_font_pt, lowered.min_script_pt) == (5.0, 5.0)
+        @test_throws "[typography].min_script_pt" validate_settings(
+            Dict("typography" => Dict("min_font_pt" => 5.0, "min_script_pt" => 5.5)),
+        )
+        ocr = validate_settings(
+            Dict(
+                "ocr" => Dict(
+                    "enabled" => false,
+                    "tesseract" => "/opt/bin/tesseract",
+                    "render_dpi" => 150,
+                    "min_confidence" => 0,
+                    "min_digit_mm" => 25,
+                ),
+            ),
+        )
+        @test (ocr.ocr_enabled, ocr.tesseract) == (false, "/opt/bin/tesseract")
+        @test (ocr.ocr_render_dpi, ocr.ocr_min_confidence, ocr.min_digit_mm) ==
+              (150, 0, 25.0)
         @test_throws "[raster] must be a table" validate_settings(Dict("raster" => 300))
         @test_throws ArgumentError load_settings(joinpath(TOOL_DIR, "missing.toml"))
     end
@@ -234,7 +335,12 @@ detail_of(report, check) = only(c.detail for c in report.checks if c.check == ch
     mktempdir() do dir
         build_fixtures(dir)
         fixture(name) = joinpath(dir, name)
-        settings = load_settings(joinpath(TOOL_DIR, "config.toml"))
+        # the fixtures without text are not read by an OCR program here: whether one is
+        # installed does not decide the suite, and the check has testsets of its own
+        settings = with_settings(
+            load_settings(joinpath(TOOL_DIR, "config.toml"));
+            ocr_enabled = false,
+        )
         audited(name, target_mm; with = settings) =
             audit_figure(fixture(name), with; target_mm)
 
@@ -296,8 +402,17 @@ detail_of(report, check) = only(c.detail for c in report.checks if c.check == ch
             @test !isempty(fonts) && all(f -> f.embedded && f.subset, fonts)
             helvetica = only(pdf_fonts(fixture("unembedded.pdf")))
             @test helvetica.name == "Helvetica" && !helvetica.embedded
-            sizes = sort(unique(pdf_text_sizes(fixture("double.pdf"), info.width_pt)))
+            runs = pdf_text_runs(fixture("double.pdf"), info.width_pt)
+            sizes = sort(unique(run.size for run in runs))
             @test length(sizes) == 2 && all(isapprox.(sizes, [7.5, 9.0]; atol = 0.4))
+            @test join((run.text for run in runs if run.size > 8), " ") ==
+                  "Frequency f [Hz]"
+            # the label was drawn with its baseline 60 pt below the top and 30 pt from
+            # the left edge of the page
+            first_run = first(run for run in runs if run.size > 8)
+            @test isapprox(first_run.left, 30; atol = 1)
+            @test first_run.top < 60 < first_run.top + first_run.height + 1
+            @test isempty(pdf_text_runs(fixture("notext.pdf"), 86MM))
             image = only(pdf_images(fixture("raster.pdf")))
             @test (image.width, image.height, image.colour) == (400, 300, "rgb")
             @test image.x_ppi ≈ 72 && image.y_ppi ≈ 72
@@ -390,7 +505,7 @@ detail_of(report, check) = only(c.detail for c in report.checks if c.check == ch
             @test lines[3] == "WARN  fig.png  vector: vector version available: fig.pdf"
             @test lines[4] == "3 figures: 1 failed, 1 with warnings, 1 passed"
             # failed checks come before warnings, whatever the order of the checks
-            strict_text = AuditSettings("double", 86.0, 178.0, 1.0, 300.0, 10.0, false, 300)
+            strict_text = with_settings(settings; max_height_mm = 300.0, min_font_pt = 10.0)
             io = IOBuffer()
             print_report(io, [audited("tall.pdf", 86; with = strict_text)])
             line = first(split(String(take!(io)), '\n'))
@@ -435,8 +550,14 @@ detail_of(report, check) = only(c.detail for c in report.checks if c.check == ch
             @test !main(["--width", "150", fixture("narrow.pdf")]; io = IOBuffer()).failed
             single = main(["--column", "single", fixture("single.svg")]; io = IOBuffer())
             @test !single.failed
-            @test !main([fixture("fig.png")]; io = IOBuffer()).failed
-            @test main(["--strict", fixture("fig.png")]; io = IOBuffer()).failed
+            @test !main(["--no-ocr", fixture("fig.png")]; io = IOBuffer()).failed
+            @test main(["--no-ocr", "--strict", fixture("fig.png")]; io = IOBuffer()).failed
+            unread = main(["--no-ocr", fixture("fig.png")]; io = IOBuffer())
+            @test status_of(only(unread.reports), :numerals) == :skip
+            @test detail_of(only(unread.reports), :numerals) == "OCR switched off"
+            io = IOBuffer()
+            main(["--help"]; io)
+            @test occursin("--no-ocr", String(take!(io)))
             mktempdir() do scratch
                 csv = joinpath(scratch, "audit.csv")
                 written = main(["--csv", csv, fixture("double.pdf")]; io = IOBuffer())
@@ -459,6 +580,374 @@ detail_of(report, check) = only(c.detail for c in report.checks if c.check == ch
                 io = IOBuffer(),
             )
             @test_throws "no figure given" main(String[]; io = IOBuffer())
+        end
+
+        @testset "Text runs" begin
+            # a tick label 10⁻¹² as pdftohtml reports it for a figure drawn by CairoMakie,
+            # on a page 1404 units wide at zoom 3, which is 468 pt: the label, its
+            # exponent in two runs, another tick label, a blank run and a run with markup
+            xml = """
+                <?xml version="1.0" encoding="UTF-8"?>
+                <pdf2xml producer="poppler" version="26.01.0">
+                <page number="1" position="absolute" top="0" left="0" height="1215" width="1404">
+                \t<fontspec id="2" size="34" family="A+NewCMMath" color="#000000"/>
+                \t<fontspec id="3" size="23" family="B+NewCMMath" color="#000000"/>
+                \t<fontspec color="#000000" family="A+NewCMMath" size="23" id="4"/>
+                <text top="735" left="67" width="34" height="34" font="2">10</text>
+                <text top="731" left="101" width="18" height="23" font="3">−</text>
+                <text font="4" height="23" width="23" left="118" top="731"><b>12</b></text>
+                <text top="1098" left="166" width="78" height="34" font="2">0.002</text>
+                <text top="1098" left="300" width="20" height="34" font="2"> </text>
+                <text top="1098" left="400" width="60" height="34" font="2">a &lt; <i>b</i> &amp; c</text>
+                </page>
+                </pdf2xml>
+                """
+            runs = parse_text_runs(xml, 468)
+            @test [run.text for run in runs] == ["10", "−", "12", "0.002", "a < b & c"]
+            # a third of the zoomed lengths: 67 / 3 = 22.333, 735 / 3 = 245, 34 / 3 = 11.333
+            first_run = runs[1]
+            @test first_run.left ≈ 22.3333 atol = 1.0e-4
+            @test first_run.top ≈ 245
+            @test first_run.width ≈ 11.3333 atol = 1.0e-4
+            @test first_run.height ≈ 11.3333 atol = 1.0e-4
+            @test first_run.size ≈ 11.3333 atol = 1.0e-4
+            @test runs[3].size ≈ 7.6667 atol = 1.0e-4
+            @test runs[3].left ≈ 39.3333 atol = 1.0e-4
+            @test script_flags(runs) == [false, true, true, false, false]
+            # on a page twice as wide in points everything is twice as large
+            @test parse_text_runs(xml, 936)[1].size ≈ 22.6667 atol = 1.0e-4
+
+            @test parse_text_runs("<pdf2xml></pdf2xml>", 468) == TextRun[]
+            @test parse_text_runs("", 468) == TextRun[]
+            page(attributes, body) = "<pdf2xml><page $attributes>$body</page></pdf2xml>"
+            spec = "<fontspec id=\"0\" size=\"30\" family=\"F\" color=\"#000000\"/>"
+            text = "<text top=\"10\" left=\"10\" width=\"30\" height=\"30\" font=\"0\">a</text>"
+            @test only(parse_text_runs(page("width=\"900\"", spec * text), 300)).size ≈ 10
+            # a blank page needs no width; a run does
+            @test isempty(parse_text_runs(page("number=\"1\"", spec), 300))
+            @test_throws UnreadableFigure parse_text_runs(
+                page("number=\"1\"", spec * text),
+                300,
+            )
+            @test_throws UnreadableFigure parse_text_runs(
+                page("width=\"0\"", spec * text),
+                300,
+            )
+            # a font without specification, a run without a place
+            @test_throws UnreadableFigure parse_text_runs(page("width=\"900\"", text), 300)
+            unplaced = "<text top=\"10\" width=\"30\" height=\"30\" font=\"0\">a</text>"
+            @test_throws UnreadableFigure parse_text_runs(
+                page("width=\"900\"", spec * unplaced),
+                300,
+            )
+            # only the first page is read
+            second = "<page width=\"900\">" * replace(text, ">a<" => ">b<") * "</page>"
+            two =
+                "<pdf2xml><page width=\"900\">" *
+                spec *
+                text *
+                "</page>" *
+                second *
+                "</pdf2xml>"
+            @test [run.text for run in parse_text_runs(two, 300)] == ["a"]
+        end
+
+        @testset "Which runs are scripts" begin
+            run(left, top, width, height, size) =
+                TextRun(left, top, width, height, size, "x")
+            # a base 6 wide and 10 high at the origin, at font size 10
+            base = run(0, 0, 6, 10, 10)
+            # a subscript begins where the base ends, lower on its line
+            @test script_flags([base, run(6, 5, 4, 7, 7)]) == [false, true]
+            # at most three quarters of the size of the base
+            @test script_flags([base, run(6, 5, 4, 7.5, 7.5)]) == [false, true]
+            @test script_flags([base, run(6, 5, 4, 7.6, 7.6)]) == [false, false]
+            # within 0.35 font sizes of the end of the base, 3.5 here, on either side
+            @test script_flags([base, run(9.4, 5, 4, 7, 7)]) == [false, true]
+            @test script_flags([base, run(9.7, 5, 4, 7, 7)]) == [false, false]
+            @test script_flags([base, run(2.6, 5, 4, 7, 7)]) == [false, true]
+            @test script_flags([base, run(2.3, 5, 4, 7, 7)]) == [false, false]
+            # on the line of the base: boxes that only touch do not share a line
+            @test script_flags([base, run(6, 10, 4, 7, 7)]) == [false, false]
+            @test script_flags([base, run(6, -7, 4, 7, 7)]) == [false, false]
+            @test script_flags([base, run(6, -6.9, 4, 7, 7)]) == [false, true]
+            # small text alone, or beside text of its own size, is lettering
+            @test script_flags([run(0, 0, 20, 7, 7)]) == [false]
+            @test script_flags([run(0, 0, 20, 7, 7), run(20, 0, 20, 7, 7)]) ==
+                  [false, false]
+            # the runs that continue a script count with it, one after the other
+            chain = [base, run(6, 5, 4, 7, 7), run(10, 5, 8, 7, 7), run(18, 5, 4, 7.5, 7.5)]
+            @test script_flags(chain) == [false, true, true, true]
+            # whatever their order in the file
+            @test script_flags(reverse(chain)) == [true, true, true, false]
+            # but not a run of another size, nor one further along the line
+            @test script_flags([base, run(6, 5, 4, 7, 7), run(10, 5, 8, 9, 9)]) ==
+                  [false, true, false]
+            @test script_flags([base, run(6, 5, 4, 7, 7), run(13, 5, 8, 7, 7)]) ==
+                  [false, true, false]
+            # turned text, which has no width: within the column of a larger turned run,
+            # left edges within one font size of it, top edges within two
+            turned(left, top, size) = TextRun(left, top, 0, size, size, "x")
+            big = turned(51, 411, 41)
+            @test script_flags([big, turned(33, 383, 24)]) == [false, true]
+            @test script_flags([big, turned(33, 411 - 82, 24)]) == [false, true]
+            @test script_flags([big, turned(33, 411 - 83, 24)]) == [false, false]
+            @test script_flags([big, turned(51 + 41, 383, 24)]) == [false, true]
+            @test script_flags([big, turned(51 + 42, 383, 24)]) == [false, false]
+            @test script_flags([big, turned(33, 383, 31)]) == [false, false]
+            # an upright base makes no script of a turned run, nor the reverse
+            @test script_flags([run(0, 0, 60, 41, 41), turned(60, 0, 24)]) == [false, false]
+            @test script_flags([turned(0, 0, 41), run(0, 0, 10, 24, 24)]) == [false, false]
+            @test script_flags(TextRun[]) == falses(0)
+        end
+
+        @testset "Scripts against their own floor" begin
+            mktempdir() do scratch
+                face(cr, pt) = begin
+                    select_font_face(
+                        cr,
+                        "serif",
+                        Cairo.FONT_SLANT_NORMAL,
+                        Cairo.FONT_WEIGHT_NORMAL,
+                    )
+                    set_font_size(cr, pt)
+                end
+                # a label 10⁻⁴: the exponent begins where the base ends, raised
+                function exponent_label(cr, x, y, base_pt, script_pt)
+                    face(cr, base_pt)
+                    advance = text_extents(cr, "10")[5]
+                    move_to(cr, x, y)
+                    show_text(cr, "10")
+                    face(cr, script_pt)
+                    move_to(cr, x + advance, y - 0.4 * base_pt)
+                    show_text(cr, "-4")
+                    return nothing
+                end
+                scripts = draw_pdf(joinpath(scratch, "scripts.pdf"), 178MM, 100MM) do cr
+                    show_label(cr, 9.0, 30, 60, "Frequency f [Hz]")
+                    exponent_label(cr, 30, 120, 9.0, 6.0)
+                    frame(cr, 178MM, 100MM)
+                end
+                audit(path, target_mm; with = settings) =
+                    audit_figure(path, with; target_mm = Float64(target_mm))
+                # at its own width: lettering 9 pt, the exponent 6 pt, above 7 pt and 5.5 pt
+                report = audit(scripts, 178)
+                @test status_of(report, :text_size) == :pass
+                @test detail_of(report, :text_size) ==
+                      "text 9.0 to 9.0 pt after scaling by 1.000; sub- and superscripts from 6.0 pt"
+                # printed 160 mm wide the exponent is 6 × 160 / 178 = 5.4 pt: below its floor
+                report = audit(scripts, 160)
+                @test status_of(report, :text_size) == :fail
+                @test detail_of(report, :text_size) ==
+                      "sub- and superscripts 5.4 pt after scaling by 0.899 (minimum 5.5 pt)"
+                # printed 130 mm wide the lettering is 9 × 130 / 178 = 6.6 pt, named first
+                report = audit(scripts, 130)
+                @test status_of(report, :text_size) == :fail
+                @test detail_of(report, :text_size) ==
+                      "smallest text 6.6 pt after scaling by 0.730 (minimum 7.0 pt)"
+                # the floor of the scripts is a setting
+                strict = with_settings(settings; min_script_pt = 6.5)
+                @test status_of(audit(scripts, 178; with = strict), :text_size) == :fail
+                lenient = with_settings(settings; min_script_pt = 5.0)
+                @test status_of(audit(scripts, 160; with = lenient), :text_size) == :pass
+
+                # text of 6 pt that is no script is lettering, and fails as before
+                small = draw_pdf(joinpath(scratch, "small.pdf"), 178MM, 100MM) do cr
+                    show_label(cr, 9.0, 30, 60, "Frequency f [Hz]")
+                    show_label(cr, 6.0, 30, 120, "Note in small type")
+                    show_label(cr, 6.0, 200, 60, "aside")
+                end
+                report = audit(small, 178)
+                @test status_of(report, :text_size) == :fail
+                @test detail_of(report, :text_size) ==
+                      "smallest text 6.0 pt after scaling by 1.000 (minimum 7.0 pt)"
+
+                # an axis label turned by a quarter, with a unit that carries an exponent
+                turned = draw_pdf(joinpath(scratch, "turned.pdf"), 178MM, 100MM) do cr
+                    show_label(cr, 9.0, 60, 60, "Time t [s]")
+                    Cairo.save(cr)
+                    translate(cr, 30, 200)
+                    rotate(cr, -π / 2)
+                    face(cr, 9.0)
+                    advance = text_extents(cr, "PSD [V")[5]
+                    move_to(cr, 0, 0)
+                    show_text(cr, "PSD [V")
+                    face(cr, 6.0)
+                    width = text_extents(cr, "2")[5]
+                    move_to(cr, advance, -0.4 * 9.0)
+                    show_text(cr, "2")
+                    face(cr, 9.0)
+                    move_to(cr, advance + width, 0)
+                    show_text(cr, "]")
+                    Cairo.restore(cr)
+                end
+                runs = read_figure(turned, Val(:pdf)).text_runs
+                flags = script_flags(runs)
+                @test [run.text for (run, flag) in zip(runs, flags) if flag] == ["2"]
+                report = audit(turned, 178)
+                @test status_of(report, :text_size) == :pass
+                @test endswith(
+                    detail_of(report, :text_size),
+                    "sub- and superscripts from 6.0 pt",
+                )
+            end
+        end
+
+        @testset "Numerals read by OCR" begin
+            hocr = """
+                <div class='ocr_page' title='image "render.png"; bbox 0 0 4205 2403; ppageno 0'>
+                 <span class='ocr_line' title="bbox 100 100 1200 160">
+                  $(hocr_word("0.25", 100, 100, 190, 147, 96))
+                  <span class="ocrx_word" title="bbox 300 100 380 148; x_wconf 91"><strong>12</strong></span>
+                  $(hocr_word("−3", 500, 101, 560, 147, 88))
+                  $(hocr_word("1,5", 700, 100, 780, 150, 80))
+                  $(hocr_word("Hz", 800, 100, 860, 160, 95))
+                  $(hocr_word("1e5", 900, 100, 990, 147, 95))
+                  $(hocr_word("7", 1000, 100, 1020, 147, 79))
+                  <span class='ocrx_word' title='bbox 1100 100 1120 147'>8</span>
+                 </span>
+                </div>
+                """
+            words = parse_hocr_words(hocr)
+            # the word without a confidence is left out
+            @test [word.text for word in words] == ["0.25", "12", "−3", "1,5", "Hz", "1e5", "7"]
+            second = words[2]
+            @test (second.x0, second.y0, second.x1, second.y1, second.confidence) ==
+                  (300, 100, 380, 148, 91)
+            @test isempty(parse_hocr_words("<html><body></body></html>"))
+            # the numerals with a confidence of 80 or more are 47, 48, 46 and 50 px high;
+            # at 600 dpi, 47 px are 47 / 600 × 25.4 = 1.98967 mm
+            heights = numeral_heights_mm(hocr, 600, 80)
+            @test heights ≈ [47, 48, 46, 50] ./ 600 .* 25.4
+            @test heights[1] ≈ 1.98967 atol = 1.0e-5
+            @test length(numeral_heights_mm(hocr, 600, 79)) == 5
+            @test length(numeral_heights_mm(hocr, 600, 92)) == 1
+            @test isempty(numeral_heights_mm(hocr, 600, 97))
+            @test numeral_heights_mm(hocr, 300, 80) ≈ 2 .* heights
+
+            mktempdir() do scratch
+                stub = tesseract_stub(mkpath(joinpath(scratch, "good")), hocr)
+                calls() = readlines(joinpath(scratch, "good", "calls.log"))
+                ocr = with_settings(settings; ocr_enabled = true, tesseract = stub)
+                numerals(name, target_mm; with = ocr) = begin
+                    report = audit_figure(fixture(name), with; target_mm = Float64(target_mm))
+                    (status_of(report, :numerals), detail_of(report, :numerals))
+                end
+                # a PNG 2100 × 1200 px printed 178 mm wide is read at 600 dpi: 4205 × 2403
+                # px. The median of 46, 47, 48 and 50 px is 47.5 px, 2.01 mm; the smallest
+                # 1.95 mm
+                @test numerals("fig.png", 178) == (
+                    :pass,
+                    "numerals 2.01 mm high, median of 4 read by OCR; smallest 1.95 mm",
+                )
+                @test calls() == ["4205 2403 --psm 11 -l eng hocr"]
+                # a PDF without text, 86 mm × 60 mm: 2031.5 px × 1417.3 px
+                @test first(numerals("notext.pdf", 86)) == :pass
+                width, height = parse.(Int, split(last(calls()))[1:2])
+                @test abs(width - 2031.5) <= 1 && abs(height - 1417.3) <= 1
+                # printed at half the width, half the pixels
+                numerals("notext.pdf", 43)
+                width, height = parse.(Int, split(last(calls()))[1:2])
+                @test abs(width - 1015.7) <= 1 && abs(height - 708.7) <= 1
+                # a median below the floor warns, and the figure does not fail for it
+                strict = with_settings(ocr; min_digit_mm = 2.02)
+                @test numerals("notext.pdf", 86; with = strict) == (
+                    :warn,
+                    "numerals 2.01 mm high, median of 4 read by OCR (minimum 2.02 mm); smallest 1.95 mm",
+                )
+                report = audit_figure(fixture("notext.pdf"), strict; target_mm = 86.0)
+                @test worst_status(report) == :warn
+                # at the floor itself it passes: compared at the two decimals reported
+                at_floor = with_settings(ocr; min_digit_mm = 2.01)
+                @test first(numerals("notext.pdf", 86; with = at_floor)) == :pass
+                # the same boxes in a render at 300 dpi are twice as high in print
+                coarse = with_settings(ocr; ocr_render_dpi = 300)
+                @test numerals("fig.png", 178; with = coarse) == (
+                    :pass,
+                    "numerals 4.02 mm high, median of 4 read by OCR; smallest 3.89 mm",
+                )
+                @test last(calls()) == "2102 1201 --psm 11 -l eng hocr"
+                # two numerals with a confidence of 90 or more are too few
+                picky = with_settings(ocr; ocr_min_confidence = 90)
+                @test numerals("fig.png", 178; with = picky) ==
+                      (:skip, "fewer than three numerals read")
+                # a render beyond 200 megapixels is not made: 400 mm at 2400 dpi
+                huge = with_settings(ocr; ocr_render_dpi = 2400)
+                count = length(calls())
+                @test numerals("fig.png", 400; with = huge) ==
+                      (:skip, "render of 37795 × 21597 px too large for OCR")
+                @test length(calls()) == count
+                # text that the file holds is not read by OCR, nor is an SVG
+                @test numerals("double.pdf", 178) ==
+                      (:skip, "text sizes are read from the file")
+                @test numerals("single.svg", 86) == (:skip, "not read from SVG")
+                @test length(calls()) == count
+                # a program that fails, one that is not there, and the check switched off
+                failing = tesseract_stub(mkpath(joinpath(scratch, "bad")), hocr; status = 1)
+                @test numerals(
+                    "fig.png",
+                    178;
+                    with = with_settings(ocr; tesseract = failing),
+                ) == (:skip, "tesseract failed; numerals not measured")
+                absent = joinpath(scratch, "no-such-program")
+                @test numerals(
+                    "fig.png",
+                    178;
+                    with = with_settings(ocr; tesseract = absent),
+                ) == (:skip, "tesseract not found; numerals not measured")
+                @test numerals(
+                    "fig.png",
+                    178;
+                    with = with_settings(ocr; ocr_enabled = false),
+                ) == (:skip, "OCR switched off")
+                # nothing is left beside the figures
+                @test sort(readdir(dir)) == sort(vcat(FIGURES, ["nested", "notes.txt"]))
+            end
+
+            # with Tesseract itself, where it is installed: numerals drawn at a known size
+            if Sys.which("tesseract") === nothing
+                @info "Tesseract is not installed: the reading of drawn numerals is not tested"
+            else
+                mktempdir() do scratch
+                    surface = CairoRGBSurface(1500, 600)
+                    cr = CairoContext(surface)
+                    set_source_rgb(cr, 1, 1, 1)
+                    paint(cr)
+                    set_source_rgb(cr, 0, 0, 0)
+                    select_font_face(
+                        cr,
+                        "sans",
+                        Cairo.FONT_SLANT_NORMAL,
+                        Cairo.FONT_WEIGHT_NORMAL,
+                    )
+                    set_font_size(cr, 60)
+                    # height of the ink of the digits [px], from the metrics of the font
+                    ink = text_extents(cr, "0123456789")[4]
+                    for (i, numeral) in enumerate(("1205", "3478", "6902", "5731"))
+                        move_to(cr, 150 + 700 * ((i - 1) % 2), 200 + 250 * ((i - 1) ÷ 2))
+                        show_text(cr, numeral)
+                    end
+                    path = joinpath(scratch, "numerals.png")
+                    write_to_png(surface, path)
+                    # 1500 px printed 127 mm wide are 300 dpi
+                    live = with_settings(settings; ocr_enabled = true)
+                    report = audit_figure(path, live; target_mm = 127.0)
+                    detail = detail_of(report, :numerals)
+                    m = match(
+                        r"^numerals ([0-9.]+) mm high, median of (\d+) read by OCR",
+                        detail,
+                    )
+                    @test m !== nothing
+                    if m !== nothing
+                        @test parse(Int, m.captures[2]) >= 3
+                        @test isapprox(
+                            parse(Float64, m.captures[1]),
+                            ink / 1500 * 127;
+                            rtol = 0.08,
+                        )
+                    end
+                end
+            end
         end
 
         @testset "Review fixes" begin
@@ -542,7 +1031,11 @@ detail_of(report, check) = only(c.detail for c in report.checks if c.check == ch
                     figure = read_figure(path, Val(:pdf))
                     @test isapprox(figure.width_mm, width_pt * 25.4 / 72; atol = 0.01)
                     @test isapprox(figure.height_mm, height_pt * 25.4 / 72; atol = 0.01)
-                    @test isapprox(only(figure.text_sizes), 10.0; atol = 0.2)
+                    @test isapprox(
+                        only(run.size for run in figure.text_runs),
+                        10.0;
+                        atol = 0.2,
+                    )
                 end
             end
 
@@ -562,9 +1055,8 @@ detail_of(report, check) = only(c.detail for c in report.checks if c.check == ch
                 @test isapprox(figure_height_mm(figure), 1500 / 5906 * 1000; atol = 0.01)
                 tall_png = joinpath(scratch, "tall.png")
                 write_to_png(CairoRGBSurface(400, 1200), tall_png)
-                defaults = validate_settings(Dict{String, Any}())
                 # printed height 258 mm against 230 mm
-                tall = audit_figure(tall_png, defaults; target_mm = 86)
+                tall = audit_figure(tall_png, settings; target_mm = 86)
                 @test status_of(tall, :height) == :fail
             end
 
@@ -579,8 +1071,9 @@ detail_of(report, check) = only(c.detail for c in report.checks if c.check == ch
                   60 * 72 / 25.4
 
             subset = validate_settings(Dict("typography" => Dict("require_subset" => true)))
+            label = TextRun(30.0, 50.0, 40.0, 9.0, 9.0, "Label")
             font_figure(font) =
-                PdfFigure("fonts.pdf", 1, 178.0, 100.0, "", [font], [9.0], PdfImage[])
+                PdfFigure("fonts.pdf", 1, 178.0, 100.0, "", [font], [label], PdfImage[])
             type3 = font_figure(PdfFont("[none]", "Type 3", "Custom", true, false))
             @test check_fonts(type3, subset, 178.0).status == :warn
             arial = font_figure(PdfFont("Arial", "TrueType", "WinAnsi", true, false))

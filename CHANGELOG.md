@@ -15,6 +15,16 @@ a change belongs to it.
   an empty depot.
 - `test.jl` times the instantiation and the tests of a suite apart and prints Pkg's count
   of the packages it precompiled.
+- `figure-audit`: sub- and superscripts of a PDF are judged against a floor of their
+  own, `[typography].min_script_pt`, 5.5 pt by default, and no longer against
+  `min_font_pt`: a run is a script when it begins where a run at least a third larger
+  ends, on its line, or stands within the column of such a run in turned text. A figure
+  drawn to body-size type fails no more for its exponents alone.
+- `figure-audit`: a new check, `numerals`, measures the lettering of a PNG and of a PDF
+  without text, which `text_size` cannot read, as the printed height of the numerals
+  Tesseract recognises in a render at the printed width; a median below
+  `[ocr].min_digit_mm` (1.6 mm, 7 pt in Computer Modern) warns. The check is skipped when
+  Tesseract is not installed and with `--no-ocr`. The tool now loads Cairo.
 - `RunProvenance` 0.1.1: with a `root` that lies in no repository, such as a workspace
   that keeps data beside the repository, the commit is that of the repository that holds
   the project; before, the record carried none. `inputs` takes one path as a string as

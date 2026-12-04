@@ -8,8 +8,16 @@ tolerance_mm = 1.0  # largest deviation of the exported width from the target [m
 max_height_mm = 230.0  # largest printed height [mm]; in (0, 500]
 
 [typography]
-min_font_pt = 7.0  # smallest text size at the printed size [pt]; in (0, 72]
+min_font_pt = 7.0  # smallest lettering at the printed size [pt]; in (0, 72]
+min_script_pt = 5.5  # smallest sub- and superscripts at the printed size [pt]; in (0, min_font_pt]
 require_subset = false  # whether a font embedded without subsetting fails rather than warns; true | false
 
 [raster]
 min_dpi = 300  # smallest resolution of raster content at the printed size [dpi]; integer in [1, 10000]
+
+[ocr]
+enabled = true  # whether figures without readable text are measured by OCR; true | false
+tesseract = "tesseract"  # executable of Tesseract OCR; the check is skipped when it is not found
+render_dpi = 600  # resolution of the render that is read, at the printed width [dpi]; integer in [150, 2400]
+min_confidence = 80  # lowest word confidence of a numeral that counts [%]; integer in [0, 100]
+min_digit_mm = 1.6  # smallest median height of the numerals at the printed size [mm]; in (0, 25]

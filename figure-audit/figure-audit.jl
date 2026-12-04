@@ -5,12 +5,13 @@
 # status is non-zero when a figure fails, so the tool can gate a manuscript build.
 #
 #   julia run.jl figure-audit PATH ... [--column single|double | --width MM] [--strict]
-#                                      [--verbose] [--csv FILE] [--config PATH]
+#                                      [--verbose] [--no-ocr] [--csv FILE] [--config PATH]
 
 using Pkg
 Pkg.activate(@__DIR__; io = devnull)
 Pkg.instantiate(; io = devnull)
 
+using Cairo: Cairo
 using Poppler_jll: Poppler_jll
 using Printf: @sprintf
 using TOML: TOML
@@ -23,12 +24,17 @@ const FIGURE_EXTENSIONS = (".pdf", ".png", ".svg")
 
 """
     AuditSettings(default_column, single_mm, double_mm, tolerance_mm, max_height_mm,
-                  min_font_pt, require_subset, min_dpi)
+                  min_font_pt, min_script_pt, require_subset, min_dpi, ocr_enabled,
+                  tesseract, ocr_render_dpi, ocr_min_confidence, min_digit_mm)
 
 Validated configuration: the column whose width is the target by default (`"single"` or
 `"double"`), the two column widths, the tolerance on the exported width and the largest
-printed height [mm]; the smallest printed text size [pt] and whether a font embedded
-without subsetting fails; the smallest raster resolution at the printed size [dpi].
+printed height [mm]; the smallest printed size of lettering and of sub- and superscripts
+[pt] and whether a font embedded without subsetting fails; the smallest raster
+resolution at the printed size [dpi]; whether figures without readable text are measured
+by OCR, the Tesseract executable, the resolution of the render it reads [dpi], the
+lowest word confidence of a numeral that counts [%] and the smallest median height of
+the numerals at the printed size [mm].
 """
 struct AuditSettings
     default_column::String
@@ -37,8 +43,14 @@ struct AuditSettings
     tolerance_mm::Float64
     max_height_mm::Float64
     min_font_pt::Float64
+    min_script_pt::Float64
     require_subset::Bool
     min_dpi::Int
+    ocr_enabled::Bool
+    tesseract::String
+    ocr_render_dpi::Int
+    ocr_min_confidence::Int
+    min_digit_mm::Float64
 end
 
 function reject_unknown_keys(table::AbstractDict, known, context::AbstractString)
@@ -78,24 +90,57 @@ function bounded_real(
 end
 
 """
+    bounded_integer(table, key, default, context, bounds, valid) -> Int
+
+Value of `key` in `table` (`default` when absent) as an `Int`. `Bool` and non-integer
+numbers are not accepted; `valid` tests the bounds and `bounds` states them in the error
+message.
+"""
+function bounded_integer(
+    table::AbstractDict,
+    key::AbstractString,
+    default::Int,
+    context::AbstractString,
+    bounds::AbstractString,
+    valid::Function,
+)
+    value = get(table, key, default)
+    (value isa Integer && !(value isa Bool) && valid(value)) ||
+        throw(ArgumentError("$context.$key must be an integer $bounds, got $(repr(value))"))
+    return Int(value)
+end
+
+"""
     validate_settings(raw::AbstractDict) -> AuditSettings
 
-Enforce the schema of the configuration tables `[columns]`, `[typography]` and
-`[raster]`; absent keys take the defaults of the shipped `config.toml`. Fails with an
-`ArgumentError` naming the offending key.
+Enforce the schema of the configuration tables `[columns]`, `[typography]`, `[raster]`
+and `[ocr]`; absent keys take the defaults of the shipped `config.toml`. Besides the
+column, typography and raster limits this yields `min_script_pt`, at most `min_font_pt`,
+and the OCR fields `ocr_enabled`, `tesseract`, `ocr_render_dpi`, `ocr_min_confidence` and
+`min_digit_mm`. Fails with an `ArgumentError` naming the offending key.
 """
 function validate_settings(raw::AbstractDict)
-    reject_unknown_keys(raw, ("columns", "typography", "raster"), "top level")
+    reject_unknown_keys(raw, ("columns", "typography", "raster", "ocr"), "top level")
     columns = section(raw, "columns")
     typography = section(raw, "typography")
     raster = section(raw, "raster")
+    ocr = section(raw, "ocr")
     reject_unknown_keys(
         columns,
         ("default", "single_mm", "double_mm", "tolerance_mm", "max_height_mm"),
         "[columns]",
     )
-    reject_unknown_keys(typography, ("min_font_pt", "require_subset"), "[typography]")
+    reject_unknown_keys(
+        typography,
+        ("min_font_pt", "min_script_pt", "require_subset"),
+        "[typography]",
+    )
     reject_unknown_keys(raster, ("min_dpi",), "[raster]")
+    reject_unknown_keys(
+        ocr,
+        ("enabled", "tesseract", "render_dpi", "min_confidence", "min_digit_mm"),
+        "[ocr]",
+    )
 
     default_column = get(columns, "default", "double")
     default_column in COLUMNS || throw(
@@ -117,6 +162,15 @@ function validate_settings(raw::AbstractDict)
         "in (0, 72]",
         x -> 0 < x <= 72,
     )
+    # without a value of its own the floor of the scripts is never above the lettering's
+    min_script_pt = bounded_real(
+        typography,
+        "min_script_pt",
+        min(5.5, min_font_pt),
+        "[typography]",
+        "in (0, min_font_pt] = (0, $min_font_pt]",
+        x -> 0 < x <= min_font_pt,
+    )
     require_subset = get(typography, "require_subset", false)
     require_subset isa Bool || throw(
         ArgumentError(
@@ -129,6 +183,31 @@ function validate_settings(raw::AbstractDict)
             "[raster].min_dpi must be an integer in [1, 10000], got $(repr(min_dpi))",
         ),
     )
+    ocr_enabled = get(ocr, "enabled", true)
+    ocr_enabled isa Bool ||
+        throw(ArgumentError("[ocr].enabled must be a boolean, got $(repr(ocr_enabled))"))
+    tesseract = get(ocr, "tesseract", "tesseract")
+    (tesseract isa AbstractString && !isempty(tesseract)) || throw(
+        ArgumentError("[ocr].tesseract must be a non-empty string, got $(repr(tesseract))"),
+    )
+    ocr_render_dpi = bounded_integer(
+        ocr,
+        "render_dpi",
+        600,
+        "[ocr]",
+        "in [150, 2400]",
+        x -> 150 <= x <= 2400,
+    )
+    ocr_min_confidence = bounded_integer(
+        ocr,
+        "min_confidence",
+        80,
+        "[ocr]",
+        "in [0, 100]",
+        x -> 0 <= x <= 100,
+    )
+    min_digit_mm =
+        bounded_real(ocr, "min_digit_mm", 1.6, "[ocr]", "in (0, 25]", x -> 0 < x <= 25)
     return AuditSettings(
         String(default_column),
         single_mm,
@@ -136,8 +215,14 @@ function validate_settings(raw::AbstractDict)
         tolerance_mm,
         max_height_mm,
         min_font_pt,
+        min_script_pt,
         require_subset,
         Int(min_dpi),
+        ocr_enabled,
+        String(tesseract),
+        ocr_render_dpi,
+        ocr_min_confidence,
+        min_digit_mm,
     )
 end
 
@@ -228,6 +313,23 @@ struct PdfImage
     bits::Int
     x_ppi::Float64
     y_ppi::Float64
+end
+
+"""
+    TextRun(left, top, width, height, size, text)
+
+One text run of `pdftohtml -xml`, scaled to points: the left and top edges of its box
+measured from the left and top edges of the page, its width (0 for text turned by a
+quarter, as pdftohtml reports it) and height, its font size, and its text with tags
+removed and entities decoded.
+"""
+struct TextRun
+    left::Float64     # of the run's box, from the left edge of the page [pt]
+    top::Float64      # of the run's box, from the top edge of the page [pt]
+    width::Float64    # [pt]; 0 for text turned by a quarter, as pdftohtml reports it
+    height::Float64   # [pt]
+    size::Float64     # font size [pt]
+    text::String
 end
 
 """
@@ -354,29 +456,133 @@ pdf_fonts(path::AbstractString) =
     parse_pdffonts(poppler_output(Poppler_jll.pdffonts, [String(path)]))
 
 """
-    pdf_text_sizes(path, media_width_pt) -> Vector{Float64}
+    xml_attribute(attributes::AbstractString, name::AbstractString)
+        -> Union{String, Nothing}
 
-Sizes [pt] of the fonts `pdftohtml` finds in the file, one per font specification;
-empty when there is no text. pdftohtml scales the MediaBox as displayed by its zoom, so
-a reported size `S` on a page `W` units wide is `S * media_width_pt / W` points, with
-`media_width_pt` the displayed MediaBox width.
+Value of the attribute `name` in the attribute text `attributes` of an XML start tag,
+in single or double quotes and in any order; `nothing` when it is absent.
 """
-function pdf_text_sizes(path::AbstractString, media_width_pt::Real)
-    text = poppler_output(
+function xml_attribute(attributes::AbstractString, name::AbstractString)
+    m = match(Regex("\\s$name\\s*=\\s*([\"'])(.*?)\\1"), attributes)
+    return m === nothing ? nothing : String(m.captures[2])
+end
+
+"""
+    xml_text(content::AbstractString) -> String
+
+Character content of an XML fragment: tags removed, the entities `&lt;`, `&gt;`,
+`&quot;`, `&apos;` and `&amp;` decoded, surrounding whitespace stripped.
+"""
+function xml_text(content::AbstractString)
+    bare = replace(content, r"<[^>]*>" => "")
+    # one pass, so that "&amp;lt;" becomes "&lt;" and not "<"
+    decoded = replace(
+        bare,
+        "&lt;" => "<",
+        "&gt;" => ">",
+        "&quot;" => "\"",
+        "&apos;" => "'",
+        "&amp;" => "&",
+    )
+    return String(strip(decoded))
+end
+
+"""
+    run_length(attributes::AbstractString, name::AbstractString) -> Float64
+
+Numeric attribute `name` of a `<text>` element of pdftohtml. Throws
+[`UnreadableFigure`](@ref) when it is absent or not a number.
+"""
+function run_length(attributes::AbstractString, name::AbstractString)
+    text = xml_attribute(attributes, name)
+    value = text === nothing ? nothing : tryparse(Float64, text)
+    value === nothing &&
+        throw(UnreadableFigure("pdftohtml reports a text run without a numeric $name"))
+    return value
+end
+
+"""
+    parse_text_runs(xml::AbstractString, media_width_pt::Real) -> Vector{TextRun}
+
+Text runs of the first `<page>` element of the output `xml` of `pdftohtml -xml`; empty
+when there are none. A `<fontspec>` gives the size of the font whose id a `<text>`
+element names; the content of a run loses its `<i>`, `<b>` and `<a>` tags and has its
+entities decoded, and a run with no visible text is dropped. pdftohtml scales the
+MediaBox as displayed by its zoom, so every length and size `S` on a page `W` units wide
+is `S * media_width_pt / W` points, with `media_width_pt` the displayed MediaBox width.
+Throws [`UnreadableFigure`](@ref) when a run names a font without specification, and,
+when there is a run, when the page width is missing or zero.
+"""
+function parse_text_runs(xml::AbstractString, media_width_pt::Real)
+    font_sizes = Dict{String, Float64}()
+    for m in eachmatch(r"<fontspec\b[^>]*>", xml)
+        id = xml_attribute(m.match, "id")
+        size = xml_attribute(m.match, "size")
+        value = size === nothing ? nothing : tryparse(Float64, size)
+        (id === nothing || value === nothing) && continue
+        font_sizes[id] = value
+    end
+    page = match(r"<page\b([^>]*)>", xml)
+    body = if page === nothing
+        xml
+    else
+        start = page.offset + ncodeunits(page.match)
+        stop = findnext("</page>", xml, start)
+        stop === nothing ? SubString(xml, start) :
+        SubString(xml, start, prevind(xml, first(stop)))
+    end
+    raw = TextRun[]
+    for m in eachmatch(r"<text\b([^>]*)>(.*?)</text>"s, body)
+        attributes, content = m.captures[1], m.captures[2]
+        text = xml_text(content)
+        isempty(text) && continue
+        font = xml_attribute(attributes, "font")
+        size = font === nothing ? nothing : get(font_sizes, font, nothing)
+        size === nothing &&
+            throw(UnreadableFigure("pdftohtml names a font without specification"))
+        push!(
+            raw,
+            TextRun(
+                run_length(attributes, "left"),
+                run_length(attributes, "top"),
+                run_length(attributes, "width"),
+                run_length(attributes, "height"),
+                size,
+                text,
+            ),
+        )
+    end
+    isempty(raw) && return TextRun[]
+    width = page === nothing ? nothing : xml_attribute(page.captures[1], "width")
+    zoomed_width = width === nothing ? nothing : tryparse(Float64, width)
+    zoomed_width === nothing && throw(UnreadableFigure("pdftohtml reports no page width"))
+    zoomed_width > 0 || throw(UnreadableFigure("pdftohtml reports a page width of 0"))
+    factor = media_width_pt / zoomed_width
+    return [
+        TextRun(
+            r.left * factor,
+            r.top * factor,
+            r.width * factor,
+            r.height * factor,
+            r.size * factor,
+            r.text,
+        ) for r in raw
+    ]
+end
+
+"""
+    pdf_text_runs(path, media_width_pt) -> Vector{TextRun}
+
+Text runs of the first page, read with `pdftohtml -xml -i -zoom 3` and parsed by
+[`parse_text_runs`](@ref); empty when the page holds no text.
+"""
+pdf_text_runs(path::AbstractString, media_width_pt::Real) = parse_text_runs(
+    poppler_output(
         Poppler_jll.pdftohtml,
         ["-xml", "-i", "-zoom", "3", "-stdout", String(path)],
-    )
-    sizes = [
-        parse(Float64, m.captures[1]) for
-        m in eachmatch(r"<fontspec\b[^>]*\ssize=\"([0-9.]+)\"", text)
-    ]
-    isempty(sizes) && return Float64[]
-    page = match(r"<page\b[^>]*\swidth=\"([0-9.]+)\"", text)
-    page === nothing && throw(UnreadableFigure("pdftohtml reports no page width"))
-    zoomed_width = parse(Float64, page.captures[1])
-    zoomed_width > 0 || throw(UnreadableFigure("pdftohtml reports a page width of 0"))
-    return sizes .* (media_width_pt / zoomed_width)
-end
+    ),
+    media_width_pt,
+)
 
 function ppi_value(text::AbstractString)
     value = tryparse(Float64, text)
@@ -566,13 +772,72 @@ function svg_info(text::AbstractString)
     )
 end
 
+# --- sub- and superscripts -------------------------------------------------------------
+
+const SCRIPT_RATIO = 0.75   # a script is at most this fraction of the size of its base
+const SCRIPT_GAP = 0.35     # largest distance between a base and its script, in font sizes of the base
+
+"""
+    script_flags(runs::Vector{TextRun}) -> BitVector
+
+Whether each run is a sub- or superscript. A run is a script by its place beside a
+larger run, not by its size alone. An upright run is a script when it begins within
+`SCRIPT_GAP` font sizes of the right edge of an upright run at least `1 / SCRIPT_RATIO`
+times its size whose box shares its line. A run turned by a quarter is a script when it
+stands in the column of a turned run at least `1 / SCRIPT_RATIO` times its size: left
+edges within one font size of the larger run, top edges within two. An upright run
+within a tenth of the size of an upright script, beginning where that script ends on its
+line, continues it and is a script as well, so that the digits after the minus sign of
+an exponent, which pdftohtml reports as a run of their own, count with it; this is
+repeated until no run is added.
+"""
+function script_flags(runs::Vector{TextRun})
+    right(r) = r.left + r.width
+    overlap(a, b) = a.top < b.top + b.height && b.top < a.top + a.height
+    upright_script(r, b) =
+        b.width > 0 &&
+        r.size <= SCRIPT_RATIO * b.size &&
+        abs(r.left - right(b)) <= SCRIPT_GAP * b.size &&
+        overlap(r, b)
+    turned_script(r, b) =
+        b.width == 0 &&
+        r.size <= SCRIPT_RATIO * b.size &&
+        abs(r.left - b.left) <= b.size &&
+        abs(r.top - b.top) <= 2 * b.size
+    continuation(c, r) =
+        r.width > 0 &&
+        abs(c.size - r.size) <= 0.1 * r.size &&
+        abs(c.left - right(r)) <= SCRIPT_GAP * r.size &&
+        overlap(c, r)
+    flags = falses(length(runs))
+    for (i, r) in enumerate(runs)
+        if r.width > 0
+            flags[i] = any(b -> upright_script(r, b), runs)
+        elseif r.width == 0
+            flags[i] = any(b -> turned_script(r, b), runs)
+        end
+    end
+    changed = true
+    while changed
+        changed = false
+        for (i, c) in enumerate(runs)
+            (flags[i] || !(c.width > 0)) && continue
+            if any(j -> flags[j] && continuation(c, runs[j]), eachindex(runs))
+                flags[i] = true
+                changed = true
+            end
+        end
+    end
+    return flags
+end
+
 # --- figures ---------------------------------------------------------------------------
 
 """
     PdfFigure
 
-What Poppler reports about a PDF: path, page count, page size [mm], producer, fonts, text
-sizes [pt] and embedded images.
+What Poppler reports about a PDF: path, page count, page size [mm], producer, fonts, the
+text runs of the first page with their boxes and sizes [pt], and embedded images.
 """
 struct PdfFigure
     path::String
@@ -581,7 +846,7 @@ struct PdfFigure
     height_mm::Float64
     producer::String
     fonts::Vector{PdfFont}
-    text_sizes::Vector{Float64}
+    text_runs::Vector{TextRun}
     images::Vector{PdfImage}
 end
 
@@ -625,7 +890,7 @@ function read_figure(path::String, ::Val{:pdf})
         info.height_pt * MM_PER_PT,
         info.producer,
         pdf_fonts(path),
-        pdf_text_sizes(path, info.media_width_pt),
+        pdf_text_runs(path, info.media_width_pt),
         pdf_images(path),
     )
 end
@@ -663,6 +928,192 @@ figure_height_mm(figure::PngFigure) =
     figure.ppu_y === nothing ? nothing : figure.height / figure.ppu_y * 1000
 
 counted(n::Integer, noun::AbstractString) = n == 1 ? "1 $noun" : "$n $(noun)s"
+
+# --- OCR -------------------------------------------------------------------------------
+
+# an element of class ocrx_word: tag name, attributes, content up to the matching end tag
+const HOCR_WORD = r"<(\w+)(\s[^>]*?\bclass\s*=\s*([\"'])ocrx_word\3[^>]*)>(.*?)</\1\s*>"s
+const HOCR_BBOX = r"\bbbox\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)"
+const HOCR_CONFIDENCE = r"\bx_wconf\s+(-?\d+)"
+const NUMERAL = r"^[-−+]?[0-9]+(?:[.,][0-9]+)?$"
+const MAX_RENDER_PIXELS = 200_000_000
+
+"""
+    parse_hocr_words(hocr::AbstractString)
+        -> Vector{NamedTuple{(:text, :x0, :y0, :x1, :y1, :confidence),
+                             Tuple{String, Int, Int, Int, Int, Int}}}
+
+Words of the hOCR output of Tesseract, one per element of class `ocrx_word`: its text,
+with nested tags such as `<strong>` and `<em>` removed, the corners of its box [px] and
+its confidence [%], read from the `title` attribute `bbox x0 y0 x1 y1; x_wconf c`.
+Attributes may be quoted with single or double quotes. An element whose title lacks the
+box or the confidence is left out.
+"""
+function parse_hocr_words(hocr::AbstractString)
+    words = NamedTuple{
+        (:text, :x0, :y0, :x1, :y1, :confidence),
+        Tuple{String, Int, Int, Int, Int, Int},
+    }[]
+    for m in eachmatch(HOCR_WORD, hocr)
+        title = xml_attribute(m.captures[2], "title")
+        title === nothing && continue
+        box = match(HOCR_BBOX, title)
+        confidence = match(HOCR_CONFIDENCE, title)
+        (box === nothing || confidence === nothing) && continue
+        x0, y0, x1, y1 = parse.(Int, box.captures)
+        push!(
+            words,
+            (;
+                text = xml_text(m.captures[4]),
+                x0,
+                y0,
+                x1,
+                y1,
+                confidence = parse(Int, confidence.captures[1]),
+            ),
+        )
+    end
+    return words
+end
+
+"""
+    numeral_heights_mm(hocr::AbstractString, render_dpi::Real, min_confidence::Integer)
+        -> Vector{Float64}
+
+Printed heights [mm] of the numerals in the hOCR output `hocr` of a render at
+`render_dpi` at the printed width: the words of [`parse_hocr_words`](@ref) that read as
+an integer or decimal number with an optional sign and have a confidence of at least
+`min_confidence` [%], each the height of its box.
+"""
+numeral_heights_mm(hocr::AbstractString, render_dpi::Real, min_confidence::Integer) =
+    Float64[
+        (word.y1 - word.y0) / render_dpi * 25.4 for word in parse_hocr_words(hocr) if
+        word.confidence >= min_confidence && occursin(NUMERAL, word.text)
+    ]
+
+"""
+    render_height(figure, pixels::Int) -> Int
+
+Height [px] of the render of `figure` that is `pixels` wide.
+"""
+render_height(figure::PdfFigure, pixels::Int) =
+    round(Int, pixels * figure.height_mm / figure.width_mm)
+render_height(figure::PngFigure, pixels::Int) =
+    round(Int, pixels * figure.height / figure.width)
+
+"""
+    render_png(figure, settings, target_mm, pixels, png) -> Bool
+
+Render `figure` for OCR into the PNG file `png`, `pixels` wide, at
+`settings.ocr_render_dpi` at the printed width `target_mm`. A PDF is rendered by
+`pdftoppm` (first page); a PNG is scaled by Cairo onto a white background. Returns
+whether the file was written.
+"""
+function render_png(
+    figure::PdfFigure,
+    settings::AuditSettings,
+    target_mm::Float64,
+    ::Int,
+    png::String,
+)
+    resolution = @sprintf("%.2f", settings.ocr_render_dpi * target_mm / figure.width_mm)
+    base = first(splitext(png))
+    ok, _, _, _ = poppler(
+        Poppler_jll.pdftoppm,
+        ["-png", "-r", resolution, "-f", "1", "-l", "1", "-singlefile", figure.path, base],
+    )
+    return ok && isfile(png)
+end
+function render_png(figure::PngFigure, ::AuditSettings, ::Float64, pixels::Int, png::String)
+    source = Cairo.read_from_png(figure.path)
+    surface =
+        Cairo.CairoImageSurface(pixels, render_height(figure, pixels), Cairo.FORMAT_ARGB32)
+    context = Cairo.CairoContext(surface)
+    Cairo.set_source_rgb(context, 1, 1, 1)
+    Cairo.paint(context)
+    factor = pixels / figure.width
+    Cairo.scale(context, factor, factor)
+    Cairo.set_source_surface(context, source, 0, 0)
+    Cairo.paint(context)
+    Cairo.write_to_png(surface, png)
+    return isfile(png)
+end
+
+"""
+    measure_numerals(figure, settings, target_mm) -> CheckResult
+
+The measurement of [`check_numerals`](@ref): render the figure at the printed width
+`target_mm` in a temporary directory, read it with Tesseract (`--psm 11 -l eng hocr`)
+and judge the median printed height of the numerals against `min_digit_mm`. Skipped
+when OCR is switched off, Tesseract is not found, the render would exceed 200 megapixels
+or fails, Tesseract fails, or fewer than three numerals are read.
+"""
+function measure_numerals(figure, settings::AuditSettings, target_mm::Float64)
+    settings.ocr_enabled || return CheckResult(:numerals, :skip, "OCR switched off")
+    tesseract = Sys.which(settings.tesseract)
+    tesseract === nothing &&
+        return CheckResult(:numerals, :skip, "tesseract not found; numerals not measured")
+    pixels = round(Int, target_mm / 25.4 * settings.ocr_render_dpi)
+    height = render_height(figure, pixels)
+    pixels * height > MAX_RENDER_PIXELS && return CheckResult(
+        :numerals,
+        :skip,
+        @sprintf("render of %d × %d px too large for OCR", pixels, height),
+    )
+    # the heights of the numerals, or the skip that ends the measurement
+    heights = mktempdir() do dir
+        base = joinpath(dir, "render")
+        png = base * ".png"
+        render_png(figure, settings, target_mm, pixels, png) ||
+            return CheckResult(:numerals, :skip, "render failed; numerals not measured")
+        process = run(
+            pipeline(
+                ignorestatus(`$tesseract $png $base --psm 11 -l eng hocr`);
+                stdout = devnull,
+                stderr = devnull,
+            ),
+        )
+        hocr = base * ".hocr"
+        (success(process) && isfile(hocr)) || return CheckResult(
+            :numerals,
+            :skip,
+            "tesseract failed; numerals not measured",
+        )
+        return numeral_heights_mm(
+            read(hocr, String),
+            settings.ocr_render_dpi,
+            settings.ocr_min_confidence,
+        )
+    end
+    heights isa CheckResult && return heights
+    n = length(heights)
+    n < 3 && return CheckResult(:numerals, :skip, "fewer than three numerals read")
+    sorted = sort(heights)
+    middle = n ÷ 2
+    median_mm = isodd(n) ? sorted[middle + 1] : (sorted[middle] + sorted[middle + 1]) / 2
+    smallest = first(sorted)
+    round(median_mm; digits = 2) < settings.min_digit_mm && return CheckResult(
+        :numerals,
+        :warn,
+        @sprintf(
+            "numerals %.2f mm high, median of %d read by OCR (minimum %.2f mm); smallest %.2f mm",
+            median_mm,
+            n,
+            settings.min_digit_mm,
+            smallest
+        ),
+    )
+    return CheckResult(
+        :numerals,
+        :pass,
+        @sprintf(
+            "numerals %.2f mm high, median of %d read by OCR; smallest %.2f mm",
+            median_mm,
+            n,
+            smallest
+        ),
+    )
+end
 
 # --- checks ----------------------------------------------------------------------------
 
@@ -781,15 +1232,22 @@ check_fonts(::PngFigure, ::AuditSettings, ::Float64) = CheckResult(:fonts, :skip
 """
     check_text_size(figure, settings, target_mm) -> CheckResult
 
-Smallest PDF text size scaled to the target width against `min_font_pt`, compared at
-the one decimal reported, since pdftohtml quantises the sizes. Skipped for PNG, SVG and
-files without text.
+PDF text sizes scaled to the target width: the smallest lettering against
+`min_font_pt`, then the smallest sub- or superscript, as classified by
+[`script_flags`](@ref), against `min_script_pt`. Both are compared at the one decimal
+reported, since pdftohtml quantises the sizes. Skipped for PNG, SVG and files without
+text.
 """
 function check_text_size(figure::PdfFigure, settings::AuditSettings, target_mm::Float64)
-    sizes = figure.text_sizes
-    isempty(sizes) && return CheckResult(:text_size, :skip, "no text")
+    runs = figure.text_runs
+    isempty(runs) && return CheckResult(:text_size, :skip, "no text")
     scale = target_mm / figure.width_mm
-    smallest = minimum(sizes) * scale
+    flags = script_flags(runs)
+    lettering = [r.size * scale for (r, flag) in zip(runs, flags) if !flag]
+    scripts = [r.size * scale for (r, flag) in zip(runs, flags) if flag]
+    # with every run classified as a script there is no base to tell them from
+    isempty(lettering) && ((lettering, scripts) = (scripts, Float64[]))
+    smallest = minimum(lettering)
     round(smallest; digits = 1) < settings.min_font_pt && return CheckResult(
         :text_size,
         :fail,
@@ -800,21 +1258,53 @@ function check_text_size(figure::PdfFigure, settings::AuditSettings, target_mm::
             settings.min_font_pt
         ),
     )
-    return CheckResult(
+    smallest_script = isempty(scripts) ? nothing : minimum(scripts)
+    (
+        smallest_script !== nothing &&
+        round(smallest_script; digits = 1) < settings.min_script_pt
+    ) && return CheckResult(
         :text_size,
-        :pass,
+        :fail,
         @sprintf(
-            "text %.1f to %.1f pt after scaling by %.3f",
-            smallest,
-            maximum(sizes) * scale,
-            scale
+            "sub- and superscripts %.1f pt after scaling by %.3f (minimum %.1f pt)",
+            smallest_script,
+            scale,
+            settings.min_script_pt
         ),
     )
+    detail = @sprintf(
+        "text %.1f to %.1f pt after scaling by %.3f",
+        smallest,
+        maximum(lettering),
+        scale
+    )
+    smallest_script === nothing ||
+        (detail *= @sprintf("; sub- and superscripts from %.1f pt", smallest_script))
+    return CheckResult(:text_size, :pass, detail)
 end
 check_text_size(::PngFigure, ::AuditSettings, ::Float64) =
     CheckResult(:text_size, :skip, "raster")
 check_text_size(::SvgFigure, ::AuditSettings, ::Float64) =
     CheckResult(:text_size, :skip, "not read from SVG")
+
+"""
+    check_numerals(figure, settings::AuditSettings, target_mm::Float64) -> CheckResult
+
+Printed height of the numerals of a figure without readable text, a PNG or a PDF
+without text runs, measured by OCR in a render at the printed width (see
+[`measure_numerals`](@ref)). A median height below `min_digit_mm` warns and never fails,
+since recognition is a measurement with its own errors. Skipped for SVG and for a PDF
+whose text sizes are read from the file.
+"""
+function check_numerals(figure::PdfFigure, settings::AuditSettings, target_mm::Float64)
+    isempty(figure.text_runs) ||
+        return CheckResult(:numerals, :skip, "text sizes are read from the file")
+    return measure_numerals(figure, settings, target_mm)
+end
+check_numerals(figure::PngFigure, settings::AuditSettings, target_mm::Float64) =
+    measure_numerals(figure, settings, target_mm)
+check_numerals(::SvgFigure, ::AuditSettings, ::Float64) =
+    CheckResult(:numerals, :skip, "not read from SVG")
 
 """
     check_raster(figure, settings, target_mm) -> CheckResult
@@ -908,6 +1398,7 @@ const CHECKS = (
     check_pages,
     check_fonts,
     check_text_size,
+    check_numerals,
     check_raster,
     check_vector,
     check_colour,
@@ -1110,6 +1601,7 @@ function usage(io::IO = stdout)
           --width MM          target an explicit width in millimetres; excludes --column
           --strict            count warnings as failures
           --verbose           list every check under its figure
+          --no-ocr            do not measure figures without readable text by OCR
           --csv FILE          write one row per check to FILE
           --config PATH       configuration file (default: config.toml next to the tool)
           -h, --help
@@ -1119,7 +1611,8 @@ function usage(io::IO = stdout)
           height      printed height at most [columns].max_height_mm
           pages       a PDF holds one page
           fonts       PDF fonts embedded and subset, no Type 3 font; live SVG text noted
-          text_size   smallest PDF text at least [typography].min_font_pt once printed
+          text_size   PDF lettering at least [typography].min_font_pt once printed, sub- and superscripts at least min_script_pt
+          numerals    numerals of a PNG, or of a PDF without text, at least [ocr].min_digit_mm high (OCR)
           raster      resolution of a PNG, or of rasters in a PDF, at least [raster].min_dpi
           vector      no PDF or SVG of the same name beside a PNG
           colour      colour type of a PNG, colour spaces of rasters in a PDF (information)
@@ -1145,6 +1638,7 @@ function main(args::Vector{String} = ARGS; io::IO = stdout)
     width = nothing
     strict = false
     verbose = false
+    no_ocr = false
     csv = nothing
     i = 1
     function value_of(flag)
@@ -1172,6 +1666,8 @@ function main(args::Vector{String} = ARGS; io::IO = stdout)
             strict = true
         elseif argument == "--verbose"
             verbose = true
+        elseif argument == "--no-ocr"
+            no_ocr = true
         elseif argument == "--csv"
             csv = value_of(argument)
         elseif argument == "--config"
@@ -1187,6 +1683,15 @@ function main(args::Vector{String} = ARGS; io::IO = stdout)
         throw(ArgumentError("--width and --column exclude each other"))
     isempty(paths) && throw(ArgumentError("no figure given; see --help"))
     settings = load_settings(config_path)
+    # --no-ocr overrides [ocr].enabled for this run
+    no_ocr && (
+        settings = AuditSettings(
+            (
+                name == :ocr_enabled ? false : getfield(settings, name) for
+                name in fieldnames(AuditSettings)
+            )...,
+        )
+    )
     target_mm =
         width !== nothing ? width :
         column_width(settings, something(column, settings.default_column))
