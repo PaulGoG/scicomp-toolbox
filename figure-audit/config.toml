@@ -20,4 +20,6 @@ enabled = true  # whether figures without readable text are measured by OCR; tru
 tesseract = "tesseract"  # executable of Tesseract OCR; the check is skipped when it is not found
 render_dpi = 600  # resolution of the render that is read, at the printed width [dpi]; integer in [150, 2400]
 min_confidence = 80  # lowest word confidence of a numeral that counts [%]; integer in [0, 100]
+language = "eng"  # language data Tesseract reads with; letters, digits, "_" and "+"
+max_megapixels = 200.0  # largest render made for OCR [megapixels]; in (0, 1000]
 min_digit_mm = 1.6  # smallest median height of the numerals at the printed size [mm]; in (0, 25]

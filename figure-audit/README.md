@@ -90,21 +90,36 @@ outlines; only live `<text>` elements are counted, and their fonts depend on whe
 file is rendered.
 
 Sub- and superscripts are held to `min_script_pt` instead of `min_font_pt`, since
-publishers state a lower floor for them. A run is a script when it begins where a run at
-least a third larger ends, on its line, or, in text turned by a quarter, stands within
-the column of such a run. Digits that continue a script count with it, such as the `12`
-after the minus sign of `10⁻¹²`, which pdftohtml reports as a run of its own. A run is
-a script by its place beside a larger run, not by its size alone, so small lettering
-standing by itself is still judged against `min_font_pt`.
+publishers state a lower floor for them. The default of 5.5 pt follows from the
+exponents, which are drawn at two thirds of their label: 5.5 pt is the exponent of
+lettering of 8.3 pt, the floor `FigureStandard` holds its figures to. Elsevier asks for
+6 pt, which `min_script_pt = 6.0` sets.
+
+A run is a script by its place beside a larger run, not by its size alone. In upright
+text, a script begins where a run at least a third larger ends, or ends where it begins,
+on its line and off its baseline by at least a tenth of the larger size. pdftohtml
+reports a run turned by a quarter only by the origin of its string, as if it were upright
+there, without its extent or its direction; in turned text a script therefore stands
+beside the baseline of a larger run, shifted across the line by a tenth to a whole font
+size of that run, and within its reach along the line, one font size per character and
+one more. Text set smaller on the baseline of its neighbour, such as a unit after its
+quantity, is lettering, and so is small lettering standing by itself: both are judged
+against `min_font_pt`. Digits that continue a script, of its size and on its baseline,
+count with it, such as the `12` after the minus sign of `10⁻¹²`, which pdftohtml reports
+as a run of its own.
 
 A raster figure, or a PDF whose text was converted to outlines, gives `text_size`
 nothing to read; its numerals are measured by OCR instead. The figure is rendered at
-`render_dpi` at the printed width, Tesseract reads the render with `--psm 11`, and every
-word that reads as a number with a confidence of at least `min_confidence` contributes
-the height of its box. The median of these heights is compared with `min_digit_mm`.
-The height is that of the digits, 0.64 em in Computer Modern and about 0.70 to 0.73 em
-in Helvetica or DejaVu Sans, so the default of 1.6 mm corresponds to 7 pt in Computer
-Modern. Recognition has errors of its own, so a low median warns and does not fail.
+`render_dpi` at the printed width, a PDF within its CropBox, Tesseract reads the render
+with `--psm 11` and the language data named by `language`, and every word that reads as
+a number with a confidence of at least `min_confidence` contributes the height of its
+box. Numbers with a decimal comma are left out, since the comma descends below the
+digits and would raise the box. The median of these heights is compared with
+`min_digit_mm`. The height is that of the digits, 0.64 em in Computer Modern and
+0.73 em in DejaVu Sans, so the default of 1.6 mm is 7 pt in Computer Modern and 6.2 pt
+in DejaVu Sans. The result names the Tesseract version, since the measurement depends on
+that program and its language data. Recognition has errors of its own, so a low median
+warns and does not fail.
 Tesseract is a system program (`dnf install tesseract` or `apt install tesseract-ocr`);
 without it the check is skipped.
 
@@ -114,8 +129,9 @@ without it the check is skipped.
 (`[columns]`), the smallest sizes of lettering and of sub- and superscripts and whether
 unsubset fonts fail (`[typography]`), the smallest raster resolution (`[raster]`), and
 the OCR measurement of figures without readable text: whether it runs, the Tesseract
-executable, the render resolution, the lowest word confidence and the smallest numeral
-height (`[ocr]`). Absent keys take the shipped defaults;
+executable, the render resolution, the lowest word confidence, the language data
+Tesseract reads with (`language`), the largest render made for OCR in megapixels
+(`max_megapixels`) and the smallest numeral height (`[ocr]`). Absent keys take the shipped defaults;
 unknown keys and out-of-range values are rejected with a message naming the key.
 
 ## Tests

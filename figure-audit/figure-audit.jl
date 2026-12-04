@@ -25,7 +25,8 @@ const FIGURE_EXTENSIONS = (".pdf", ".png", ".svg")
 """
     AuditSettings(default_column, single_mm, double_mm, tolerance_mm, max_height_mm,
                   min_font_pt, min_script_pt, require_subset, min_dpi, ocr_enabled,
-                  tesseract, ocr_render_dpi, ocr_min_confidence, min_digit_mm)
+                  tesseract, ocr_render_dpi, ocr_min_confidence, ocr_language,
+                  ocr_max_megapixels, min_digit_mm)
 
 Validated configuration: the column whose width is the target by default (`"single"` or
 `"double"`), the two column widths, the tolerance on the exported width and the largest
@@ -33,8 +34,9 @@ printed height [mm]; the smallest printed size of lettering and of sub- and supe
 [pt] and whether a font embedded without subsetting fails; the smallest raster
 resolution at the printed size [dpi]; whether figures without readable text are measured
 by OCR, the Tesseract executable, the resolution of the render it reads [dpi], the
-lowest word confidence of a numeral that counts [%] and the smallest median height of
-the numerals at the printed size [mm].
+lowest word confidence of a numeral that counts [%], the language data Tesseract reads
+with, the largest render made for OCR [megapixels] and the smallest median height of the
+numerals at the printed size [mm].
 """
 struct AuditSettings
     default_column::String
@@ -50,6 +52,8 @@ struct AuditSettings
     tesseract::String
     ocr_render_dpi::Int
     ocr_min_confidence::Int
+    ocr_language::String
+    ocr_max_megapixels::Float64
     min_digit_mm::Float64
 end
 
@@ -116,7 +120,8 @@ end
 Enforce the schema of the configuration tables `[columns]`, `[typography]`, `[raster]`
 and `[ocr]`; absent keys take the defaults of the shipped `config.toml`. Besides the
 column, typography and raster limits this yields `min_script_pt`, at most `min_font_pt`,
-and the OCR fields `ocr_enabled`, `tesseract`, `ocr_render_dpi`, `ocr_min_confidence` and
+and the OCR fields `ocr_enabled`, `tesseract`, `ocr_render_dpi`, `ocr_min_confidence`,
+`ocr_language` (letters, digits, `_` and `+` only), `ocr_max_megapixels` and
 `min_digit_mm`. Fails with an `ArgumentError` naming the offending key.
 """
 function validate_settings(raw::AbstractDict)
@@ -138,7 +143,15 @@ function validate_settings(raw::AbstractDict)
     reject_unknown_keys(raster, ("min_dpi",), "[raster]")
     reject_unknown_keys(
         ocr,
-        ("enabled", "tesseract", "render_dpi", "min_confidence", "min_digit_mm"),
+        (
+            "enabled",
+            "tesseract",
+            "render_dpi",
+            "min_confidence",
+            "language",
+            "max_megapixels",
+            "min_digit_mm",
+        ),
         "[ocr]",
     )
 
@@ -206,6 +219,21 @@ function validate_settings(raw::AbstractDict)
         "in [0, 100]",
         x -> 0 <= x <= 100,
     )
+    ocr_language = get(ocr, "language", "eng")
+    (ocr_language isa AbstractString && occursin(r"^[A-Za-z0-9_+]+$", ocr_language)) ||
+        throw(
+            ArgumentError(
+                "[ocr].language must be a string of letters, digits, \"_\" and \"+\", got $(repr(ocr_language))",
+            ),
+        )
+    ocr_max_megapixels = bounded_real(
+        ocr,
+        "max_megapixels",
+        200.0,
+        "[ocr]",
+        "in (0, 1000]",
+        x -> 0 < x <= 1000,
+    )
     min_digit_mm =
         bounded_real(ocr, "min_digit_mm", 1.6, "[ocr]", "in (0, 25]", x -> 0 < x <= 25)
     return AuditSettings(
@@ -222,6 +250,8 @@ function validate_settings(raw::AbstractDict)
         String(tesseract),
         ocr_render_dpi,
         ocr_min_confidence,
+        String(ocr_language),
+        ocr_max_megapixels,
         min_digit_mm,
     )
 end
@@ -776,39 +806,68 @@ end
 
 const SCRIPT_RATIO = 0.75   # a script is at most this fraction of the size of its base
 const SCRIPT_GAP = 0.35     # largest distance between a base and its script, in font sizes of the base
+const BASELINE_FRACTION = 0.8   # baseline of a run below the top of its box, in box heights
+const SCRIPT_SHIFT = 0.1        # smallest baseline offset of a script from its base, in font sizes of the base
 
 """
     script_flags(runs::Vector{TextRun}) -> BitVector
 
 Whether each run is a sub- or superscript. A run is a script by its place beside a
-larger run, not by its size alone. An upright run is a script when it begins within
-`SCRIPT_GAP` font sizes of the right edge of an upright run at least `1 / SCRIPT_RATIO`
-times its size whose box shares its line. A run turned by a quarter is a script when it
-stands in the column of a turned run at least `1 / SCRIPT_RATIO` times its size: left
-edges within one font size of the larger run, top edges within two. An upright run
-within a tenth of the size of an upright script, beginning where that script ends on its
-line, continues it and is a script as well, so that the digits after the minus sign of
-an exponent, which pdftohtml reports as a run of their own, count with it; this is
-repeated until no run is added.
+larger run, not by its size alone. The baseline of a run lies `BASELINE_FRACTION` box
+heights below the top of its box. pdftohtml reports a run turned by a quarter, in either
+reading direction, with width 0 and the box it would have upright at its origin, so its
+baseline is the y of its origin and neither its extent nor its direction is known.
+
+An upright run `r` is a script of an upright run `b` when it is at most `SCRIPT_RATIO`
+times the size of `b`, its box shares the line of `b`, its baseline lies at least
+`SCRIPT_SHIFT` font sizes of `b` off that of `b`, and it begins within `SCRIPT_GAP` font
+sizes of `b`'s right edge or ends within as much of its left edge. Smaller text on the
+baseline of a larger run is lettering.
+
+A turned run `r` is a script of a turned run `b` when it is at most `SCRIPT_RATIO` times
+the size of `b`, its origin is shifted across the line by `SCRIPT_SHIFT` to one font size
+of `b`, and the distance of the two origins along the line is at most
+`(length(b.text) + 1)` font sizes of `b`, the reach of the base in either direction.
+
+A run that continues a script is a script as well, so that the digits after the minus
+sign of an exponent, which pdftohtml reports as a run of their own, count with it: an
+upright run within a tenth of the size of an upright script that begins within
+`SCRIPT_GAP` font sizes of its right edge, on its line and within `SCRIPT_SHIFT` font
+sizes of its baseline; a turned run within a tenth of the size of a turned script whose
+origin lies within `SCRIPT_SHIFT` font sizes of the script's across the line and within
+the script's reach along it. This is repeated until no run is added.
 """
 function script_flags(runs::Vector{TextRun})
     right(r) = r.left + r.width
     overlap(a, b) = a.top < b.top + b.height && b.top < a.top + a.height
+    baseline(r) = r.top + BASELINE_FRACTION * r.height
+    # distance of the origins of two turned runs along the page's y
+    along(r, b) = abs(baseline(r) - baseline(b))
     upright_script(r, b) =
         b.width > 0 &&
         r.size <= SCRIPT_RATIO * b.size &&
-        abs(r.left - right(b)) <= SCRIPT_GAP * b.size &&
-        overlap(r, b)
+        overlap(r, b) &&
+        abs(baseline(r) - baseline(b)) >= SCRIPT_SHIFT * b.size &&
+        (
+            abs(r.left - right(b)) <= SCRIPT_GAP * b.size ||
+            abs(right(r) - b.left) <= SCRIPT_GAP * b.size
+        )
     turned_script(r, b) =
         b.width == 0 &&
         r.size <= SCRIPT_RATIO * b.size &&
-        abs(r.left - b.left) <= b.size &&
-        abs(r.top - b.top) <= 2 * b.size
-    continuation(c, r) =
+        SCRIPT_SHIFT * b.size <= abs(r.left - b.left) <= b.size &&
+        along(r, b) <= (length(b.text) + 1) * b.size
+    upright_continuation(c, r) =
         r.width > 0 &&
         abs(c.size - r.size) <= 0.1 * r.size &&
         abs(c.left - right(r)) <= SCRIPT_GAP * r.size &&
-        overlap(c, r)
+        overlap(c, r) &&
+        abs(baseline(c) - baseline(r)) <= SCRIPT_SHIFT * r.size
+    turned_continuation(c, r) =
+        r.width == 0 &&
+        abs(c.size - r.size) <= 0.1 * r.size &&
+        abs(c.left - r.left) <= SCRIPT_SHIFT * r.size &&
+        along(c, r) <= (length(r.text) + 1) * r.size
     flags = falses(length(runs))
     for (i, r) in enumerate(runs)
         if r.width > 0
@@ -821,8 +880,11 @@ function script_flags(runs::Vector{TextRun})
     while changed
         changed = false
         for (i, c) in enumerate(runs)
-            (flags[i] || !(c.width > 0)) && continue
-            if any(j -> flags[j] && continuation(c, runs[j]), eachindex(runs))
+            flags[i] && continue
+            continues(r) =
+                c.width > 0 ? upright_continuation(c, r) :
+                c.width == 0 && turned_continuation(c, r)
+            if any(j -> flags[j] && continues(runs[j]), eachindex(runs))
                 flags[i] = true
                 changed = true
             end
@@ -935,8 +997,7 @@ counted(n::Integer, noun::AbstractString) = n == 1 ? "1 $noun" : "$n $(noun)s"
 const HOCR_WORD = r"<(\w+)(\s[^>]*?\bclass\s*=\s*([\"'])ocrx_word\3[^>]*)>(.*?)</\1\s*>"s
 const HOCR_BBOX = r"\bbbox\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)"
 const HOCR_CONFIDENCE = r"\bx_wconf\s+(-?\d+)"
-const NUMERAL = r"^[-−+]?[0-9]+(?:[.,][0-9]+)?$"
-const MAX_RENDER_PIXELS = 200_000_000
+const NUMERAL = r"^[-−+]?[0-9]+(?:\.[0-9]+)?$"
 
 """
     parse_hocr_words(hocr::AbstractString)
@@ -947,7 +1008,7 @@ Words of the hOCR output of Tesseract, one per element of class `ocrx_word`: its
 with nested tags such as `<strong>` and `<em>` removed, the corners of its box [px] and
 its confidence [%], read from the `title` attribute `bbox x0 y0 x1 y1; x_wconf c`.
 Attributes may be quoted with single or double quotes. An element whose title lacks the
-box or the confidence is left out.
+box or the confidence, or holds a number that does not parse as an `Int`, is left out.
 """
 function parse_hocr_words(hocr::AbstractString)
     words = NamedTuple{
@@ -960,7 +1021,9 @@ function parse_hocr_words(hocr::AbstractString)
         box = match(HOCR_BBOX, title)
         confidence = match(HOCR_CONFIDENCE, title)
         (box === nothing || confidence === nothing) && continue
-        x0, y0, x1, y1 = parse.(Int, box.captures)
+        x0, y0, x1, y1 = tryparse.(Int, box.captures)
+        word_confidence = tryparse(Int, confidence.captures[1])
+        any(isnothing, (x0, y0, x1, y1, word_confidence)) && continue
         push!(
             words,
             (;
@@ -969,7 +1032,7 @@ function parse_hocr_words(hocr::AbstractString)
                 y0,
                 x1,
                 y1,
-                confidence = parse(Int, confidence.captures[1]),
+                confidence = word_confidence,
             ),
         )
     end
@@ -983,7 +1046,8 @@ end
 Printed heights [mm] of the numerals in the hOCR output `hocr` of a render at
 `render_dpi` at the printed width: the words of [`parse_hocr_words`](@ref) that read as
 an integer or decimal number with an optional sign and have a confidence of at least
-`min_confidence` [%], each the height of its box.
+`min_confidence` [%], each the height of its box. A number with a decimal comma is left
+out: the comma descends below the digits and would raise the box.
 """
 numeral_heights_mm(hocr::AbstractString, render_dpi::Real, min_confidence::Integer) =
     Float64[
@@ -1006,8 +1070,9 @@ render_height(figure::PngFigure, pixels::Int) =
 
 Render `figure` for OCR into the PNG file `png`, `pixels` wide, at
 `settings.ocr_render_dpi` at the printed width `target_mm`. A PDF is rendered by
-`pdftoppm` (first page); a PNG is scaled by Cairo onto a white background. Returns
-whether the file was written.
+`pdftoppm` (first page, within its CropBox, the box whose width `figure.width_mm`
+states); a PNG is scaled by Cairo onto a white background. Returns whether the file was
+written.
 """
 function render_png(
     figure::PdfFigure,
@@ -1020,7 +1085,19 @@ function render_png(
     base = first(splitext(png))
     ok, _, _, _ = poppler(
         Poppler_jll.pdftoppm,
-        ["-png", "-r", resolution, "-f", "1", "-l", "1", "-singlefile", figure.path, base],
+        [
+            "-png",
+            "-cropbox",
+            "-r",
+            resolution,
+            "-f",
+            "1",
+            "-l",
+            "1",
+            "-singlefile",
+            figure.path,
+            base,
+        ],
     )
     return ok && isfile(png)
 end
@@ -1040,13 +1117,41 @@ function render_png(figure::PngFigure, ::AuditSettings, ::Float64, pixels::Int, 
 end
 
 """
+    tesseract_version(program::AbstractString) -> String
+
+Version of Tesseract as `<program> --version` states it: the first whitespace-separated
+token after the word `tesseract` in the first line printed on standard output or, failing
+that, on standard error (`"5.5.4"`). `"unknown"` when the program cannot be started,
+exits with a non-zero status or prints no such line.
+"""
+function tesseract_version(program::AbstractString)
+    out = IOBuffer()
+    err = IOBuffer()
+    process = try
+        run(pipeline(ignorestatus(`$program --version`); stdout = out, stderr = err))
+    catch exception
+        exception isa Base.IOError || rethrow()
+        return "unknown"
+    end
+    success(process) || return "unknown"
+    for text in (String(take!(out)), String(take!(err)))
+        line = first(split(strip(text), '\n'))
+        m = match(r"\btesseract\s+(\S+)", line)
+        m === nothing || return String(m.captures[1])
+    end
+    return "unknown"
+end
+
+"""
     measure_numerals(figure, settings, target_mm) -> CheckResult
 
 The measurement of [`check_numerals`](@ref): render the figure at the printed width
-`target_mm` in a temporary directory, read it with Tesseract (`--psm 11 -l eng hocr`)
-and judge the median printed height of the numerals against `min_digit_mm`. Skipped
-when OCR is switched off, Tesseract is not found, the render would exceed 200 megapixels
-or fails, Tesseract fails, or fewer than three numerals are read.
+`target_mm` in a temporary directory, read it with Tesseract (`--psm 11 -l <language>
+hocr`, the language data of `ocr_language`) and judge the median printed height of the
+numerals against `min_digit_mm`. The details of a result name the Tesseract version
+read by [`tesseract_version`](@ref). Skipped when OCR is switched off, Tesseract is not
+found, the render would exceed `ocr_max_megapixels` or fails, Tesseract cannot be
+started or fails, or fewer than three numerals are read.
 """
 function measure_numerals(figure, settings::AuditSettings, target_mm::Float64)
     settings.ocr_enabled || return CheckResult(:numerals, :skip, "OCR switched off")
@@ -1055,7 +1160,7 @@ function measure_numerals(figure, settings::AuditSettings, target_mm::Float64)
         return CheckResult(:numerals, :skip, "tesseract not found; numerals not measured")
     pixels = round(Int, target_mm / 25.4 * settings.ocr_render_dpi)
     height = render_height(figure, pixels)
-    pixels * height > MAX_RENDER_PIXELS && return CheckResult(
+    pixels * height > settings.ocr_max_megapixels * 1.0e6 && return CheckResult(
         :numerals,
         :skip,
         @sprintf("render of %d × %d px too large for OCR", pixels, height),
@@ -1066,13 +1171,20 @@ function measure_numerals(figure, settings::AuditSettings, target_mm::Float64)
         png = base * ".png"
         render_png(figure, settings, target_mm, pixels, png) ||
             return CheckResult(:numerals, :skip, "render failed; numerals not measured")
-        process = run(
-            pipeline(
-                ignorestatus(`$tesseract $png $base --psm 11 -l eng hocr`);
-                stdout = devnull,
-                stderr = devnull,
-            ),
-        )
+        language = settings.ocr_language
+        process = try
+            run(
+                pipeline(
+                    ignorestatus(`$tesseract $png $base --psm 11 -l $language hocr`);
+                    stdout = devnull,
+                    stderr = devnull,
+                ),
+            )
+        catch exception
+            # the program cannot be started
+            exception isa Base.IOError || rethrow()
+            return CheckResult(:numerals, :skip, "tesseract failed; numerals not measured")
+        end
         hocr = base * ".hocr"
         (success(process) && isfile(hocr)) || return CheckResult(
             :numerals,
@@ -1086,6 +1198,7 @@ function measure_numerals(figure, settings::AuditSettings, target_mm::Float64)
         )
     end
     heights isa CheckResult && return heights
+    version = tesseract_version(tesseract)
     n = length(heights)
     n < 3 && return CheckResult(:numerals, :skip, "fewer than three numerals read")
     sorted = sort(heights)
@@ -1096,9 +1209,10 @@ function measure_numerals(figure, settings::AuditSettings, target_mm::Float64)
         :numerals,
         :warn,
         @sprintf(
-            "numerals %.2f mm high, median of %d read by OCR (minimum %.2f mm); smallest %.2f mm",
+            "numerals %.2f mm high, median of %d read by OCR (tesseract %s; minimum %.2f mm); smallest %.2f mm",
             median_mm,
             n,
+            version,
             settings.min_digit_mm,
             smallest
         ),
@@ -1107,9 +1221,10 @@ function measure_numerals(figure, settings::AuditSettings, target_mm::Float64)
         :numerals,
         :pass,
         @sprintf(
-            "numerals %.2f mm high, median of %d read by OCR; smallest %.2f mm",
+            "numerals %.2f mm high, median of %d read by OCR (tesseract %s); smallest %.2f mm",
             median_mm,
             n,
+            version,
             smallest
         ),
     )

@@ -207,7 +207,8 @@ end
 """
 A stand-in for Tesseract in `dir`: an executable that records the pixel size of the PNG it
 is given and its arguments in `dir/calls.log`, writes `hocr` as its output and ends with
-`status`. It is started through the Julia that runs the tests.
+`status`; asked for its version, it answers `tesseract 9.9.9`. It is started through the
+Julia that runs the tests.
 """
 function tesseract_stub(dir::AbstractString, hocr::AbstractString; status::Integer = 0)
     script = joinpath(dir, "stub.jl")
@@ -215,6 +216,11 @@ function tesseract_stub(dir::AbstractString, hocr::AbstractString; status::Integ
     write(
         script,
         """
+        if ARGS == ["--version"]
+            println("tesseract 9.9.9")
+            println(" leptonica-1.0.0")
+            exit(0)
+        end
         png, base = ARGS[1], ARGS[2]
         bytes = read(png)
         width = Int(ntoh(only(reinterpret(UInt32, bytes[17:20]))))
@@ -283,6 +289,12 @@ hocr_word(
             ("ocr", "min_digit_mm", 0),
             ("ocr", "min_digit_mm", 25.1),
             ("ocr", "min_digit_mm", "1.6"),
+            ("ocr", "language", ""),
+            ("ocr", "language", "en g"),
+            ("ocr", "language", 3),
+            ("ocr", "max_megapixels", 0),
+            ("ocr", "max_megapixels", 1000.5),
+            ("ocr", "max_megapixels", "200"),
             ("raster", "min_dpi", 0),
             ("raster", "min_dpi", 10001),
             ("raster", "min_dpi", 300.0),
@@ -294,7 +306,10 @@ hocr_word(
             Dict("extra" => Dict()),
         )
         @test_throws "unknown key 'width' at [columns]" bad("columns", "width", 86.0)
-        @test_throws "unknown key 'language' at [ocr]" bad("ocr", "language", "eng")
+        @test_throws "unknown key 'engine' at [ocr]" bad("ocr", "engine", "lstm")
+        @test (defaults.ocr_language, defaults.ocr_max_megapixels) == ("eng", 200.0)
+        @test validate_settings(Dict("ocr" => Dict("language" => "eng+deu"))).ocr_language ==
+              "eng+deu"
         @test (defaults.min_font_pt, defaults.min_script_pt) == (7.0, 5.5)
         @test (
             defaults.ocr_enabled,
@@ -671,30 +686,63 @@ hocr_word(
             @test script_flags([base, run(6, 10, 4, 7, 7)]) == [false, false]
             @test script_flags([base, run(6, -7, 4, 7, 7)]) == [false, false]
             @test script_flags([base, run(6, -6.9, 4, 7, 7)]) == [false, true]
+            # and off its baseline, which lies 0.8 of the box height below the top: 8 for
+            # the base. Smaller text on that baseline is lettering; a script is shifted
+            # by a tenth of the font size of the base or more
+            @test script_flags([base, run(6, 2.4, 4, 7, 7)]) == [false, false]
+            @test script_flags([base, run(6, 3.3, 4, 7, 7)]) == [false, false]
+            @test script_flags([base, run(6, 3.5, 4, 7, 7)]) == [false, true]
+            @test script_flags([base, run(6, 1.3, 4, 7, 7)]) == [false, true]
+            # a script may stand before its base and end where the base begins
+            @test script_flags([run(-4, -2, 4, 7, 7), base]) == [true, false]
+            @test script_flags([run(-8, -2, 4, 7, 7), base]) == [false, false]
             # small text alone, or beside text of its own size, is lettering
             @test script_flags([run(0, 0, 20, 7, 7)]) == [false]
             @test script_flags([run(0, 0, 20, 7, 7), run(20, 0, 20, 7, 7)]) ==
                   [false, false]
-            # the runs that continue a script count with it, one after the other
+            # the runs that continue a script on its baseline count with it
             chain = [base, run(6, 5, 4, 7, 7), run(10, 5, 8, 7, 7), run(18, 5, 4, 7.5, 7.5)]
             @test script_flags(chain) == [false, true, true, true]
             # whatever their order in the file
             @test script_flags(reverse(chain)) == [true, true, true, false]
-            # but not a run of another size, nor one further along the line
+            # but not a run of another size, one further along the line, or one that
+            # leaves the baseline of the script
             @test script_flags([base, run(6, 5, 4, 7, 7), run(10, 5, 8, 9, 9)]) ==
                   [false, true, false]
             @test script_flags([base, run(6, 5, 4, 7, 7), run(13, 5, 8, 7, 7)]) ==
                   [false, true, false]
-            # turned text, which has no width: within the column of a larger turned run,
-            # left edges within one font size of it, top edges within two
-            turned(left, top, size) = TextRun(left, top, 0, size, size, "x")
+            @test script_flags([base, run(6, 5, 4, 7, 7), run(10, 7, 8, 7, 7)]) ==
+                  [false, true, false]
+            # turned text has no width; left and top are those of the origin of the
+            # string, as if it stood upright there. A script is shifted across the line
+            # by a tenth of the font size of its base at least and one font size at most,
+            # and lies within the reach of the base along the line, one font size for
+            # each of its characters and one more
+            turned(left, top, size, text = "x") = TextRun(left, top, 0, size, size, text)
             big = turned(51, 411, 41)
             @test script_flags([big, turned(33, 383, 24)]) == [false, true]
-            @test script_flags([big, turned(33, 411 - 82, 24)]) == [false, true]
-            @test script_flags([big, turned(33, 411 - 83, 24)]) == [false, false]
+            # along the line: the origins are 0.8 box heights below the tops, 443.8 for
+            # the base; a reach of two font sizes, 82, ends at origins of 361.8 and 525.8
+            @test script_flags([big, turned(33, 343, 24)]) == [false, true]
+            @test script_flags([big, turned(33, 342, 24)]) == [false, false]
+            @test script_flags([big, turned(33, 506, 24)]) == [false, true]
+            @test script_flags([big, turned(33, 507, 24)]) == [false, false]
+            # a longer base reaches further
+            word = turned(51, 411, 41, "Amplitude")
+            @test script_flags([word, turned(33, 100, 24)]) == [false, true]
+            @test script_flags([word, turned(33, 10, 24)]) == [false, false]
+            # across the line
             @test script_flags([big, turned(51 + 41, 383, 24)]) == [false, true]
             @test script_flags([big, turned(51 + 42, 383, 24)]) == [false, false]
+            @test script_flags([big, turned(51 - 5, 383, 24)]) == [false, true]
+            @test script_flags([big, turned(51 - 4, 383, 24)]) == [false, false]
+            @test script_flags([big, turned(51, 383, 24)]) == [false, false]
             @test script_flags([big, turned(33, 383, 31)]) == [false, false]
+            # a turned run on the baseline of a script continues it
+            @test script_flags([big, turned(33, 383, 24), turned(33, 360, 24)]) ==
+                  [false, true, true]
+            @test script_flags([big, turned(33, 383, 24), turned(51, 360, 24)]) ==
+                  [false, true, false]
             # an upright base makes no script of a turned run, nor the reverse
             @test script_flags([run(0, 0, 60, 41, 41), turned(60, 0, 24)]) == [false, false]
             @test script_flags([turned(0, 0, 41), run(0, 0, 10, 24, 24)]) == [false, false]
@@ -762,6 +810,58 @@ hocr_word(
                 @test detail_of(report, :text_size) ==
                       "smallest text 6.0 pt after scaling by 1.000 (minimum 7.0 pt)"
 
+                # review fa-scripts-ocr (2026-12-05): text set smaller on the baseline of
+                # a larger run is lettering and fails as such
+                inline = draw_pdf(joinpath(scratch, "inline.pdf"), 178MM, 100MM) do cr
+                    face(cr, 12.0)
+                    advance = text_extents(cr, "Spectrum")[5]
+                    move_to(cr, 30, 60)
+                    show_text(cr, "Spectrum")
+                    face(cr, 6.0)
+                    move_to(cr, 30 + advance, 60)
+                    show_text(cr, "(normalised)")
+                end
+                report = audit(inline, 178)
+                @test status_of(report, :text_size) == :fail
+                @test detail_of(report, :text_size) ==
+                      "smallest text 6.0 pt after scaling by 1.000 (minimum 7.0 pt)"
+                # a mass number before its symbol is a script
+                isotope = draw_pdf(joinpath(scratch, "isotope.pdf"), 178MM, 100MM) do cr
+                    face(cr, 6.0)
+                    advance = text_extents(cr, "235")[5]
+                    move_to(cr, 30, 60 - 3.6)
+                    show_text(cr, "235")
+                    face(cr, 9.0)
+                    move_to(cr, 30 + advance, 60)
+                    show_text(cr, "U")
+                end
+                report = audit(isotope, 178)
+                @test status_of(report, :text_size) == :pass
+                @test detail_of(report, :text_size) ==
+                      "text 9.0 to 9.0 pt after scaling by 1.000; sub- and superscripts from 6.0 pt"
+                # an exponent after a whole word in turned text, read upwards or downwards
+                for angle in (-π / 2, π / 2)
+                    squared = draw_pdf(joinpath(scratch, "squared.pdf"), 178MM, 100MM) do cr
+                        Cairo.save(cr)
+                        translate(cr, 60, 140)
+                        rotate(cr, angle)
+                        face(cr, 9.0)
+                        advance = text_extents(cr, "Amplitude")[5]
+                        move_to(cr, 0, 0)
+                        show_text(cr, "Amplitude")
+                        face(cr, 6.0)
+                        move_to(cr, advance, -3.6)
+                        show_text(cr, "2")
+                        Cairo.restore(cr)
+                    end
+                    report = audit(squared, 178)
+                    @test status_of(report, :text_size) == :pass
+                    @test endswith(
+                        detail_of(report, :text_size),
+                        "sub- and superscripts from 6.0 pt",
+                    )
+                end
+
                 # an axis label turned by a quarter, with a unit that carries an exponent
                 turned = draw_pdf(joinpath(scratch, "turned.pdf"), 178MM, 100MM) do cr
                     show_label(cr, 9.0, 60, 60, "Time t [s]")
@@ -800,7 +900,8 @@ hocr_word(
                   $(hocr_word("0.25", 100, 100, 190, 147, 96))
                   <span class="ocrx_word" title="bbox 300 100 380 148; x_wconf 91"><strong>12</strong></span>
                   $(hocr_word("−3", 500, 101, 560, 147, 88))
-                  $(hocr_word("1,5", 700, 100, 780, 150, 80))
+                  $(hocr_word("1.5", 700, 100, 780, 150, 80))
+                  $(hocr_word("2,5", 600, 100, 680, 162, 99))
                   $(hocr_word("Hz", 800, 100, 860, 160, 95))
                   $(hocr_word("1e5", 900, 100, 990, 147, 95))
                   $(hocr_word("7", 1000, 100, 1020, 147, 79))
@@ -810,13 +911,19 @@ hocr_word(
                 """
             words = parse_hocr_words(hocr)
             # the word without a confidence is left out
-            @test [word.text for word in words] == ["0.25", "12", "−3", "1,5", "Hz", "1e5", "7"]
+            @test [word.text for word in words] == ["0.25", "12", "−3", "1.5", "2,5", "Hz", "1e5", "7"]
             second = words[2]
             @test (second.x0, second.y0, second.x1, second.y1, second.confidence) ==
                   (300, 100, 380, 148, 91)
             @test isempty(parse_hocr_words("<html><body></body></html>"))
+            # a box that is no number an Int holds leaves its word out
+            @test isempty(
+                parse_hocr_words(hocr_word("5", 0, 0, 10, "99999999999999999999", 95)),
+            )
+            @test tesseract_version(joinpath(dir, "no-such-program")) == "unknown"
             # the numerals with a confidence of 80 or more are 47, 48, 46 and 50 px high;
-            # at 600 dpi, 47 px are 47 / 600 × 25.4 = 1.98967 mm
+            # at 600 dpi, 47 px are 47 / 600 × 25.4 = 1.98967 mm. The number with a decimal
+            # comma, whose box reaches below the digits, is left out
             heights = numeral_heights_mm(hocr, 600, 80)
             @test heights ≈ [47, 48, 46, 50] ./ 600 .* 25.4
             @test heights[1] ≈ 1.98967 atol = 1.0e-5
@@ -838,9 +945,10 @@ hocr_word(
                 # 1.95 mm
                 @test numerals("fig.png", 178) == (
                     :pass,
-                    "numerals 2.01 mm high, median of 4 read by OCR; smallest 1.95 mm",
+                    "numerals 2.01 mm high, median of 4 read by OCR (tesseract 9.9.9); smallest 1.95 mm",
                 )
                 @test calls() == ["4205 2403 --psm 11 -l eng hocr"]
+                @test tesseract_version(stub) == "9.9.9"
                 # a PDF without text, 86 mm × 60 mm: 2031.5 px × 1417.3 px
                 @test first(numerals("notext.pdf", 86)) == :pass
                 width, height = parse.(Int, split(last(calls()))[1:2])
@@ -853,7 +961,7 @@ hocr_word(
                 strict = with_settings(ocr; min_digit_mm = 2.02)
                 @test numerals("notext.pdf", 86; with = strict) == (
                     :warn,
-                    "numerals 2.01 mm high, median of 4 read by OCR (minimum 2.02 mm); smallest 1.95 mm",
+                    "numerals 2.01 mm high, median of 4 read by OCR (tesseract 9.9.9; minimum 2.02 mm); smallest 1.95 mm",
                 )
                 report = audit_figure(fixture("notext.pdf"), strict; target_mm = 86.0)
                 @test worst_status(report) == :warn
@@ -864,7 +972,7 @@ hocr_word(
                 coarse = with_settings(ocr; ocr_render_dpi = 300)
                 @test numerals("fig.png", 178; with = coarse) == (
                     :pass,
-                    "numerals 4.02 mm high, median of 4 read by OCR; smallest 3.89 mm",
+                    "numerals 4.02 mm high, median of 4 read by OCR (tesseract 9.9.9); smallest 3.89 mm",
                 )
                 @test last(calls()) == "2102 1201 --psm 11 -l eng hocr"
                 # two numerals with a confidence of 90 or more are too few
@@ -877,6 +985,34 @@ hocr_word(
                 @test numerals("fig.png", 400; with = huge) ==
                       (:skip, "render of 37795 × 21597 px too large for OCR")
                 @test length(calls()) == count
+                # the cutoff is a setting: 4205 × 2403 px are 10.1 megapixels
+                frugal = with_settings(ocr; ocr_max_megapixels = 10.0)
+                @test numerals("fig.png", 178; with = frugal) ==
+                      (:skip, "render of 4205 × 2403 px too large for OCR")
+                # the language data are a setting
+                german = with_settings(ocr; ocr_language = "deu")
+                numerals("fig.png", 178; with = german)
+                @test last(calls()) == "4205 2403 --psm 11 -l deu hocr"
+                # a page is rendered within its CropBox, the box whose width the audit
+                # reads: 86 mm × 60 mm here, inside a MediaBox twice as large
+                boxed = joinpath(scratch, "boxed.pdf")
+                write(
+                    boxed,
+                    """
+                    %PDF-1.4
+                    1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj
+                    2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj
+                    3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 487.6 340.2] /CropBox [0 0 243.8 170.1] /Contents 4 0 R >> endobj
+                    4 0 obj << /Length 22 >> stream
+                    10 10 100 100 re S
+                    endstream endobj
+                    trailer << /Root 1 0 R >>
+                    """,
+                )
+                audit_figure(boxed, ocr; target_mm = 86.0)
+                width, height = parse.(Int, split(last(calls()))[1:2])
+                @test abs(width - 2031.5) <= 1 && abs(height - 1417.3) <= 1
+                count = length(calls())
                 # text that the file holds is not read by OCR, nor is an SVG
                 @test numerals("double.pdf", 178) ==
                       (:skip, "text sizes are read from the file")
@@ -888,6 +1024,15 @@ hocr_word(
                     "fig.png",
                     178;
                     with = with_settings(ocr; tesseract = failing),
+                ) == (:skip, "tesseract failed; numerals not measured")
+                # a program that cannot be started is a failure of the same kind
+                broken = joinpath(scratch, "unstartable")
+                write(broken, "#!/nonexistent/interpreter\n")
+                chmod(broken, 0o755)
+                @test numerals(
+                    "fig.png",
+                    178;
+                    with = with_settings(ocr; tesseract = broken),
                 ) == (:skip, "tesseract failed; numerals not measured")
                 absent = joinpath(scratch, "no-such-program")
                 @test numerals(
@@ -934,7 +1079,7 @@ hocr_word(
                     report = audit_figure(path, live; target_mm = 127.0)
                     detail = detail_of(report, :numerals)
                     m = match(
-                        r"^numerals ([0-9.]+) mm high, median of (\d+) read by OCR",
+                        r"^numerals ([0-9.]+) mm high, median of (\d+) read by OCR \(tesseract [0-9.]+\)",
                         detail,
                     )
                     @test m !== nothing
