@@ -4,6 +4,18 @@ Notable changes to the workbench. The repository itself carries no version; the
 `HardwareDiagnostics` package follows semantic versioning and its version is given where
 a change belongs to it.
 
+## 2026-12-05
+
+### Changed
+
+- CI: the test job may take 90 minutes, since a run from an empty depot compiles every
+  environment twice on the compat floor. A later run of the same ref and event cancels
+  the one in progress. The manifests each run resolved are kept for 30 days as a workflow
+  artifact. A manual run takes a prefix for its cache key, and a new prefix starts from
+  an empty depot.
+- `test.jl` times the instantiation and the tests of a suite apart and prints Pkg's count
+  of the packages it precompiled.
+
 ## 2026-12-02
 
 ### Changed

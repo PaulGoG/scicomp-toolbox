@@ -6,19 +6,27 @@ on:
   pull_request:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      cache_prefix:
+        description: Prefix of the Julia cache key; a new value starts from an empty depot
+        type: string
+        default: ''
 
 permissions:
   contents: read
 
+# a later run of the same ref and event supersedes the one in progress; a manual run
+# with its own cache prefix stays apart from the runs of a push
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: ${{ startsWith(github.ref, 'refs/pull/') }}
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}-${{ inputs.cache_prefix }}
+  cancel-in-progress: true
 
 jobs:
   test:
     name: Julia ${{ matrix.version }} - ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 60
+    # a run from an empty depot compiles every environment twice on the compat floor
+    timeout-minutes: 90
     permissions:
       actions: write # julia-actions/cache prunes the caches it created
       contents: read
@@ -40,8 +48,18 @@ jobs:
           # 'min' reads the julia compat entry of this environment; all declare the same
           project: hardware-diagnostics
       - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
+        with:
+          key-prefix: ${{ inputs.cache_prefix }}
       - name: Test suites of every sub-environment
         run: julia --color=yes test.jl
+      - name: Resolved manifests of this run
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: manifests-julia-${{ matrix.version }}
+          path: '*/Manifest.toml'
+          if-no-files-found: warn
+          retention-days: 30
       - name: Standalone script smoke tests
         run: |
           julia --color=yes run.jl sysinfo
@@ -100,5 +118,7 @@ jobs:
         with:
           version: '1'
       - uses: julia-actions/cache@9353db09a0f2bbbdec6f41791918c75d37391b36 # v3.5.0
+        with:
+          key-prefix: ${{ inputs.cache_prefix }}
       - name: project-scaffold suite with the floor run
         run: julia --color=yes test.jl project-scaffold

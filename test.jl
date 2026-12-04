@@ -15,7 +15,8 @@ const REPO_ROOT = @__DIR__
 struct SuiteResult
     name::String
     passed::Bool
-    duration_s::Float64
+    instantiate_s::Float64
+    test_s::Float64
 end
 
 """
@@ -58,24 +59,52 @@ function discover_test_suites(target::Union{String, Nothing} = nothing)
 end
 
 """
+    precompile_summary(output::AbstractString) -> Vector{String}
+
+The lines of Pkg's output that count the packages it precompiled, such as
+`286 dependencies successfully precompiled in 235 seconds. 12 already precompiled.`,
+without their indentation. Empty when nothing was compiled.
+"""
+function precompile_summary(output::AbstractString)
+    lines = String[]
+    for line in eachsplit(output, '\n')
+        occursin(r"\bdependenc(?:y|ies)\b.*\bprecompil", line) && push!(lines, strip(line))
+    end
+    return lines
+end
+
+"""
     run_suite(name::String) -> SuiteResult
 
-Instantiate the environment `name` and run its tests in a child process.
+Instantiate the environment `name` and run its tests in a child process. Of the
+instantiation only Pkg's count of precompiled packages is printed, the whole output
+when it fails; the two stages are timed apart.
 """
 function run_suite(name::String)
     dir = joinpath(REPO_ROOT, name)
     julia = `$(Base.julia_cmd()) --startup-file=no --project=$dir`
     println("\n>>> $name")
     t_start = time()
-    instantiate =
-        run(ignorestatus(`$julia -e 'using Pkg; Pkg.instantiate(; io = devnull)'`))
+    output = IOBuffer()
+    instantiate = run(
+        pipeline(
+            ignorestatus(`$julia -e 'using Pkg; Pkg.instantiate()'`);
+            stdout = output,
+            stderr = output,
+        ),
+    )
+    instantiate_s = time() - t_start
+    text = String(take!(output))
     if !success(instantiate)
+        print(stderr, text)
         println(
             stderr,
             "<<< $name: instantiation failed (exit $(exit_status(instantiate)))",
         )
-        return SuiteResult(name, false, time() - t_start)
+        return SuiteResult(name, false, instantiate_s, 0.0)
     end
+    foreach(line -> println("    ", line), precompile_summary(text))
+    @printf("    instantiated in %.1f s\n", instantiate_s)
     cmd =
         is_package(dir) ? `$julia -e 'using Pkg; Pkg.test()'` :
         `$julia $(joinpath(dir, "test", "runtests.jl"))`
@@ -86,16 +115,17 @@ function run_suite(name::String)
         "GIT_CONFIG_GLOBAL" => (Sys.iswindows() ? "NUL" : "/dev/null"),
         "GIT_CONFIG_NOSYSTEM" => "1",
     )
+    t_test = time()
     process = run(ignorestatus(cmd))
-    elapsed = time() - t_start
+    test_s = time() - t_test
     passed = success(process)
     @printf(
-        "<<< %s: %s (%.1f s)\n",
+        "<<< %s: %s (tests %.1f s)\n",
         name,
         passed ? "passed" : "FAILED (exit $(exit_status(process)))",
-        elapsed
+        test_s
     )
-    return SuiteResult(name, passed, elapsed)
+    return SuiteResult(name, passed, instantiate_s, test_s)
 end
 
 function main(args::Vector{String} = ARGS)
@@ -114,13 +144,22 @@ function main(args::Vector{String} = ARGS)
     results = [run_suite(name) for name in suites]
 
     println("\nSummary")
-    @printf("  %-28s %-8s %10s\n", "suite", "status", "duration")
+    @printf(
+        "  %-28s %-8s %13s %10s %10s\n",
+        "suite",
+        "status",
+        "instantiation",
+        "tests",
+        "total"
+    )
     for r in results
         @printf(
-            "  %-28s %-8s %8.1f s\n",
+            "  %-28s %-8s %11.1f s %8.1f s %8.1f s\n",
             r.name,
             r.passed ? "passed" : "FAILED",
-            r.duration_s
+            r.instantiate_s,
+            r.test_s,
+            r.instantiate_s + r.test_s
         )
     end
     all(r -> r.passed, results) || exit(1)
