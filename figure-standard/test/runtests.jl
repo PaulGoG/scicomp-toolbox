@@ -1090,6 +1090,17 @@ end
             step = minimum(diff(positions))
             @test all(abs.(parse.(Float64, labels) .- positions) .<= 0.01 * step)
         end
+        # review fs-ticks-fix-h: a range a few units in the last place wide (16 of them
+        # at 8 are 2.8×10⁻¹⁴) keeps distinct positions and labels in ascending order
+        for width in (2.0e-14, 5.0e-14, 1.0e-13)
+            positions, labels = log_ticks(8.0, 8.0 + width)
+            @test allunique(positions)
+            @test issorted(positions)
+            @test allunique(flat.(labels))
+            parsed = parse.(Float64, labels)
+            @test issorted(parsed)
+            @test all(abs.(parsed .- positions) .<= 0.5 * minimum(diff(positions)))
+        end
         @test_throws ArgumentError log_ticks(big"1e-400", big"1e-350")
         @test_throws ArgumentError log_ticks(1, big"1e400")
     end
@@ -1197,6 +1208,66 @@ end
         @test axis_multiplier(typemin(Int), 0) == 18
         @test axis_multiplier(typemin(Int) // 1, 0) == 18
         @test_throws ArgumentError multiplier_format(1)
+        # review fs-ticks-fix-h (2026-12-04); expected values derived by hand.
+        # The decade is decided on the nine digits a label prints: 9.99999999 keeps its
+        # decade, 9.999999996 reads 10.0000000 and takes the next one
+        @test FigureStandard.decade_exponent(9.99999999e35) == 35
+        @test FigureStandard.decade_exponent(9.999999996e35) == 36
+        @test flat.(FigureStandard.linear_labels([5.0e35, 9.99999999e35], false)) ==
+              ["5.00000000×10^{35}", "9.99999999×10^{35}"]
+        @test flat.(FigureStandard.linear_labels([5.0e35, 9.999999996e35], false)) ==
+              ["0.5×10^{36}", "1.0×10^{36}"]
+        # at every magnitude the largest mantissa prints within [1, 10) and the label
+        # states its tick to nine digits
+        mantissa_and_exponent(label) = begin
+            m = match(r"^(?:([0-9.]+)×)?10\^\{(−?[0-9]+)\}$", label)
+            m === nothing && return (parse(Float64, label), 0)
+            mantissa = m.captures[1] === nothing ? 1.0 : parse(Float64, m.captures[1])
+            (mantissa, parse(Int, replace(m.captures[2], "−" => "-")))
+        end
+        for k in -300:25:300,
+            digits in (
+                "9.99999999",
+                "9.999999994",
+                "9.999999995",
+                "9.999999996",
+                "9.9999999999",
+                "1.0",
+                "1.00000001",
+                "2.5",
+            )
+
+            v = parse(Float64, "$(digits)e$k")
+            labels = flat.(FigureStandard.linear_labels([v / 2, v], false))
+            mantissa, exponent = mantissa_and_exponent(last(labels))
+            if exponent == 0
+                # a decade of 10⁻¹, 10⁰ or 10¹ is written out
+                @test isapprox(mantissa, v; rtol = 1.0e-8)
+            else
+                @test 1 <= mantissa < 10
+                @test isapprox(big(mantissa) * big(10.0)^exponent, big(v); rtol = 1.0e-8)
+            end
+        end
+        # a range 20 units in the last place wide near 0.001, which takes no multiplier:
+        # 0.001 is stored as 0.00100000000000000002…, the other end 4.3368e-18 above it;
+        # the labels first differ at the eighteenth decimal
+        @test multiplier_format(0)([0.001, 0.001 + 20 * eps(0.001)]) ==
+              ["0.001000000000000000", "0.001000000000000004"]
+        # a printed label is its value rounded at the decimals shown
+        for values in (
+            [0.1, 0.2, 0.30000000000000004],
+            [1.0, 1.5, 2.0],
+            [0.0, 1234.5, 2469.0],
+            [-7.25, -3.625, 0.0],
+            [0.001, 0.0015, 0.002],
+        )
+            labels = multiplier_format(0)(values)
+            shown = [occursin('.', l) ? length(last(split(l, '.'))) : 0 for l in labels]
+            @test allequal(shown)
+            parsed = parse.(Float64, replace.(labels, "−" => "-"))
+            @test all(abs.(parsed .- values) .<= 0.5 * 10.0^(-first(shown)))
+            @test allunique(labels)
+        end
 
         # as tick format of an axis
         with_theme(theme_standard()) do

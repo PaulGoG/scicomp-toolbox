@@ -162,12 +162,15 @@ function log_ticks(low::Real, high::Real; style::Symbol = :auto)
             linear = Makie.get_tickvalues(locator, lo, hi)
             # binary noise of the linear ticks, such as 1.2000000000000002, is dropped:
             # a tick moves to its rounding to 12 digits only within 16 units in the last
-            # place, so the ticks of a very narrow range keep their positions
+            # place, so the ticks of a very narrow range keep their positions, and not at
+            # all where two ticks of a range a few such units wide would meet
             function denoised(v)
                 rounded = round(Float64(v); sigdigits = 12)
-                return abs(rounded - v) <= 16 * eps(Float64(v)) ? rounded : Float64(v)
+                return abs(rounded - v) <= NOISE_ULPS * eps(Float64(v)) ? rounded :
+                       Float64(v)
             end
             positions = Float64[denoised(v) for v in linear]
+            allunique(positions) || (positions = Float64[Float64(v) for v in linear])
             sort!(filter!(inside, positions))
             return (positions, linear_labels(positions, plain_style(positions)))
         end
@@ -224,17 +227,27 @@ end
 """
     decade_exponent(value::Float64) -> Int
 
-The exponent n with 10ⁿ ≤ `value` < 10ⁿ⁺¹ for a positive finite `value`, where a value
-less than a relative `TICK_TOLERANCE` below 10ⁿ⁺¹ counts as 10ⁿ⁺¹. The margin covers the
-powers of ten, at which `log10` may fall short of the integer, and the values that the
-labels, which round at the same tolerance, would print as 10ⁿ⁺¹: a mantissa that prints
-as 10 is never produced. The quotient `value / 10ⁿ⁺¹` is that of
-[`scaled_values`](@ref), exact also where 10ⁿ⁺¹ is not a normal float.
+The exponent n of the decade in which the label of the positive finite `value` lies:
+10ⁿ ≤ `value` < 10ⁿ⁺¹, except that a value whose mantissa `value / 10ⁿ` reads `10` at the
+nine significant digits of a label ([`mantissa_digits`](@ref)) counts as 10ⁿ⁺¹. The
+decade is decided on the printed digits, the same that [`linear_labels`](@ref) shows, so
+that no mantissa prints as 10; this also covers the powers of ten at which `log10` falls
+short of the integer.
 """
 function decade_exponent(value::Float64)
     k = floor(Int, log10(value))
-    only(scaled_values((value,), k + 1)) >= 1 - TICK_TOLERANCE && (k += 1)
+    startswith(mantissa_digits(value, k), "10.") && (k += 1)
     return k
+end
+
+"""
+    mantissa_digits(value::Float64, exponent::Integer) -> String
+
+`value / 10^exponent` printed with eight decimals, nine significant digits for a mantissa
+between 1 and 10; the quotient is that of [`scaled_values`](@ref).
+"""
+function mantissa_digits(value::Float64, exponent::Integer)
+    return @sprintf("%.*f", MANTISSA_DECIMALS, only(scaled_values((value,), exponent)))
 end
 
 """
@@ -257,40 +270,66 @@ function multiplier_label(exponent::Integer)
     return rich("×10", superscript(minus_sign(string(exponent))))
 end
 
-"Largest number of decimals of a tick label; the tolerance of the ticks ends there."
-const MAX_DECIMALS = 9
+"Significant digits at which tick values are read: binary noise lies far beyond them."
+const LABEL_DIGITS = 9
 
-"Largest number of decimals of a label that tells ticks closer than the tolerance apart."
-const MAX_DECIMALS_APART = 17
+"Decimals of a mantissa between 1 and 10 read at `LABEL_DIGITS` significant digits."
+const MANTISSA_DECIMALS = LABEL_DIGITS - 1
+
+"""
+Largest number of decimals of a label that tells apart ticks which agree in their first
+`LABEL_DIGITS` digits: it separates any two `Float64` values of magnitude 10⁻³ or more,
+the smallest an axis without multiplier carries.
+"""
+const MAX_DECIMALS_APART = 20
+
+"Units in the last place within which two values are one tick written with binary noise."
+const NOISE_ULPS = 16
+
+"Fraction of the range of the ticks below which such a pair counts as one tick."
+const NOISE_SPAN_FRACTION = 1.0e-3
 
 """
     label_decimals(values::Vector{Float64}) -> Int
 
-Decimals at which every value of `values` is printed exactly within the tolerance, at most
-`MAX_DECIMALS`, and at which values that are not the same tick print different labels,
-if need be with up to `MAX_DECIMALS_APART` decimals. Values within 16 units in the last
-place of the largest magnitude count as the same tick written with binary noise.
+Decimals of the labels of `values`. The values are read at `LABEL_DIGITS` significant
+digits of the largest magnitude, printed as decimals, and the labels take the fewest
+decimals that keep every digit read; binary noise such as 0.30000000000000004 lies beyond
+those digits. The decision is made on the printed digits, so that no comparison of floats
+with a tolerance enters. Ticks that agree in all those digits and are not the same tick
+get more decimals until they print apart, at most `MAX_DECIMALS_APART`. Two values are
+the same tick, written with binary noise, when they lie within `NOISE_ULPS` units in the
+last place of the largest magnitude and within `NOISE_SPAN_FRACTION` of the range the
+values span; the second condition keeps the ticks of a range a few such units wide apart.
 """
 function label_decimals(values::Vector{Float64})
-    noise = 16 * eps(maximum(abs, values; init = 0.0))
+    isempty(values) && return 0
+    largest = maximum(abs, values)
+    # decimals that hold the significant digits of the largest magnitude
+    read = if largest > 0 && isfinite(largest)
+        clamp(LABEL_DIGITS - 1 - floor(Int, log10(largest)), 0, MAX_DECIMALS_APART)
+    else
+        LABEL_DIGITS
+    end
+    span = maximum(values) - minimum(values)
+    noise = min(NOISE_ULPS * eps(largest), NOISE_SPAN_FRACTION * span)
     pairs = [
         (i, j) for i in eachindex(values) for
         j in eachindex(values) if i < j && abs(values[i] - values[j]) > noise
     ]
-    # compared as printed, since `round` and `@sprintf` may round a halfway value
-    # differently, and after the sign of a zero is dropped
-    function apart(d)
-        labels = [signed_label(@sprintf("%.*f", d, c)) for c in values]
-        return all(((i, j),) -> labels[i] != labels[j], pairs)
+    printed(d) = [signed_label(@sprintf("%.*f", d, c)) for c in values]
+    apart(labels) = all(((i, j),) -> labels[i] != labels[j], pairs)
+    digits = printed(read)
+    if apart(digits)
+        # trailing zeros shared by every label carry nothing
+        spare = minimum(digits) do label
+            occursin('.', label) || return 0
+            return length(label) - length(rstrip(label, '0'))
+        end
+        return read - min(spare, read)
     end
-    for d in 0:MAX_DECIMALS
-        exact(c) = abs(round(c; digits = d) - c) <= TICK_TOLERANCE * max(1, abs(c))
-        all(exact, values) && apart(d) && return d
-    end
-    # ticks that share a label at MAX_DECIMALS, which always prints exactly within the
-    # tolerance: more decimals until they print apart
-    for d in MAX_DECIMALS:MAX_DECIMALS_APART
-        apart(d) && return d
+    for d in (read + 1):MAX_DECIMALS_APART
+        apart(printed(d)) && return d
     end
     return MAX_DECIMALS_APART
 end
@@ -318,7 +357,7 @@ function scaled_values(values, exponent::Integer)
     return Float64[Float64(v) / 10.0^half / 10.0^(exponent - half) for v in values]
 end
 
-"Labels of `values`, all with the same decimals: the fewest that represent every value."
+"Labels of `values`, all with the decimals [`label_decimals`](@ref) finds for them."
 function decimal_labels(values::Vector{Float64})
     d = label_decimals(values)
     return String[signed_label(@sprintf("%.*f", d, c)) for c in values]
@@ -352,14 +391,23 @@ Labels of linear ticks on a logarithmic axis, with as many digits as tell the ti
 apart: plain decimals when `plain`, otherwise mantissas of the power of ten of the
 largest tick, `m×10ⁿ`. A power of ten of 10⁻¹, 10⁰ or 10¹ gives plain decimals as well,
 so that such a factor is never shown. The digits are those of the mantissas at every
-magnitude: a plain decimal is the mantissa with its point moved.
+magnitude: a plain decimal is the mantissa with its point moved. The largest mantissa
+prints as at least 1 and less than 10: a largest tick that reads as the next power of ten
+at nine significant digits ([`decade_exponent`](@ref)) is labelled as that power.
 """
 function linear_labels(positions::Vector{Float64}, plain::Bool)
     isempty(positions) && return Any[]
     # the decade of the largest tick itself: rounded to three digits first, 99980 would
     # count as 10⁵ and give mantissas below one
-    k = decade_exponent(maximum(positions))
-    mantissas = decimal_labels(scaled_values(positions, k))
+    largest = maximum(positions)
+    k = decade_exponent(largest)
+    values = scaled_values(positions, k)
+    # read as the power of ten, the largest tick is that power: its mantissa is one, not
+    # the 0.999999999… the quotient holds
+    for i in eachindex(positions)
+        positions[i] == largest && values[i] < 1 && (values[i] = 1.0)
+    end
+    mantissas = decimal_labels(values)
     (plain || k in (-1, 0, 1)) && return Any[shift_decimal(m, k) for m in mantissas]
     exponent = minus_sign(string(k))
     labels = Any[]
@@ -375,9 +423,9 @@ end
 
 Tick format of a linear axis whose labels carry the common factor 10^`exponent`, for
 `Axis(...; ytickformat = multiplier_format(n))`. The returned function maps the tick
-values to labels: each value divided by 10^`exponent`, all printed with the fewest
-decimals (at most nine) that represent every one of them and tell distinct values apart,
-more where ticks lie closer than that, the minus sign U+2212, and no sign on zero.
+values to labels: each value divided by 10^`exponent` and read at nine significant
+digits of the largest, all printed with the fewest decimals that keep those digits, more
+(up to 20) where distinct ticks agree in them, the minus sign U+2212, and no sign on zero.
 
 Throws `ArgumentError` for `exponent = 1`, which is folded into the tick values, and for
 an exponent outside −324 to 308, the decades of `Float64`.
