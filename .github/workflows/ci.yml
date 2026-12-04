@@ -25,7 +25,8 @@ jobs:
   test:
     name: Julia ${{ matrix.version }} - ${{ matrix.os }}
     runs-on: ${{ matrix.os }}
-    # a run from an empty depot compiles every environment twice on the compat floor
+    # room for a run from an empty depot; on the compat floor the suite that keeps its
+    # bounds checks and the package project-scaffold generates still compile twice
     timeout-minutes: 90
     permissions:
       actions: write # julia-actions/cache prunes the caches it created
@@ -52,13 +53,17 @@ jobs:
           key-prefix: ${{ inputs.cache_prefix }}
       - name: Test suites of every sub-environment
         run: julia --color=yes test.jl
-      - name: Resolved manifests of this run
-        if: ${{ !cancelled() }}
+      # the manifests the environments were instantiated with; a job that timed out is
+      # the one whose versions are wanted, and a failed upload does not fail the job
+      - name: Manifests of the instantiated environments
+        if: ${{ always() }}
+        continue-on-error: true
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: manifests-julia-${{ matrix.version }}
+          name: manifests-julia-${{ matrix.version }}-${{ matrix.os }}
           path: '*/Manifest.toml'
           if-no-files-found: warn
+          overwrite: true
           retention-days: 30
       - name: Standalone script smoke tests
         run: |

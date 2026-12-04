@@ -22,7 +22,8 @@ read or write beside an array without a word. Every other suite runs with
 process loads the packages compiled then. The flag is given on every Julia: left to
 itself, `Pkg.test` forces `yes` up to Julia 1.12, which compiles every package of a test
 environment a second time, and takes the mode of the caller from 1.13 on, which checks
-no bounds at all.
+no bounds at all. A `Pkg.test` that a suite starts itself, as project-scaffold does for
+the package it generates, is not reached by the flag and runs as that Julia has it.
 """
 const BOUNDS_CHECKED_SUITES = ("hardware-diagnostics",)
 
@@ -95,8 +96,8 @@ end
 
 Instantiate the environment `name` and run its tests in a child process, with the
 bounds checking [`check_bounds`](@ref) names for it. Of the instantiation only Pkg's
-count of precompiled packages is printed, the whole output when it fails; the two stages
-are timed apart.
+count of precompiled packages is printed, the whole output when it fails or a package
+fails to precompile; the two stages are timed apart.
 """
 function run_suite(name::String)
     dir = joinpath(REPO_ROOT, name)
@@ -121,7 +122,13 @@ function run_suite(name::String)
         )
         return SuiteResult(name, false, instantiate_s, 0.0)
     end
-    foreach(line -> println("    ", line), precompile_summary(text))
+    # a package that fails to precompile does not fail the instantiation: its errors are
+    # shown here, where they arise, and not only when the tests fail to load it
+    if occursin("failed to precompile", text)
+        print(stderr, text)
+    else
+        foreach(line -> println("    ", line), precompile_summary(text))
+    end
     @printf("    instantiated in %.1f s\n", instantiate_s)
     mode = check_bounds(name)
     println("    tests with --check-bounds=", mode)
