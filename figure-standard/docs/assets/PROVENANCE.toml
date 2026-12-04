@@ -4,6 +4,12 @@
 # file.
 
 
+[assets."comparison.png"]
+bytes = 153192
+height_px = 800
+sha256 = "475c1ecab0e6fe44f3f3b83c77f1120cae502742372a59ebbb1e8568c3bc147e"
+width_px = 1600
+
 [assets."corner.png"]
 bytes = 251840
 height_px = 1200
@@ -46,12 +52,12 @@ height_px = 1507
 sha256 = "ebca09214fbf5b690b360292841518f5d05d24606eea8225dbbe1d73af86e002"
 width_px = 1600
 [render]
-commit = "7b5280af82894fc97c034bab1838442073294c0c"
+commit = "881703dd7a3eabf558eef130b19412915df12172"
 dirty = false
 julia = "1.13.4"
 px_per_unit = 1.3333333333333333
 seed = 20261127
-sources_sha256 = "a8cf20416be9521c80f2a55f5e399a1a2cabbdc5101bdd03d8d46cfa23bc89b1"
+sources_sha256 = "e02c1eff09ccc4e002d94203bf9e73831bbefc875078bf995ac6985b6469dcaf"
 
     [render.packages]
     AbstractFFTs = "1.5.0"
@@ -119,7 +125,7 @@ sources_sha256 = "a8cf20416be9521c80f2a55f5e399a1a2cabbdc5101bdd03d8d46cfa23bc89
     FastInterpolations = "0.4.20"
     FastInterpolationsChainRulesCoreExt = "0.4.20"
     FastInterpolationsColorVectorSpaceExt = "0.4.20"
-    FigureStandard = "0.1.1"
+    FigureStandard = "0.2.0"
     FileIO = "1.20.0"
     FilePaths = "0.9.0"
     FilePathsBase = "0.9.24"
