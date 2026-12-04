@@ -280,6 +280,24 @@ end
         @test grid.gci_medium ≈ 1.25 * (q3 - q2) / q2 / (2^1.7 - 1) rtol = 1e-9
         # GCI32 / (r^p GCI21) = φ1 / φ2 on an exact power law
         @test grid.asymptotic_ratio ≈ q1 / q2 rtol = 1e-9
+        # the ratio of the indices is |q1/q2| for every monotone triplet, on a power law
+        # or not, with equal refinement ratios or not: the order comes from the same three
+        # levels, which leaves nothing to test. Here an order of 3 is observed on a
+        # sequence whose asymptotic order is 1 (limit 1, extrapolated 1.0008)
+        off_law(h) = 1 + 0.01h + 0.5h^4
+        mixed = grid_convergence([0.1, 0.2, 0.4], off_law.([0.1, 0.2, 0.4]))
+        @test mixed.order ≈ 3 atol = 1e-9
+        @test mixed.extrapolated ≈ 1.0008 atol = 1e-9
+        @test mixed.asymptotic_ratio ≈ off_law(0.1) / off_law(0.2) rtol = 1e-12
+        for (h, q) in (
+            ([0.1, 0.125, 0.25], [2.0, 3.0, 10.0]),
+            ([0.05, 0.08, 0.2], [1.0, 1.02, 1.3]),
+            ([1.0, 1.5, 4.0], [-3.0, -2.5, 4.0]),
+        )
+            triplet = grid_convergence(h, q)
+            @test !triplet.oscillatory
+            @test triplet.asymptotic_ratio ≈ abs(q[1] / q[2]) rtol = 1e-9
+        end
         @test !grid.oscillatory
         shuffled = grid_convergence([0.4, 0.1, 0.2], synthetic_quantity.([0.4, 0.1, 0.2]))
         @test shuffled.order ≈ grid.order
@@ -620,9 +638,14 @@ end
             @test header ==
                   "series,h1,h2,h3,value1,value2,value3,r21,r32,order,extrapolated," *
                   "relative_error,extrapolated_relative_error,gci_fine,gci_medium," *
-                  "asymptotic_ratio,oscillatory"
+                  "asymptotic_ratio,oscillatory,safety_factor"
             cells = split(row, ',')
-            @test length(cells) == 17 && cells[1] == "\"energy\"" && cells[17] == "false"
+            @test length(cells) == 18 && cells[1] == "\"energy\"" && cells[17] == "false"
+            # the safety factor of the two indices, 1.25 unless configured
+            @test parse(Float64, cells[18]) == 1.25
+            # the report says what the ratio of the indices is
+            @test occursin("GCI32 / (r21^p GCI21)", text)
+            @test occursin("equals |q1/q2| by construction", text)
             numbers = parse.(Float64, cells[2:16])
             q1, q2, q3 = synthetic_quantity.([0.025, 0.05, 0.1])
             @test numbers[1:3] == [0.025, 0.05, 0.1]
@@ -654,8 +677,58 @@ end
                   waved.figure === nothing
             _, row = readlines(waved.grid_csv)
             @test startswith(row, "\"q\",0.1,0.2,0.4,1.0,0.9,1.3,2.0,2.0,")
-            @test endswith(row, ",true")
-            @test occursin("oscillatory convergence", String(take!(io)))
+            @test endswith(row, ",true,1.25")
+            # by hand, with r = 2 and the differences −0.1 and 0.4: p = ln 4 / ln 2 = 2,
+            # q_ext = (4 × 1.0 − 0.9) / 3 = 31/30, e_a = 0.1, e_ext = (1/30) / (31/30) =
+            # 1/31, GCI fine = 1.25 × 0.1 / 3 = 1/24, GCI medium = 1.25 × (0.4 / 0.9) / 3 =
+            # 5/27, their ratio (5/27) / (4 / 24) = 10/9
+            wavy_numbers = parse.(Float64, split(row, ',')[10:16])
+            @test wavy_numbers ≈ [2, 31 / 30, 0.1, 1 / 31, 1 / 24, 5 / 27, 10 / 9] rtol =
+                1e-9
+            wavy_text = String(take!(io))
+            @test occursin("oscillatory convergence", wavy_text)
+            @test !occursin("by construction", wavy_text)
+            # unequal refinement ratios keep their columns apart: h = 0.1, 0.125, 0.25
+            uneven = joinpath(dir, "uneven.csv")
+            open(uneven, "w") do io
+                println(io, "h,energy")
+                for hk in [0.25, 0.125, 0.1]
+                    println(io, "$hk,$(synthetic_quantity(hk))")
+                end
+            end
+            ratios = main(
+                [uneven, "--quantity", "--out-dir", dir, "--no-figure"];
+                io = IOBuffer(),
+            )
+            cells = split(readlines(ratios.grid_csv)[2], ',')
+            @test parse.(Float64, cells[2:4]) == [0.1, 0.125, 0.25]
+            @test parse.(Float64, cells[8:9]) == [1.25, 2.0]
+            @test parse(Float64, cells[10]) ≈ 1.7 atol = 1e-8
+            @test parse(Float64, cells[11]) ≈ 1.5 atol = 1e-8
+            # the two files of a run are named as a pair, also when a name is taken
+            stamp = "2026-01-01_00-00-00"
+            pair = Convergence.paired_paths(dir, "pair", stamp)
+            @test basename.(pair) == (
+                "convergence_pair_$stamp.csv",
+                "convergence_pair_$(stamp)_three-grid.csv",
+            )
+            write(pair[2], "taken\n")
+            pair = Convergence.paired_paths(dir, "pair", stamp)
+            @test basename.(pair) == (
+                "convergence_pair_$stamp#1.csv",
+                "convergence_pair_$stamp#1_three-grid.csv",
+            )
+            write(pair[1], "taken\n")
+            pair = Convergence.paired_paths(dir, "pair", stamp)
+            @test basename.(pair) == (
+                "convergence_pair_$stamp#2.csv",
+                "convergence_pair_$stamp#2_three-grid.csv",
+            )
+            io = IOBuffer()
+            main(["--help"]; io)
+            help = String(take!(io))
+            @test occursin("neither the levels", help) &&
+                  occursin("CSV files and the figure", help)
             # differences that grow under refinement are refused
             growing = joinpath(dir, "growing.csv")
             write(growing, "h,q\n0.4,1.3\n0.2,1.2\n0.1,1.0\n")

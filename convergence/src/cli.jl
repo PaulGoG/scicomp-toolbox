@@ -74,15 +74,22 @@ function write_csv(path::AbstractString, estimates::Vector{Pair{String, OrderEst
 end
 
 """
-    write_grid_csv(path, grids) -> path
+    write_grid_csv(path, grids; safety_factor::Real) -> path
 
 The results of the three-grid procedure of every series as a CSV file with the columns
 `series,h1,h2,h3,value1,value2,value3,r21,r32,order,extrapolated,relative_error,
-extrapolated_relative_error,gci_fine,gci_medium,asymptotic_ratio,oscillatory`, one row per
-series; fine, medium and coarse grid in that order, the relative errors and indices as
-fractions.
+extrapolated_relative_error,gci_fine,gci_medium,asymptotic_ratio,oscillatory,
+safety_factor`, one row per series; fine, medium and coarse grid in that order, the
+relative errors and indices as fractions. `asymptotic_ratio` is GCI₃₂ / (r₂₁ᵖ GCI₂₁),
+equal to |φ₁/φ₂| for a monotone series ([`GridConvergence`](@ref)); `safety_factor` is
+the factor F_s of the two indices, the value passed to [`grid_convergence`](@ref) for
+the run.
 """
-function write_grid_csv(path::AbstractString, grids::Vector{Pair{String, GridConvergence}})
+function write_grid_csv(
+    path::AbstractString,
+    grids::Vector{Pair{String, GridConvergence}};
+    safety_factor::Real,
+)
     header = join(
         (
             "series",
@@ -102,6 +109,7 @@ function write_grid_csv(path::AbstractString, grids::Vector{Pair{String, GridCon
             "gci_medium",
             "asymptotic_ratio",
             "oscillatory",
+            "safety_factor",
         ),
         ",",
     )
@@ -129,6 +137,7 @@ function write_grid_csv(path::AbstractString, grids::Vector{Pair{String, GridCon
                         string(grid.gci_medium),
                         string(grid.asymptotic_ratio),
                         string(grid.oscillatory),
+                        string(safety_factor),
                     ),
                     ",",
                 ),
@@ -136,6 +145,32 @@ function write_grid_csv(path::AbstractString, grids::Vector{Pair{String, GridCon
         end
     end
     return path
+end
+
+"""
+    paired_paths(directory, stem, stamp) -> (levels_path, grid_path)
+
+Paths of the two CSV files of a run, named as a pair:
+`convergence_<stem>_<stamp><suffix>.csv` for the levels and
+`convergence_<stem>_<stamp><suffix>_three-grid.csv` for the three-grid results, with
+`<suffix>` empty for k = 0 and `#k` otherwise, where k ≥ 0 is the smallest integer for
+which neither path exists. Both files therefore carry the same suffix whichever of them
+is written.
+"""
+function paired_paths(
+    directory::AbstractString,
+    stem::AbstractString,
+    stamp::AbstractString,
+)
+    k = 0
+    while true
+        suffix = k == 0 ? "" : "#$(k)"
+        base = "convergence_$(stem)_$(stamp)$(suffix)"
+        levels_path = joinpath(directory, "$(base).csv")
+        grid_path = joinpath(directory, "$(base)_three-grid.csv")
+        (ispath(levels_path) || ispath(grid_path)) || return levels_path, grid_path
+        k += 1
+    end
 end
 
 function usage(io::IO = stdout)
@@ -164,10 +199,11 @@ function usage(io::IO = stdout)
           --xlabel TEXT           x-axis label (default: [figures].xlabel)
           --ylabel TEXT           y-axis label (default: [figures].ylabel)
           --format FMT            pdf | png | svg (default: [figures].format)
-          --out-dir DIR           directory of the CSV and the figure, relative to the
-                                  working directory (default: [output].csv_directory and
-                                  [figures].output_directory, relative to the tool)
-          --no-csv                write no CSV file
+          --out-dir DIR           directory of the CSV files and the figure, relative to
+                                  the working directory (default: [output].csv_directory
+                                  and [figures].output_directory, relative to the tool)
+          --no-csv                write no CSV file (neither the levels nor, with
+                                  --quantity, the three-grid results)
           --no-figure             write no figure
           --config PATH           configuration file (default: config.toml next to the tool)
           -h, --help
@@ -368,18 +404,18 @@ function main(args::Vector{String} = ARGS; io::IO = stdout)
     stem = first(splitext(basename(file)))
     stamp = Libc.strftime("%Y-%m-%d_%H-%M-%S", time())
     csv_path = nothing
+    grid_csv = nothing
+    # one suffix for both files, so that the levels and the three-grid results pair up
+    levels_target, grid_target = paired_paths(csv_directory, stem, stamp)
+    write_table && !(isempty(estimates) && isempty(grids)) && mkpath(csv_directory)
     if write_table && !isempty(estimates)
-        mkpath(csv_directory)
-        target = joinpath(csv_directory, "convergence_$(stem)_$(stamp).csv")
-        csv_path = write_csv(safe_filepath(target), estimates)
+        csv_path = write_csv(levels_target, estimates)
         println(io)
         println(io, "CSV written to ", csv_path)
     end
-    grid_csv = nothing
     if write_table && !isempty(grids)
-        mkpath(csv_directory)
-        target = joinpath(csv_directory, "convergence_$(stem)_$(stamp)_three-grid.csv")
-        grid_csv = write_grid_csv(safe_filepath(target), grids)
+        grid_csv =
+            write_grid_csv(grid_target, grids; safety_factor = settings.safety_factor)
         csv_path === nothing && println(io)
         println(io, "Three-grid results written to ", grid_csv)
     end

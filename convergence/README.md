@@ -110,14 +110,27 @@ e_a    = |(φ₁ − φ₂) / φ₁|,            e_ext = |(φ_ext − φ₁) / �
 GCI21  = F_s e_a / (r21^p − 1),       GCI32 = F_s |(φ₂ − φ₃) / φ₂| / (r32^p − 1)
 ```
 
-with the safety factor F_s = 1.25 that Celik et al. use for three grids. The ratio
-GCI32 / (r21^p GCI21) approaches 1 when the grids lie in the asymptotic range. Under
+with the safety factor F_s = 1.25 that Celik et al. use for three grids. Under
 oscillatory convergence φ_ext and the indices are still those of these formulas, which
-assume a monotone error. The procedure follows Celik, Ghia, Roache, Freitas, Coleman and
-Raad, J. Fluids Eng. 130(7), 078001 (2008),
-doi:[10.1115/1.2960953](https://doi.org/10.1115/1.2960953); the grid convergence index is
-due to Roache, J. Fluids Eng. 116(3), 405–413 (1994),
-doi:[10.1115/1.2910291](https://doi.org/10.1115/1.2910291).
+assume a monotone error.
+
+The report also gives the ratio GCI32 / (r21^p GCI21). For a monotone series it equals
+|φ₁/φ₂| identically, because p is the order observed on the same three grids: three
+levels determine the three unknowns φ_ext, C and p of φ(h) = φ_ext + C h^p exactly and
+leave nothing over to test that model. The ratio therefore approaches 1 for every
+convergent sequence and does not show whether the grids lie in the asymptotic range:
+q = 1 + 0.01 h + 0.5 h⁴ at h = 0.1, 0.2, 0.4 gives p = 3 where the asymptotic order is 1,
+an extrapolated value of 1.0008 where the limit is 1, and a ratio of 0.99825. What does
+show the asymptotic range is the agreement of the observed order with the formal order
+of the scheme, and a fourth level: the pairwise orders (error mode) or the three-grid
+orders of successive triplets drift while the sequence is not yet in it.
+
+The procedure follows Celik, Ghia, Roache, Freitas, Coleman and Raad, J. Fluids Eng.
+130(7), 078001 (2008), doi:[10.1115/1.2960953](https://doi.org/10.1115/1.2960953), who
+report the order, the extrapolated value, the two relative errors and the fine-grid
+index. The grid convergence index is due to Roache, J. Fluids Eng. 116(3), 405–413
+(1994), doi:[10.1115/1.2910291](https://doi.org/10.1115/1.2910291), and the index of the
+medium grid and the ratio above follow that paper.
 
 **Richardson extrapolation.** Two solutions of a scheme of order p on grids with
 refinement ratio r = h_coarse / h_fine combine into (r^p f_fine − f_coarse) / (r^p − 1),
@@ -214,8 +227,11 @@ every series; `order` is the pairwise order and is empty for the coarsest level.
 the three-grid procedure, whose results go to the second file, one row per series,
 oscillatory ones included, with the columns `series, h1, h2, h3, value1, value2, value3,
 r21, r32, order, extrapolated, relative_error, extrapolated_relative_error, gci_fine,
-gci_medium, asymptotic_ratio, oscillatory`: fine, medium and coarse grid in that order,
-relative errors and indices as fractions.
+gci_medium, asymptotic_ratio, oscillatory, safety_factor`: fine, medium and coarse grid
+in that order, relative errors and indices as fractions. `asymptotic_ratio` is the ratio
+GCI32 / (r21^p GCI21) of the report, printed there under that formula; for a monotone
+series it equals |value1 / value2| by construction and is no test of the asymptotic range
+(see Method). `safety_factor` is the factor F_s of the two indices used for the run.
 
 ## Tests
 

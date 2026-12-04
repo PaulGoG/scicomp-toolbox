@@ -57,8 +57,11 @@ three-grid procedure.
 For a [`GridConvergence`](@ref), the step size and value of the quantity `label` on each
 grid, the refinement ratios, the observed order, the extrapolated value, the approximate
 and extrapolated relative errors, the grid convergence indices of the fine and medium
-grids in percent and the asymptotic ratio, with a final line when the convergence is
-oscillatory, since the extrapolation formulas assume a monotone error.
+grids in percent and the ratio GCI₃₂ / (r₂₁ᵖ GCI₂₁). For a monotone series a note
+follows that this ratio equals |φ₁/φ₂| by construction, since three levels fix the
+order, the constant and the limit and leave no test of the asymptotic range; an
+oscillatory series gets instead a final line stating that the extrapolation formulas
+assume a monotone error.
 
 Returns `nothing`.
 """
@@ -140,7 +143,12 @@ function convergence_table(
     )
     println(io, "  GCI fine                         $(g3(100 * grid.gci_fine)) %")
     println(io, "  GCI medium                       $(g3(100 * grid.gci_medium)) %")
-    println(io, "  asymptotic ratio                 $(g4(grid.asymptotic_ratio))")
+    println(io, "  GCI32 / (r21^p GCI21)            $(g4(grid.asymptotic_ratio))")
+    grid.oscillatory || println(
+        io,
+        "  (equals |q1/q2| by construction: three levels fix the order, the constant and the\n",
+        "   limit, and leave no test of the asymptotic range)",
+    )
     grid.oscillatory && println(
         io,
         "  oscillatory convergence: the extrapolated value and the indices assume a monotone error",

@@ -48,8 +48,10 @@ r₃₂ = h₃/h₂), observed order `order`, extrapolated value `extrapolated`,
 relative error e_a = `relative_error`, extrapolated relative error e_ext =
 `extrapolated_relative_error`, grid convergence indices of the fine and medium grids
 `gci_fine` and `gci_medium` (fractions), `asymptotic_ratio` GCI₃₂ / (r₂₁ᵖ GCI₂₁), which
-approaches 1 in the asymptotic range, and `oscillatory`, set when the differences
-between successive grids change sign.
+for a monotone series equals |φ₁/φ₂| identically, since p is the order observed on these
+same grids: it measures how close the two finest values are and is no test of the
+asymptotic range, and `oscillatory`, set when the differences between successive grids
+change sign.
 """
 struct GridConvergence
     h::NTuple{3, Float64}
@@ -320,7 +322,9 @@ q(p) = ln((r₂₁ᵖ - s) / (r₃₂ᵖ - s)) ([`observed_order`](@ref)). Then
     GCI₂₁ = F_s e_a / (r₂₁ᵖ - 1),  GCI₃₂ = F_s |(φ₂ - φ₃) / φ₂| / (r₃₂ᵖ - 1)
 
 with the safety factor F_s = `safety_factor` (1.25 in Celik et al. for three grids), and
-the asymptotic ratio GCI₃₂ / (r₂₁ᵖ GCI₂₁). `e_ext` is `Inf` when φ_ext vanishes.
+the asymptotic ratio GCI₃₂ / (r₂₁ᵖ GCI₂₁), which for a monotone series equals |φ₁/φ₂|
+identically because p is observed on the same three grids, and so is no test of the
+asymptotic range. `e_ext` is `Inf` when φ_ext vanishes.
 
 Under oscillatory convergence φ_ext, e_ext and the indices are those of the published
 formulas, which assume a monotone error; an alternating error would place the limit
