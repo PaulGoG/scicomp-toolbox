@@ -162,7 +162,8 @@ the one the Julia release running the tool resolves, which for a project that ke
 `--project` takes a project file or a directory; without it the project is the one Julia
 finds upwards from the working directory, and the tool stops when there is none.
 `--root` sets the directory the paths are relative to and in which the git repository is
-searched; it defaults to the directory of the project. `--input` may be repeated. The
+searched; it defaults to the directory of the project, and a root that lies in no
+repository leaves the commit to the repository of the project. `--input` may be repeated. The
 record is printed as TOML with sorted keys, or written with `--out FILE` to a file that
 must not exist yet. An unknown option, a missing value or a positional argument stops
 the tool with exit status 2.

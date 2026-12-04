@@ -15,6 +15,10 @@ a change belongs to it.
   an empty depot.
 - `test.jl` times the instantiation and the tests of a suite apart and prints Pkg's count
   of the packages it precompiled.
+- `RunProvenance` 0.1.1: with a `root` that lies in no repository, such as a workspace
+  that keeps data beside the repository, the commit is that of the repository that holds
+  the project; before, the record carried none. `inputs` takes one path as a string as
+  well as a collection of paths.
 
 ## 2026-12-02
 

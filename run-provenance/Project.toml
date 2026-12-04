@@ -1,6 +1,6 @@
 name = "RunProvenance"
 uuid = "a0efa9c0-8026-4cb3-9947-af67d164c70a"
-version = "0.1.0"
+version = "0.1.1"
 authors = ["Paul-Adrian Gogîță"]
 
 [deps]

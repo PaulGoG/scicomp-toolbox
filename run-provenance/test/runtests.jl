@@ -258,11 +258,34 @@ end
         by_directory = provenance(; project = root, inputs = (input,))
         @test by_directory["project_file"] == "Project.toml"
         @test by_directory["inputs"][1]["path"] == "data/catalogue.csv"
-        # another root moves every relative path
+        # one path given as a string is one input
+        @test provenance(; project = root, inputs = input)["inputs"] == record["inputs"]
+        # another root moves every relative path; a root above the repository, in none
+        # itself, keeps the commit of the repository that holds the project
         above = provenance(; project = root, root = dirname(root), inputs = [input])
         @test above["project_file"] == basename(root) * "/Project.toml"
         @test above["inputs"][1]["path"] == basename(root) * "/data/catalogue.csv"
-        @test !haskey(above, "gitcommit")
+        @test above["gitcommit"] == head_of(root)
+        @test !haskey(above, "untracked_sources")
+        @test git_record(dirname(root)) == Dict{String, Any}()
+        @test git_record(dirname(root); project = joinpath(root, "Project.toml")) ==
+              Dict("gitcommit" => head_of(root))
+        # a project file the repository does not track is named relative to that root
+        mkpath(joinpath(root, "analysis"))
+        write(joinpath(root, "analysis", "Project.toml"), "name = \"Analysis\"\n")
+        nested = provenance(; project = joinpath(root, "analysis"), root = dirname(root))
+        @test nested["gitcommit"] == head_of(root)
+        @test nested["untracked_sources"] == [basename(root) * "/analysis/Project.toml"]
+        rm(joinpath(root, "analysis"); recursive = true)
+        # a root in a repository of its own keeps that repository
+        other = realpath(mktempdir())
+        git_run(other, "init")
+        write(joinpath(other, "notes.txt"), "n\n")
+        git_run(other, "add", "-A")
+        git_run(other, "commit", "-m", "docs: notes")
+        elsewhere = provenance(; project = root, root = other)
+        @test elsewhere["gitcommit"] == head_of(other)
+        @test elsewhere["gitcommit"] != head_of(root)
         # for a dictionary that DrWatson tags itself
         untagged = provenance(; project = root, git = false)
         @test !haskey(untagged, "gitcommit")

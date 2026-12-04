@@ -251,25 +251,47 @@ function untracked_sources(repo::LibGit2.GitRepo, sources, root::AbstractString)
 end
 
 """
-    git_record(root::AbstractString; sources = String[]) -> Dict{String, Any}
+    open_repository(directory::AbstractString) -> Union{LibGit2.GitRepo, Nothing}
 
-The source revision of the repository that holds `root`, searched upwards from `root`
-as DrWatson does. Key `"gitcommit"`: the hash of HEAD, followed by `-dirty` when the work
-tree or the index differs from that commit; untracked files do not count. Key
-`"untracked_sources"`, present when not empty: those of the files `sources` that lie in
-the repository and are not tracked, so that a commit is not taken for the code of a
-script or project it does not hold; see [`untracked_sources`](@ref). Empty when `root`
-is in no repository, or the repository is bare or has no commit; any other failure of
-git is thrown.
+The git repository that holds `directory`, searched upwards from it; `nothing` when there
+is none. Any other failure of git is thrown.
 """
-function git_record(root::AbstractString; sources = String[])
-    record = Dict{String, Any}()
-    repo = try
-        LibGit2.GitRepoExt(String(root))
+function open_repository(directory::AbstractString)
+    try
+        return LibGit2.GitRepoExt(String(directory))
     catch err
         (err isa LibGit2.GitError && err.code == LibGit2.Error.ENOTFOUND) || rethrow()
-        return record
+        return nothing
     end
+end
+
+"""
+    git_record(root::AbstractString; sources = String[],
+               project::Union{AbstractString, Nothing} = nothing) -> Dict{String, Any}
+
+The source revision of the repository that holds `root`, searched upwards from `root`
+as DrWatson does. When `root` lies in no repository and `project` is given, the
+repository that holds the directory of the project file `project` is taken instead: a
+root above the repository, such as a workspace that keeps data beside it, does not lose
+the commit of the code. Key `"gitcommit"`: the hash of HEAD, followed by `-dirty` when
+the work tree or the index differs from that commit; untracked files do not count. Key
+`"untracked_sources"`, present when not empty: those of the files `sources` that lie in
+the repository and are not tracked, so that a commit is not taken for the code of a
+script or project it does not hold; see [`untracked_sources`](@ref). Empty when neither
+directory is in a repository, or the repository is bare or has no commit; any other
+failure of git is thrown.
+"""
+function git_record(
+    root::AbstractString;
+    sources = String[],
+    project::Union{AbstractString, Nothing} = nothing,
+)
+    record = Dict{String, Any}()
+    repo = open_repository(root)
+    if repo === nothing && project !== nothing
+        repo = open_repository(dirname(abspath(project)))
+    end
+    repo === nothing && return record
     try
         # a bare repository has no work tree that a run could have used
         LibGit2.isbare(repo) && return record
@@ -341,10 +363,13 @@ end
 The provenance of a run as one flat record: the keys of [`host_record`](@ref),
 [`julia_record`](@ref), [`environment_record`](@ref) and [`git_record`](@ref), together
 with `"timestamp_utc"` (when the record was taken; ISO 8601, seconds, `Z` suffix),
-`"inputs"`, one [`input_record`](@ref) per path of the iterable `inputs`, and
-`"accelerators"`, the result of [`accelerator_records`](@ref). Both vectors are present
-also when empty. `project` is a project file or a directory, and `root` defaults to the
-directory of the project. Relative paths of the record are relative to `root`.
+`"inputs"`, one [`input_record`](@ref) per path of `inputs` (an iterable of paths, or one
+path as a string), and `"accelerators"`, the result of [`accelerator_records`](@ref). Both
+vectors are present also when empty. `project` is a project file or a directory, and
+`root` defaults to the directory of the project. Relative paths of the record are
+relative to `root`; an input given by a relative path is found from the working
+directory. The commit is that of the repository that holds `root`, or, when `root` lies
+in none, of the repository that holds the project.
 
 The commit, the manifest and the inputs are read when the function is called: call it
 when the run starts, before the computation, so that a commit or a package update made
@@ -382,11 +407,13 @@ function provenance(;
         sources = String[file]
         script = program_file()
         (session && isfile(script)) && push!(sources, script)
-        merge!(record, git_record(root; sources))
+        merge!(record, git_record(root; sources, project = file))
     end
     stamp = Dates.format(Dates.now(Dates.UTC), dateformat"yyyy-mm-ddTHH:MM:SS")
     record["timestamp_utc"] = stamp * "Z"
-    record["inputs"] = Dict{String, Any}[input_record(path; root) for path in inputs]
+    # one path given as a string is one input, not its characters
+    paths = inputs isa AbstractString ? (inputs,) : inputs
+    record["inputs"] = Dict{String, Any}[input_record(path; root) for path in paths]
     return record
 end
 
