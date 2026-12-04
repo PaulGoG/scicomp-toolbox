@@ -2,40 +2,42 @@
 
 A Makie theme for publication figures in which every length follows the font size, with
 the canvas rule, the export at a printed width and the tick labels that go with it. The
-package `FigureStandard` holds the theme; the tool renders a gallery of seven figures, one
-per composition type, from synthetic data: [docs/gallery.md](docs/gallery.md). The layout
+package `FigureStandard` holds the theme; the tool renders a gallery of eight figures, one
+per composition type and one for panels side by side, from synthetic data:
+[docs/gallery.md](docs/gallery.md). The layout
 is the one I use for my own figures: a 900 × 600 canvas with a base font size of 26,
 Computer Modern text, boxed axes with inward ticks, a faint dashed grid, a frameless
 horizontal legend above the axes, and the palette of Wong (2011,
-[doi:10.1038/nmeth.1618](https://doi.org/10.1038/nmeth.1618)). A figure is composed once
-on that canvas and exported at the width it has in print; a narrower print is the same
-picture, smaller.
+[doi:10.1038/nmeth.1618](https://doi.org/10.1038/nmeth.1618)). A canvas is composed for a
+printed width, 130 mm for the 900 units, at which its type prints at the body and caption
+sizes of a manuscript; a journal column, a wide text block and a slide have canvases of
+their own.
 
 ```
 figure-standard/
 ├── activate.jl                  # environment activation
-├── config.toml                  # gallery: printed width, resolution, seed, format; validated on load
+├── config.toml                  # gallery: resolution, seed, format; validated on load
 ├── figure-standard.jl           # entry point of the gallery
 ├── Project.toml                 # package; Makie and Printf
 ├── README.md
 ├── docs/
-│   ├── gallery.md               # the seven figures with their composition rules
+│   ├── gallery.md               # the eight figures with their composition rules
 │   ├── render.jl                # redraws the images of the page and writes their record
 │   └── assets/                  # the images and PROVENANCE.toml
 ├── gallery/
 │   ├── activate.jl
-│   ├── gallery.jl               # the seven figures, settings and command line
+│   ├── gallery.jl               # the eight figures, settings and command line
 │   └── Project.toml             # CairoMakie, PairPlots, StableRNGs and the package by path
 ├── src/
 │   ├── FigureStandard.jl        # module, exports, shared constants
 │   ├── theme.jl                 # sizes, theme, palette, markers, darker
-│   ├── export.jl                # canvas, export scale, save_figure
-│   ├── layout.jl                # canvas that follows its panels
+│   ├── export.jl                # canvas, printed width, export scale, save_figure
+│   ├── layout.jl                # canvas that follows its panels, legend fitted to the canvas
 │   └── ticks.jl                 # power-of-ten labels, logarithmic ticks, axis multiplier
 └── test/
     ├── Project.toml             # CairoMakie, MathTeXEngine, Poppler_jll, the gallery's packages, Aqua, ExplicitImports, JET
     ├── gallery_tests.jl         # configuration, command line, an export of every gallery figure, the images of the page
-    └── runtests.jl              # theme, canvas, export, tick labels, static QA
+    └── runtests.jl              # theme, canvas, printed width, export, legend, tick labels, static QA
 ```
 
 ## Use in a project
@@ -66,8 +68,8 @@ fig = with_theme(theme_standard()) do
     # ...
     fig
 end
-save_figure("convergence.pdf", fig)                 # 165 mm wide
-save_figure("convergence.pdf", fig; width_mm = 86)  # a journal column
+save_figure("convergence.pdf", fig)                  # 130 mm wide, the width of the canvas
+save_figure("convergence.pdf", fig; width_mm = 120)  # another width within its band
 ```
 
 ## Theme
@@ -138,9 +140,35 @@ the stroke of `Scatter` and `ScatterLines`, and the size of `text!`. Other block
 
 ## Canvas and printed width
 
-`canvas_size(; panels = 1, strips = 0, wide = false)` returns the canvas: 900 wide, or
-1200 for a wide overview; 600 high, plus 350 for each further stacked main panel and 180
-for each auxiliary strip.
+LaTeX scales a vector figure as a whole, so the size of its type beside the text of the
+page is settled by the canvas it was drawn on and the width it is included at:
+
+    printed size [pt] = size [units] × printed width [mm] × (72 / 25.4) / canvas width [units]
+
+A canvas is therefore composed for a printed width, at `UNITS_PER_MM = 900 / 130` canvas
+units per millimetre. At that scale the base text of 26 units prints at 10.6 pt, tick
+labels at 9.0 pt and annotations at 8.6 pt, the body and caption sizes of the journal and
+thesis classes. `canvas_size` returns the canvas of a width, `slide_size` that of a slide:
+
+| Call | Canvas | Composed for | Where |
+| :--- | :--- | ---: | :--- |
+| `canvas_size()` | 900 × 600 | 130 mm | text width of a single-column journal or of a thesis page |
+| `canvas_size(; wide = true)` | 1200 × 600 | 173 mm | both columns of a two-column journal, a wide text block |
+| `canvas_size(; column = true)` | 600 × 450 | 87 mm | one column of a two-column journal |
+| `canvas_size(; width_mm = 110)` | 762 × 572 | 110 mm | any other width |
+| `slide_size()` | 900 × 500 | 130 to 140 mm | a 16:9 slide under a one-line title |
+| `slide_size(; aspect = 4 // 3)` | 750 × 560 | 108 mm | a 4:3 slide under a one-line title |
+
+The first main panel is 600 high, or three quarters of the width on a canvas narrower
+than 800 units; `panels` adds 350 for each further stacked main panel and `strips` 180
+for each auxiliary strip, since those heights belong to the type and not to the width.
+`print_width(fig)` is the width a canvas is composed for. `print_width_band(fig)` is the
+range of widths at which its tick labels stay at 8 pt or more and its base text at 12 pt
+or less: IOP Publishing and Springer ask for text of 8 to 12 pt at the final size of a
+figure, APS for lettering at least 2 mm high, Elsevier for at least 7 pt. The band is
+about ±12 % around the composed width, 115 to 147 mm for the canvas of 900 units, 154 to
+195 mm for 1200 and 77 to 98 mm for 600, which is the room for adjusting the width in
+the manuscript.
 
 A panel whose shape is prescribed, such as a plane with equal scales on both axes, does
 not fit a canvas chosen beforehand: inside a fixed canvas the panel shrinks and leaves
@@ -156,29 +184,78 @@ width = ax.scene.viewport[].widths[1]
 size_to_panels!(fig, 2 => width * 4 / 6)     # the axis is in row 2
 ```
 
+A legend set in one row can be wider than a narrow canvas. `fit_legend!(fig, legend)`,
+called once the legend and the axes are in place, leaves a legend that fits as it is,
+sets a grouped legend that does not as one row per group, and wraps the entries of a
+plain one into rows:
+
+```julia
+fig = Figure(size = canvas_size(; column = true, strips = 1))
+# ... axes and plots ...
+legend = Legend(fig[1, 1], elements, labels, group_titles)
+fit_legend!(fig, legend)
+```
+
 Makie exports a vector figure at 0.75 pt per canvas unit, which makes a 900-unit canvas
-238 mm wide. `save_figure(path, fig; width_mm = 165)` exports at the scale that makes the
-figure `width_mm` wide, so that it enters LaTeX at its natural size. The default,
-`PRINT_WIDTH_MM`, is 6.5 in, the text width of a single-column manuscript, and the width
-the layout is composed for. A journal column is a narrower width given explicitly. The
-layout is not changed for it: text, lines and markers keep their proportions, and the
-figure is the same picture, smaller.
+238 mm wide. `save_figure(path, fig)` exports at the width the canvas is composed for, so
+that the file enters LaTeX at its natural size, and `width_mm` gives another width. A
+width outside the band is exported all the same, with a warning that states what the
+type comes to:
 
-| Canvas width | Printed width | pt per unit | Base text | Tick labels | Annotations |
-| ---: | ---: | ---: | ---: | ---: | ---: |
-| 900 | 165 mm | 0.520 | 13.5 pt | 11.4 pt | 10.9 pt |
-| 1200 | 165 mm | 0.390 | 10.1 pt | 8.6 pt | 8.2 pt |
-| 1200 | 178 mm | 0.420 | 10.9 pt | 9.3 pt | 8.8 pt |
-| 900 | 86 mm | 0.271 | 7.0 pt | 6.0 pt | 5.7 pt |
+```
+Warning: spectrum.pdf: at 165.0 mm the canvas of 900 units prints its base text at
+13.5 pt and its tick labels at 11.4 pt; between 115.5 and 146.5 mm they stay within 8 to
+12 pt
+```
 
-Exponents and subscripts are drawn at about two thirds of the text they belong to. At
-165 mm they stay above 7 pt on the 900-unit canvas; at a single column of 86 mm the tick
-labels are at 6 pt and their exponents near 4 pt. Where a journal states a smallest type
-size, `legible_fontsize(width_mm; canvas_width = 900, min_font_pt = 7)` returns the font
-size at which the annotations print at that size, never less than 26: 32.0 for 86 mm.
-Every length of the theme follows the font size, so at that size lines, markers, ticks,
-gaps and padding grow by the same factor (1.23 at 86 mm) on the same canvas; a figure
-drawn for it needs its own check for collisions.
+| Canvas width | Printed width | pt per unit | Base text | Tick labels | Annotations | Exponents |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 900 | 130 mm | 0.409 | 10.6 pt | 9.0 pt | 8.6 pt | 5.9 pt |
+| 1200 | 173 mm | 0.409 | 10.6 pt | 9.0 pt | 8.6 pt | 5.9 pt |
+| 600 | 87 mm | 0.409 | 10.6 pt | 9.0 pt | 8.6 pt | 5.9 pt |
+| 900 | 165 mm | 0.520 | 13.5 pt | 11.4 pt | 10.9 pt | 7.5 pt |
+| 900 | 86 mm | 0.271 | 7.0 pt | 6.0 pt | 5.7 pt | 3.9 pt |
+
+The last two rows are a canvas at the wrong width: above the body text of the page at
+165 mm, and below every publisher's floor in a journal column, for which the canvas of
+600 units is the one to draw on. Exponents and subscripts are drawn at about two thirds
+of the text they belong to.
+
+### In a manuscript
+
+The figure is included at the width it was exported at, without scaling, or at a width
+within its band given as a fraction of the text width. Widths in fixed centimetres that
+differ from figure to figure give one document type of several sizes. For the classes I
+measured:
+
+| Class | Text width | Column | Canvas and width |
+| :--- | ---: | ---: | :--- |
+| IOP `iopjournal` | 153 mm | | 900 at `0.85\textwidth`; `canvas_size(; width_mm = 153)` at `\textwidth` |
+| REVTeX 4.2, reprint | 179 mm | 86.5 mm | 600 at `\columnwidth`; 1200 at `\textwidth` in `figure*` |
+| Elsevier `elsarticle`, 5p | 183.5 mm | 88.6 mm | 600 at `\columnwidth`; 1200 at `\textwidth` in `figure*` |
+| Elsevier `elsarticle`, 3p | 164.5 mm | | 900 at `0.8\textwidth`; 1200 at `\textwidth` |
+| Springer `sn-jnl`, two columns | 160 mm | 76 mm | 600 at `\columnwidth`, which is 84 mm in the printed journal; 1200 at `\textwidth` |
+| Rom. J. Phys., Rom. Rep. Phys. | 129.7 mm | | 900 at `\textwidth` |
+| `scrbook`, 11 pt and 12 pt | 147 mm, 157.5 mm | | 900 at `0.88\textwidth` and `0.83\textwidth` |
+| `memoir`, 11 pt and 12 pt | 129.7 mm, 134.6 mm | | 900 at `\textwidth` |
+| beamer, 16:9 and 4:3 | 140 mm, 108 mm | | `slide_size()` and `slide_size(; aspect = 4 // 3)` at `\textwidth` |
+
+Plots enter as vector PDF; a PNG is for an image that is one. Two cases of one quantity
+are drawn as two panels of one canvas, with a shared axis and one legend, and not as two
+subfigures at half the text width: a subfigure 64 to 78 mm wide would need a canvas of
+440 to 540 units, on which the layout no longer holds its legends and labels. The last
+figure of the [gallery](docs/gallery.md) is such a pair. A full-width figure higher than
+1.1 times its width leaves no room for a caption on a page of 130 mm text width.
+
+### A journal that states a smallest type size
+
+`legible_fontsize(width_mm; canvas_width = 900, min_font_pt = 7)` is for a figure that
+must keep its canvas at a width below its band: it returns the font size at which the
+annotations print at `min_font_pt`, never less than 26, 32.0 for a 900-unit canvas at
+86 mm. Every length of the theme follows the font size, so at that size lines, markers,
+ticks, gaps and padding grow by the same factor (1.23 at 86 mm) on the same canvas; a
+figure drawn for it needs its own check for collisions, and `column = true` is the
+simpler way to a column.
 
 ```julia
 fontsize = legible_fontsize(86)
@@ -190,8 +267,10 @@ end
 ```
 
 A figure whose canvas is already in points at the printed size, `Figure(size = (244, 163))`
-under `theme_standard(; fontsize = 9)`, goes through the same call: the scale is read
-from the canvas of the figure and comes out as one.
+under `theme_standard(; fontsize = 9)`, is exported with `width_mm = 86`: the scale is
+read from the canvas of the figure and comes out as one.
+
+### Formats and existing files
 
 The format follows the extension: `.pdf`, `.svg` and `.eps` at `pt_per_unit(fig, width_mm)`,
 `.png` at `px_per_unit(fig, width_mm; dpi = 300)`, which is never below four pixels per
@@ -203,8 +282,8 @@ under the numbering of DrWatson's `safesave`: `name.pdf` becomes `name_#1.pdf`, 
 earlier backups move up by one; `backup = false` replaces it. A directory at the target
 is refused. The figure is written to a temporary file first, and a failed export leaves
 the target untouched and no partial file behind. Within a DrWatson pipeline,
-`safesave(plotsdir("name.pdf"), fig; pt_per_unit = pt_per_unit(fig, 86))` does the same
-with DrWatson's own bookkeeping.
+`safesave(plotsdir("name.pdf"), fig; pt_per_unit = pt_per_unit(fig, print_width(fig)))`
+does the same with DrWatson's own bookkeeping.
 
 ## Tick labels
 
@@ -249,7 +328,7 @@ Angular axes take Makie's own `MultiplesTicks(4, π, "π")`.
 
 ## Gallery
 
-The seven figures, with the rules each one follows, are shown in
+The eight figures, with the rules each one follows, are shown in
 [docs/gallery.md](docs/gallery.md).
 
 ```bash
@@ -273,23 +352,25 @@ or configuration.
 | `state-chart` | categories against an index; shape and colour as separate encodings | 1200 × 600 |
 | `field` | heat map with colour bar, contours and a trajectory, equal scales | 900 × 547, from the panel |
 | `corner` | posterior corner plot with injected values (PairPlots) | 900 × 900 |
+| `comparison` | two panels side by side with a shared axis and one legend | 1200 × 600 |
 
 The data are synthetic and drawn from `StableRNG(seed)`. Every figure is drawn at the
-base font size and exported at the one printed width of the configuration. The two
+base font size and exported at the printed width of its canvas, 130 mm for 900 units and
+173.3 mm for 1200. The two
 figures with equal scales start on the 900 × 600 canvas and take their height from the
 panel through `size_to_panels!`.
 
-Exported as PDF and read by `figure-audit --width 165`, six of the seven figures pass:
-the width is met, the fonts are embedded as subsets, and no glyph is below 7 pt. `field`
-passes with a warning: Makie embeds the gradient of a colour bar as an image one pixel
-wide, which the audit reports as a raster of low resolution.
+Exported as PDF and read by `figure-audit` at the width of their canvases (`--width 130`
+and `--width 173.33`), the eight figures pass: the width is met, the fonts are embedded
+as subsets, the lettering lies between 8.7 and 10.7 pt and the sub- and superscripts are
+at 5.7 pt or more. `field` passes with a warning: Makie embeds the gradient of a colour
+bar as an image one pixel wide, which the audit reports as a raster of low resolution.
 
 `config.toml`, with the default of each key:
 
 ```toml
 [print]
-width_mm = 165.0  # printed width of every figure [mm]; in [40, 400]
-dpi = 300  # resolution of a PNG at the printed width [dpi]; integer in [72, 2400]
+dpi = 300  # resolution of a PNG at the printed width of its canvas [dpi]; integer in [72, 2400]
 max_megapixels = 100.0  # largest PNG the gallery writes [megapixels]; in (0, 1000]
 
 [data]
@@ -301,9 +382,9 @@ format = "pdf"  # one of: "pdf" | "png" | "svg"
 
 Unknown tables and keys, values of the wrong type and values outside the bounds are
 errors naming the key. A PNG holds four bytes per pixel in memory while it is drawn, so
-with the format `png` a width and a resolution that ask for more than `max_megapixels`
-are refused before anything is drawn: at the defaults the largest image is 25
-megapixels, at 400 mm and 2400 dpi it would be 1571.
+with the format `png` a resolution that asks for more than `max_megapixels` is refused
+before anything is drawn: at the defaults the largest image is 25 megapixels, at 2400 dpi
+it would be 295.
 
 `julia figure-standard/docs/render.jl` redraws the images of the gallery page at 4/3
 pixel per canvas unit and writes `docs/assets/PROVENANCE.toml` with the commit, the
@@ -325,8 +406,11 @@ the export scales, tick positions and labels worked out by hand from the rules a
 the exported files read back with Poppler (page size, font names, embedding) and from
 their headers (SVG, EPS, PNG). The suite also checks that the layout of a figure is the
 same at three font sizes, and that it is not when only the named lengths are scaled.
-The gallery is part of the suite: its configuration and command line, every figure drawn
-at the standard layout with its legend inside the canvas, the equal scales of the two
-fitted figures, an export of every figure whose page width and fonts are read back, and
-the images of the gallery page against their record. Static QA runs with Aqua and
+The canvases and the band of printed widths are checked against hand arithmetic, the
+warning of `save_figure` against its wording, and `fit_legend!` on canvases on which a
+legend does and does not fit. The gallery is part of the suite: its configuration and
+command line, every figure drawn at the standard layout with its legend inside the
+canvas, the spectrum redrawn on the column canvas, the equal scales of the two fitted
+figures, an export of every figure whose page width and fonts are read back, and the
+images of the gallery page against their record. Static QA runs with Aqua and
 ExplicitImports, and with JET from Julia 1.13 on.

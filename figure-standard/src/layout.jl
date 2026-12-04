@@ -60,3 +60,63 @@ function size_to_panels!(fig::Figure, rows::Pair{<:Integer, <:Real}...)
     size(fig.scene)[1] == width || resize!(fig, width, size(fig.scene)[2])
     return fig
 end
+
+# layoutobservables and entrygroups are not public API of Makie; its version is bounded in
+# [compat], and the tests of fit_legend! pin the behaviour relied on
+
+"Whether `legend` reaches into the figure padding of `fig` on the left or the right."
+function legend_overflows(fig::Figure, legend::Legend)
+    box = legend.layoutobservables.computedbbox[]
+    margin = standard_sizes(; fontsize = figure_fontsize(fig)).padding
+    return box.origin[1] < margin - 0.5 ||
+           box.origin[1] + box.widths[1] > size(fig.scene)[1] - margin + 0.5
+end
+
+"""
+    fit_legend!(fig::Figure, legend::Legend) -> Legend
+
+Makes a horizontal legend that is wider than the canvas of `fig` fit, and returns it. A
+legend of several groups is set as one row per group, the entries of a group side by
+side and the group titles in a column on the left; a legend of one group has its entries
+wrapped into rows; a legend that fits is left as it is. Only the attributes
+`orientation`, `nbanks`, `groupgap`, `tellheight` and `tellwidth` of the legend are
+changed. A legend still too wide with one entry per row is left that way.
+
+Called once the legend and the axes are in place, before [`size_to_panels!`](@ref).
+
+# Example
+```julia
+fig = Figure(size = canvas_size(; column = true))
+ax = Axis(fig[2, 1])
+# ... plots with labels ...
+legend = Legend(fig[1, 1], ax)
+fit_legend!(fig, legend)
+```
+"""
+function fit_legend!(fig::Figure, legend::Legend)
+    groups = legend.entrygroups[]
+    isempty(groups) && return legend
+    longest = maximum(length(last(group)) for group in groups)
+    longest == 0 && return legend
+    legend_overflows(fig, legend) || return legend
+    if length(groups) > 1
+        if legend.orientation[] == :horizontal
+            # one row per group: a vertical legend lays its groups out top to bottom and
+            # the banks of a group side by side
+            legend.orientation = :vertical
+            legend.tellheight = true
+            legend.tellwidth = false
+            legend.groupgap = legend.rowgap[]
+            legend.nbanks = longest
+        end
+        while legend_overflows(fig, legend) && legend.nbanks[] > 1
+            legend.nbanks = legend.nbanks[] - 1
+        end
+    else
+        legend.orientation[] == :horizontal || return legend
+        while legend_overflows(fig, legend) && legend.nbanks[] < longest
+            legend.nbanks = legend.nbanks[] + 1
+        end
+    end
+    return legend
+end

@@ -18,6 +18,7 @@ using ExplicitImports
     using JET
 end
 using CairoMakie
+using Logging: Logging
 using MathTeXEngine: texfont
 using Poppler_jll: pdffonts, pdfinfo
 using SHA: sha256
@@ -225,6 +226,13 @@ function simple_figure(size = canvas_size())
     return fig
 end
 
+"""
+Run `f` with warnings left out of the log. The exports of the testsets on the export
+scale are made at widths chosen for their arithmetic, most of them outside the band of
+printed widths `save_figure` warns about; the warning has a testset of its own.
+"""
+without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Logging.Error))
+
 @testset "FigureStandard" begin
     @testset "Static QA" begin
         Aqua.test_all(FigureStandard)
@@ -252,6 +260,100 @@ end
         @test canvas_size(; panels = 2, strips = 1, wide = true) === (1200, 1130)
         @test_throws ArgumentError canvas_size(; panels = 0)
         @test_throws ArgumentError canvas_size(; strips = -1)
+        # one column of a two-column journal: 600 units, the main panel 4:3
+        @test canvas_size(; column = true) === (600, 450)
+        @test canvas_size(; column = true, strips = 1) === (600, 630)
+        @test canvas_size(; column = true, panels = 2) === (600, 800)
+        # the canvas of a printed width, 900 units per 130 mm; by hand:
+        # 110 mm → 761.54 → 762 units, main panel 571.5 → 572; 86.5 mm → 598.85 → 599,
+        # 449.25 → 449; 115.6 mm → 800.31 → 800, where the panel reaches 600;
+        # 100 mm → 692.31 → 692, 519 + 2 × 180
+        @test canvas_size(; width_mm = 130) === (900, 600)
+        @test canvas_size(; width_mm = 110) === (762, 572)
+        @test canvas_size(; width_mm = 86.5) === (599, 449)
+        @test canvas_size(; width_mm = 115.6) === (800, 600)
+        @test canvas_size(; width_mm = 173.4) === (1200, 600)
+        @test canvas_size(; width_mm = 100, strips = 2) === (692, 879)
+        @test canvas_size(; width_mm = 130, panels = 2, strips = 1) === (900, 1130)
+        @test_throws ArgumentError canvas_size(; wide = true, column = true)
+        @test_throws ArgumentError canvas_size(; wide = true, width_mm = 120)
+        @test_throws ArgumentError canvas_size(; column = true, width_mm = 86)
+        for width_mm in (0, -86, Inf, NaN)
+            @test_throws ArgumentError canvas_size(; width_mm)
+        end
+        # a slide under a one-line title
+        @test slide_size() === (900, 500)
+        @test slide_size(; aspect = 16 // 9) === (900, 500)
+        @test slide_size(; aspect = 4 // 3) === (750, 560)
+        @test_throws ArgumentError slide_size(; aspect = 3 // 2)
+        @test_throws ArgumentError slide_size(; aspect = 9 // 16)
+        # at the text width of a beamer frame (140 mm and 108 mm) the figure is no higher
+        # than what a one-line title leaves (80 mm and 86 mm)
+        for (aspect, text_width_mm, free_height_mm) in
+            ((16 // 9, 140, 80), (4 // 3, 108, 86))
+            width, height = slide_size(; aspect)
+            @test height / width * text_width_mm <= free_height_mm
+        end
+    end
+
+    @testset "Printed width of a canvas" begin
+        @test UNITS_PER_MM == 900 / 130
+        @test print_width(900) ≈ 130
+        @test print_width(600) ≈ 86.6667 atol = 1.0e-4
+        @test print_width(1200) ≈ 173.3333 atol = 1.0e-4
+        @test print_width(simple_figure()) ≈ 130
+        @test print_width(simple_figure(canvas_size(; wide = true))) ≈ 173.3333 atol =
+            1.0e-4
+        # canvas and printed width are inverse within the rounding of the canvas to a unit
+        for width_mm in (80, 86, 110, 130, 150, 173.3, 190)
+            canvas = first(canvas_size(; width_mm))
+            @test abs(print_width(canvas) - width_mm) <= 0.5 / UNITS_PER_MM + 1.0e-9
+        end
+        for canvas in (0, -900, NaN, Inf)
+            @test_throws ArgumentError print_width(canvas)
+        end
+        # at that width the type prints at body size; by hand, 130 / 25.4 × 72 / 900 =
+        # 0.409449 pt per unit: 26 units at 10.646 pt, 22 at 9.008 pt, 21 at 8.598 pt
+        scale = pt_per_unit(900, print_width(900))
+        @test 26 * scale ≈ 10.646 atol = 1.0e-3
+        @test 22 * scale ≈ 9.008 atol = 1.0e-3
+        @test 21 * scale ≈ 8.598 atol = 1.0e-3
+        # and so on every canvas made for a printed width
+        for width_mm in (86.5, 120, 173.4)
+            canvas = first(canvas_size(; width_mm))
+            @test 26 * pt_per_unit(canvas, width_mm) ≈ 10.646 atol = 0.02
+        end
+
+        # the band of printed widths: tick labels of 22 units at 8 pt, base text of 26
+        # units at 12 pt. By hand, with 25.4 / 72 = 0.352778 mm per point:
+        # 8 / 22 × 900 × 0.352778 = 115.45 mm and 12 / 26 × 900 × 0.352778 = 146.54 mm
+        for (canvas, low, high) in
+            ((600, 76.97, 97.69), (900, 115.45, 146.54), (1200, 153.94, 195.38))
+            narrowest, widest = print_width_band(canvas)
+            @test narrowest ≈ low atol = 0.01
+            @test widest ≈ high atol = 0.01
+            @test narrowest < print_width(canvas) < widest
+            @test 22 * pt_per_unit(canvas, narrowest) ≈ 8
+            @test 26 * pt_per_unit(canvas, widest) ≈ 12
+        end
+        # at half the font size the same canvas is composed for twice the width
+        narrowest, widest = print_width_band(900; fontsize = 13)
+        @test narrowest ≈ 230.91 atol = 0.01
+        @test widest ≈ 293.08 atol = 0.01
+        # of a figure: its canvas and the font size of the theme it was made under
+        with_theme(theme_standard()) do
+            @test collect(print_width_band(simple_figure())) ≈
+                  collect(print_width_band(900))
+            column = simple_figure(canvas_size(; column = true))
+            @test collect(print_width_band(column)) ≈ collect(print_width_band(600))
+        end
+        with_theme(theme_standard(; fontsize = 13)) do
+            @test collect(print_width_band(simple_figure())) ≈
+                  collect(print_width_band(900; fontsize = 13))
+        end
+        @test_throws ArgumentError print_width_band(0)
+        @test_throws ArgumentError print_width_band(900; fontsize = 0)
+        @test_throws ArgumentError print_width_band(900; fontsize = NaN)
     end
 
     @testset "Sizes of the layout" begin
@@ -614,195 +716,416 @@ end
     end
 
     @testset "Export at the printed size" begin
-        mktempdir() do dir
-            with_theme(theme_standard()) do
-                fig = simple_figure()
-                for width_mm in (86, 178)
-                    path = joinpath(dir, "single_$width_mm.pdf")
-                    @test save_figure(path, fig; width_mm) == path
-                    width, height = pdf_page_size(path)
-                    @test width ≈ points(width_mm) atol = 0.5
-                    @test height ≈ points(width_mm) * 600 / 900 atol = 0.5
-                    # Computer Modern, embedded as subsets
-                    fonts = pdf_fonts(path)
-                    @test !isempty(fonts)
-                    @test all(font -> occursin("NewCM", font.name), fonts)
-                    @test all(font -> font.embedded && font.subset, fonts)
-                end
-
-                svg = save_figure(joinpath(dir, "single.svg"), fig; width_mm = 86)
-                @test first(svg_page_size(svg)) ≈ points(86) atol = 0.5
-
-                eps = save_figure(joinpath(dir, "single.eps"), fig; width_mm = 86)
-                @test first(eps_page_size(eps)) ≈ points(86) atol = 1
-
-                png = save_figure(joinpath(dir, "single.png"), fig; width_mm = 86)
-                @test png_pixels(png) == (3600, 2400)
-                # the file states its printed width, in a chunk that stands before the
-                # image data, and every chunk still carries a valid checksum
-                @test crc32(codeunits("123456789")) == 0xcbf43926
-                @test png_width_mm(png) ≈ 86 atol = 0.05
-                types = first.(png_chunks(png))
-                @test count(==("pHYs"), types) == 1
-                @test findfirst(==("pHYs"), types) < findfirst(==("IDAT"), types)
-                @test all(last, png_chunks(png))
-                # a PNG without the chunk receives one, before the image data
-                bare = joinpath(dir, "single-bare.png")
-                bytes = read(png)
-                at = 9
-                while at <= length(bytes)
-                    len = Int(ntoh(only(reinterpret(UInt32, bytes[at:(at + 3)]))))
-                    if String(bytes[(at + 4):(at + 7)]) == "pHYs"
-                        deleteat!(bytes, at:(at + 11 + len))
-                        break
+        without_warnings() do
+            mktempdir() do dir
+                with_theme(theme_standard()) do
+                    fig = simple_figure()
+                    for width_mm in (86, 178)
+                        path = joinpath(dir, "single_$width_mm.pdf")
+                        @test save_figure(path, fig; width_mm) == path
+                        width, height = pdf_page_size(path)
+                        @test width ≈ points(width_mm) atol = 0.5
+                        @test height ≈ points(width_mm) * 600 / 900 atol = 0.5
+                        # Computer Modern, embedded as subsets
+                        fonts = pdf_fonts(path)
+                        @test !isempty(fonts)
+                        @test all(font -> occursin("NewCM", font.name), fonts)
+                        @test all(font -> font.embedded && font.subset, fonts)
                     end
-                    at += 12 + len
-                end
-                write(bare, bytes)
-                @test !("pHYs" in first.(png_chunks(bare)))
-                FigureStandard.set_png_width!(bare, 86)
-                types = first.(png_chunks(bare))
-                @test count(==("pHYs"), types) == 1
-                @test findfirst(==("pHYs"), types) < findfirst(==("IDAT"), types)
-                @test all(last, png_chunks(bare))
-                @test png_width_mm(bare) ≈ 86 atol = 0.05
-                # a width at which the density no longer fits the chunk is refused before
-                # anything is drawn
-                listing = readdir(dir)
-                @test_throws ArgumentError save_figure(
-                    joinpath(dir, "speck.png"),
-                    fig;
-                    width_mm = 1.0e-4,
-                )
-                @test readdir(dir) == listing
-                fine =
-                    save_figure(joinpath(dir, "fine.png"), fig; width_mm = 178, dpi = 600)
-                @test first(png_pixels(fine)) / (178 / MM_PER_INCH) >= 599.5
-                @test png_width_mm(fine) ≈ 178 atol = 0.05
 
-                # a canvas in points at the printed size is exported one to one
-                printed = simple_figure((244, 163))
-                native = save_figure(joinpath(dir, "native.pdf"), printed; width_mm = 86)
-                @test first(pdf_page_size(native)) ≈ points(86) atol = 0.5
-                raster = save_figure(joinpath(dir, "native.png"), printed; width_mm = 86)
-                @test first(png_pixels(raster)) / (86 / MM_PER_INCH) >= 299.5
-                @test png_width_mm(raster) ≈ 86 atol = 0.05
+                    svg = save_figure(joinpath(dir, "single.svg"), fig; width_mm = 86)
+                    @test first(svg_page_size(svg)) ≈ points(86) atol = 0.5
 
-                # the directory is made, the extension decides the format
-                nested = joinpath(dir, "a", "b", "nested.pdf")
-                @test save_figure(nested, fig; width_mm = 86) == nested
-                @test isfile(nested)
-                @test_throws ArgumentError save_figure(
-                    joinpath(dir, "single.jpg"),
-                    fig;
-                    width_mm = 86,
-                )
-                @test_throws ArgumentError save_figure(
-                    joinpath(dir, "single"),
-                    fig;
-                    width_mm = 86,
-                )
-                @test !isfile(joinpath(dir, "single.jpg"))
-                @test_throws ArgumentError save_figure(
-                    joinpath(dir, "bad.pdf"),
-                    fig;
-                    width_mm = 0,
-                )
-                @test_throws ArgumentError save_figure(
-                    joinpath(dir, "bad.png"),
-                    fig;
-                    width_mm = 86,
-                    dpi = -1,
-                )
-                @test !isfile(joinpath(dir, "bad.pdf"))
-                # the resolution is checked for a vector format as well, and a refused
-                # export leaves no directory behind
-                @test_throws ArgumentError save_figure(
-                    joinpath(dir, "bad.pdf"),
-                    fig;
-                    width_mm = 86,
-                    dpi = -1,
-                )
-                @test !isfile(joinpath(dir, "bad.pdf"))
-                for (name, width_mm) in (("refused.pdf", 0), ("refused.jpg", 86))
+                    eps = save_figure(joinpath(dir, "single.eps"), fig; width_mm = 86)
+                    @test first(eps_page_size(eps)) ≈ points(86) atol = 1
+
+                    png = save_figure(joinpath(dir, "single.png"), fig; width_mm = 86)
+                    @test png_pixels(png) == (3600, 2400)
+                    # the file states its printed width, in a chunk that stands before the
+                    # image data, and every chunk still carries a valid checksum
+                    @test crc32(codeunits("123456789")) == 0xcbf43926
+                    @test png_width_mm(png) ≈ 86 atol = 0.05
+                    types = first.(png_chunks(png))
+                    @test count(==("pHYs"), types) == 1
+                    @test findfirst(==("pHYs"), types) < findfirst(==("IDAT"), types)
+                    @test all(last, png_chunks(png))
+                    # a PNG without the chunk receives one, before the image data
+                    bare = joinpath(dir, "single-bare.png")
+                    bytes = read(png)
+                    at = 9
+                    while at <= length(bytes)
+                        len = Int(ntoh(only(reinterpret(UInt32, bytes[at:(at + 3)]))))
+                        if String(bytes[(at + 4):(at + 7)]) == "pHYs"
+                            deleteat!(bytes, at:(at + 11 + len))
+                            break
+                        end
+                        at += 12 + len
+                    end
+                    write(bare, bytes)
+                    @test !("pHYs" in first.(png_chunks(bare)))
+                    FigureStandard.set_png_width!(bare, 86)
+                    types = first.(png_chunks(bare))
+                    @test count(==("pHYs"), types) == 1
+                    @test findfirst(==("pHYs"), types) < findfirst(==("IDAT"), types)
+                    @test all(last, png_chunks(bare))
+                    @test png_width_mm(bare) ≈ 86 atol = 0.05
+                    # a width at which the density no longer fits the chunk is refused before
+                    # anything is drawn
+                    listing = readdir(dir)
                     @test_throws ArgumentError save_figure(
-                        joinpath(dir, "refused", name),
+                        joinpath(dir, "speck.png"),
                         fig;
-                        width_mm,
+                        width_mm = 1.0e-4,
+                    )
+                    @test readdir(dir) == listing
+                    fine = save_figure(
+                        joinpath(dir, "fine.png"),
+                        fig;
+                        width_mm = 178,
+                        dpi = 600,
+                    )
+                    @test first(png_pixels(fine)) / (178 / MM_PER_INCH) >= 599.5
+                    @test png_width_mm(fine) ≈ 178 atol = 0.05
+
+                    # a canvas in points at the printed size is exported one to one
+                    printed = simple_figure((244, 163))
+                    native =
+                        save_figure(joinpath(dir, "native.pdf"), printed; width_mm = 86)
+                    @test first(pdf_page_size(native)) ≈ points(86) atol = 0.5
+                    raster =
+                        save_figure(joinpath(dir, "native.png"), printed; width_mm = 86)
+                    @test first(png_pixels(raster)) / (86 / MM_PER_INCH) >= 299.5
+                    @test png_width_mm(raster) ≈ 86 atol = 0.05
+
+                    # the directory is made, the extension decides the format
+                    nested = joinpath(dir, "a", "b", "nested.pdf")
+                    @test save_figure(nested, fig; width_mm = 86) == nested
+                    @test isfile(nested)
+                    @test_throws ArgumentError save_figure(
+                        joinpath(dir, "single.jpg"),
+                        fig;
+                        width_mm = 86,
+                    )
+                    @test_throws ArgumentError save_figure(
+                        joinpath(dir, "single"),
+                        fig;
+                        width_mm = 86,
+                    )
+                    @test !isfile(joinpath(dir, "single.jpg"))
+                    @test_throws ArgumentError save_figure(
+                        joinpath(dir, "bad.pdf"),
+                        fig;
+                        width_mm = 0,
+                    )
+                    @test_throws ArgumentError save_figure(
+                        joinpath(dir, "bad.png"),
+                        fig;
+                        width_mm = 86,
+                        dpi = -1,
+                    )
+                    @test !isfile(joinpath(dir, "bad.pdf"))
+                    # the resolution is checked for a vector format as well, and a refused
+                    # export leaves no directory behind
+                    @test_throws ArgumentError save_figure(
+                        joinpath(dir, "bad.pdf"),
+                        fig;
+                        width_mm = 86,
+                        dpi = -1,
+                    )
+                    @test !isfile(joinpath(dir, "bad.pdf"))
+                    for (name, width_mm) in (("refused.pdf", 0), ("refused.jpg", 86))
+                        @test_throws ArgumentError save_figure(
+                            joinpath(dir, "refused", name),
+                            fig;
+                            width_mm,
+                        )
+                    end
+                    @test !ispath(joinpath(dir, "refused"))
+                    # nothing but the figures is left in the directory
+                    @test all(
+                        name -> occursin(r"^(single|fine|native)", name) || name == "a",
+                        readdir(dir),
                     )
                 end
-                @test !ispath(joinpath(dir, "refused"))
-                # nothing but the figures is left in the directory
-                @test all(
-                    name -> occursin(r"^(single|fine|native)", name) || name == "a",
-                    readdir(dir),
-                )
-                # without a width, the text width of a single-column manuscript: 6.5 in
-                @test PRINT_WIDTH_MM == 165
-                text_width = save_figure(joinpath(dir, "single_default.pdf"), fig)
-                @test first(pdf_page_size(text_width)) ≈ points(165) atol = 0.5
             end
         end
     end
 
-    @testset "Export keeps what was there" begin
+    @testset "Type size on export" begin
         mktempdir() do dir
-            path = joinpath(dir, "figure.pdf")
-            first_backup = joinpath(dir, "figure_#1.pdf")
-            second_backup = joinpath(dir, "figure_#2.pdf")
-            save_figure(path, simple_figure(); width_mm = 86)
-            first_bytes = read(path)
-            @test !isfile(first_backup)
-
-            save_figure(path, simple_figure(); width_mm = 120)
-            second_bytes = read(path)
-            @test first(pdf_page_size(path)) ≈ points(120) atol = 0.5
-            @test read(first_backup) == first_bytes
-            @test !isfile(second_backup)
-
-            # the newest backup is number one, as with DrWatson's safesave
-            save_figure(path, simple_figure(); width_mm = 178)
-            @test first(pdf_page_size(path)) ≈ points(178) atol = 0.5
-            @test read(first_backup) == second_bytes
-            @test read(second_backup) == first_bytes
-
-            save_figure(path, simple_figure(); width_mm = 86, backup = false)
-            @test first(pdf_page_size(path)) ≈ points(86) atol = 0.5
-            @test read(first_backup) == second_bytes
-            @test read(second_backup) == first_bytes
-            @test !isfile(joinpath(dir, "figure_#3.pdf"))
-
-            # a refused export leaves the file and its backups as they were
-            before = read(path)
-            @test_throws ArgumentError save_figure(path, simple_figure(); width_mm = -5)
-            @test read(path) == before
-            @test read(first_backup) == second_bytes
-
-            # a directory at the target is refused with what it holds, backup or not
-            occupied = joinpath(dir, "occupied.pdf")
-            mkpath(joinpath(occupied, "inner"))
-            write(joinpath(occupied, "inner", "kept.txt"), "data")
-            for backup in (true, false)
-                @test_throws ArgumentError save_figure(
-                    occupied,
-                    simple_figure();
-                    width_mm = 86,
-                    backup,
-                )
+            with_theme(theme_standard()) do
+                fig = simple_figure()
+                # without a width, the one the canvas is composed for: 130 mm for 900
+                # units, 173.3 mm for 1200, 86.7 mm for 600
+                default = @test_logs save_figure(joinpath(dir, "default.pdf"), fig)
+                @test first(pdf_page_size(default)) ≈ points(130) atol = 0.5
+                wide = simple_figure(canvas_size(; wide = true))
+                path = @test_logs save_figure(joinpath(dir, "wide.pdf"), wide)
+                @test first(pdf_page_size(path)) ≈ points(173.333) atol = 0.5
+                column = simple_figure(canvas_size(; column = true))
+                path = @test_logs save_figure(joinpath(dir, "column.pdf"), column)
+                @test first(pdf_page_size(path)) ≈ points(86.667) atol = 0.5
+                raster = @test_logs save_figure(joinpath(dir, "default.png"), fig)
+                @test png_width_mm(raster) ≈ 130 atol = 0.05
+                # no warning within the band, its ends included (115.45 mm to 146.54 mm)
+                narrowest, widest = print_width_band(fig)
+                for width_mm in (narrowest, 120, 140, widest)
+                    @test_logs save_figure(joinpath(dir, "band.pdf"), fig; width_mm)
+                end
+                # beyond it one warning states the printed sizes, and the export is made.
+                # By hand: 165 mm → 0.519685 pt per unit, 26 units at 13.5 pt, 22 at
+                # 11.4 pt; 86 mm → 0.270866 pt per unit, 7.0 pt and 6.0 pt
+                large = joinpath(dir, "large.pdf")
+                message =
+                    "large.pdf: at 165.0 mm the canvas of 900 units prints its base text " *
+                    "at 13.5 pt and its tick labels at 11.4 pt; between 115.5 and " *
+                    "146.5 mm they stay within 8 to 12 pt"
+                @test_logs (:warn, message) save_figure(large, fig; width_mm = 165)
+                @test first(pdf_page_size(large)) ≈ points(165) atol = 0.5
+                small = joinpath(dir, "small.png")
+                message =
+                    "small.png: at 86.0 mm the canvas of 900 units prints its base text " *
+                    "at 7.0 pt and its tick labels at 6.0 pt; between 115.5 and " *
+                    "146.5 mm they stay within 8 to 12 pt"
+                @test_logs (:warn, message) save_figure(small, fig; width_mm = 86)
+                @test png_width_mm(small) ≈ 86 atol = 0.05
+                for width_mm in
+                    (prevfloat(narrowest, 4), 115.4, 146.6, nextfloat(widest, 4))
+                    @test_logs (:warn, r"they stay within 8 to 12 pt$") save_figure(
+                        joinpath(dir, "edge.pdf"),
+                        fig;
+                        width_mm,
+                    )
+                end
+                # a refused export says nothing
+                @test_logs (@test_throws ArgumentError save_figure(
+                    joinpath(dir, "refused.jpg"),
+                    fig;
+                    width_mm = 165,
+                ))
+                @test_logs (@test_throws ArgumentError save_figure(
+                    joinpath(dir, "refused.pdf"),
+                    fig;
+                    width_mm = 165,
+                    dpi = 0,
+                ))
             end
-            @test read(joinpath(occupied, "inner", "kept.txt"), String) == "data"
-            @test !ispath(joinpath(dir, "occupied_#1.pdf"))
+            # the band is that of the font size the figure was made under: at 13 the
+            # canvas of 900 units is composed for 230.9 mm to 293.1 mm, and at its default
+            # width of 130 mm the base text prints at 13 × 0.409449 = 5.3 pt
+            with_theme(theme_standard(; fontsize = 13)) do
+                half = simple_figure()
+                @test_logs (:warn, r"base text at 5\.3 pt and its tick labels at 4\.5 pt") save_figure(
+                    joinpath(dir, "half.pdf"),
+                    half,
+                )
+                @test_logs save_figure(joinpath(dir, "half.pdf"), half; width_mm = 260)
+            end
+        end
+    end
 
-            # so does one that fails while the figure is drawn, and it leaves no partial
-            # file beside them
-            broken = simple_figure()
-            plot = lines!(Axis(broken[1, 2]), 1:3, 1:3)
-            plot.color = :not_a_colour
-            listing = sort(readdir(dir))
-            @test_throws Exception save_figure(path, broken; width_mm = 86)
-            @test read(path) == before
-            @test read(first_backup) == second_bytes
-            @test sort(readdir(dir)) == listing
+    @testset "Legend fitted to the canvas" begin
+        channels() = (
+            [
+                [LineElement(; color), LineElement(; color, linestyle = :dash)] for
+                color in PALETTE[1:2]
+            ],
+            [["Data", "Fit"] for _ in 1:2],
+            ["Channel A", "Channel B"],
+        )
+        # a figure with an axis under a legend of two groups, and that legend
+        function grouped(size)
+            fig = Figure(; size)
+            ax = Axis(fig[2, 1]; xlabel = "Frequency f [Hz]", ylabel = "PSD")
+            lines!(ax, 1:10, sin.(1:10))
+            return (fig, Legend(fig[1, 1], channels()...))
+        end
+        # a figure with six labelled series under their legend, and that legend
+        function plain(size)
+            fig = Figure(; size)
+            ax = Axis(fig[2, 1]; xlabel = "Step size h", ylabel = "Error")
+            for (i, name) in enumerate(("Euler", "Heun", "RK4", "Tsit5", "Vern7", "Vern9"))
+                scatterlines!(ax, 1:10, (1:10) .^ (-i / 2); label = name)
+            end
+            return (fig, Legend(fig[1, 1], ax))
+        end
+        box(legend) = legend.layoutobservables.computedbbox[]
+        left(legend) = box(legend).origin[1]
+        right(legend) = box(legend).origin[1] + box(legend).widths[1]
+        # clear of both edges of the canvas by the padding of the layout, 10 units at
+        # the base font size
+        clear(fig, legend; margin = 10) =
+            left(legend) >= margin - 0.5 &&
+            right(legend) <= size(fig.scene)[1] - margin + 0.5
+        state(legend) = (
+            legend.orientation[],
+            legend.nbanks[],
+            legend.groupgap[],
+            legend.tellheight[],
+            legend.tellwidth[],
+        )
+
+        with_theme(theme_standard()) do
+            # on the canvas of 900 units the row of groups fits and stays as it is
+            fig, legend = grouped(canvas_size())
+            before = state(legend)
+            @test clear(fig, legend)
+            @test fit_legend!(fig, legend) === legend
+            @test state(legend) == before
+            @test legend.orientation[] == :horizontal
+
+            # on the column canvas it reaches beyond both edges; fitted, it has one row
+            # per group, the entries of a group side by side
+            fig, legend = grouped(canvas_size(; column = true))
+            @test !clear(fig, legend)
+            @test left(legend) < 0 && right(legend) > 600
+            row_height = box(legend).widths[2]
+            @test fit_legend!(fig, legend) === legend
+            @test clear(fig, legend)
+            @test legend.orientation[] == :vertical
+            @test legend.nbanks[] == 2
+            @test legend.tellheight[] == true
+            @test legend.tellwidth[] == false
+            @test legend.groupgap[] == legend.rowgap[]
+            # two rows of the height of the one before, the row gap between them
+            @test box(legend).widths[2] ≈ 2 * row_height + legend.rowgap[] atol = 0.5
+            # the axis keeps the width of the canvas: the legend does not set the column
+            axis = only(block for block in fig.content if block isa Axis)
+            @test axis.scene.viewport[].widths[1] > 400
+            # a second call changes nothing
+            after = state(legend)
+            fit_legend!(fig, legend)
+            @test state(legend) == after
+
+            # a legend of one group wraps its entries into rows
+            fig, legend = plain(canvas_size())
+            @test clear(fig, legend)
+            fit_legend!(fig, legend)
+            @test (legend.orientation[], legend.nbanks[]) == (:horizontal, 1)
+            fig, legend = plain(canvas_size(; column = true))
+            @test !clear(fig, legend)
+            fit_legend!(fig, legend)
+            @test clear(fig, legend)
+            @test (legend.orientation[], legend.nbanks[]) == (:horizontal, 2)
+            # and into as many rows as it takes, at most one entry per row
+            fig, legend = plain((330, 450))
+            fit_legend!(fig, legend)
+            @test clear(fig, legend)
+            @test 2 < legend.nbanks[] <= 6
+            # a canvas narrower than one entry: one entry per row, and still too wide
+            fig = Figure(; size = (100, 300))
+            entries = [LineElement(; color) for color in PALETTE[1:6]]
+            names = ["Euler", "Heun", "RK4", "Tsit5", "Vern7", "Vern9"]
+            legend = Legend(fig[1, 1], entries, names)
+            fit_legend!(fig, legend)
+            @test legend.nbanks[] == 6
+            @test !clear(fig, legend)
+            # groups too wide side by side lose banks down to one entry per row
+            fig, legend = grouped((300, 450))
+            fit_legend!(fig, legend)
+            @test legend.orientation[] == :vertical
+            @test legend.nbanks[] == 1
+            # a legend of one group set vertically is not the subject and is left alone
+            fig = Figure(; size = (200, 450))
+            ax = Axis(fig[1, 1])
+            lines!(ax, 1:3, 1:3; label = "A series with a long name")
+            legend = Legend(fig[1, 2], ax; orientation = :vertical)
+            before = state(legend)
+            fit_legend!(fig, legend)
+            @test state(legend) == before
+
+            # the margin is the padding of the layout. A legend alone on a canvas W wide
+            # is centred in the layout area, which starts 10 units from the left edge and
+            # ends 28 from the right one: for a legend w wide its left edge is at
+            # 10 + (W - 38 - w) / 2, which is within half a unit of the margin of 10 for
+            # W >= w + 37 and beyond it for W < w + 37
+            elements = [LineElement(; color) for color in PALETTE[1:4]]
+            labels = ["First", "Second", "Third", "Fourth"]
+            probe = Figure(; size = (2000, 200))
+            w = Legend(probe[1, 1], elements, labels).layoutobservables.autosize[][1]
+            fits = Figure(; size = (ceil(Int, w) + 38, 200))
+            legend = Legend(fits[1, 1], elements, labels)
+            fit_legend!(fits, legend)
+            @test legend.nbanks[] == 1
+            tight = Figure(; size = (floor(Int, w) + 35, 200))
+            legend = Legend(tight[1, 1], elements, labels)
+            @test 0 < left(legend) < 9.5
+            fit_legend!(tight, legend)
+            @test legend.nbanks[] == 2
+        end
+        # every length follows the font size: at half of it, half the canvas
+        with_theme(theme_standard(; fontsize = 13)) do
+            fig, legend = grouped((450, 300))
+            fit_legend!(fig, legend)
+            @test legend.orientation[] == :horizontal
+            fig, legend = grouped((300, 225))
+            @test !clear(fig, legend; margin = 5)
+            fit_legend!(fig, legend)
+            @test clear(fig, legend; margin = 5)
+            @test (legend.orientation[], legend.nbanks[]) == (:vertical, 2)
+        end
+    end
+
+    @testset "Export keeps what was there" begin
+        without_warnings() do
+            mktempdir() do dir
+                path = joinpath(dir, "figure.pdf")
+                first_backup = joinpath(dir, "figure_#1.pdf")
+                second_backup = joinpath(dir, "figure_#2.pdf")
+                save_figure(path, simple_figure(); width_mm = 86)
+                first_bytes = read(path)
+                @test !isfile(first_backup)
+
+                save_figure(path, simple_figure(); width_mm = 120)
+                second_bytes = read(path)
+                @test first(pdf_page_size(path)) ≈ points(120) atol = 0.5
+                @test read(first_backup) == first_bytes
+                @test !isfile(second_backup)
+
+                # the newest backup is number one, as with DrWatson's safesave
+                save_figure(path, simple_figure(); width_mm = 178)
+                @test first(pdf_page_size(path)) ≈ points(178) atol = 0.5
+                @test read(first_backup) == second_bytes
+                @test read(second_backup) == first_bytes
+
+                save_figure(path, simple_figure(); width_mm = 86, backup = false)
+                @test first(pdf_page_size(path)) ≈ points(86) atol = 0.5
+                @test read(first_backup) == second_bytes
+                @test read(second_backup) == first_bytes
+                @test !isfile(joinpath(dir, "figure_#3.pdf"))
+
+                # a refused export leaves the file and its backups as they were
+                before = read(path)
+                @test_throws ArgumentError save_figure(path, simple_figure(); width_mm = -5)
+                @test read(path) == before
+                @test read(first_backup) == second_bytes
+
+                # a directory at the target is refused with what it holds, backup or not
+                occupied = joinpath(dir, "occupied.pdf")
+                mkpath(joinpath(occupied, "inner"))
+                write(joinpath(occupied, "inner", "kept.txt"), "data")
+                for backup in (true, false)
+                    @test_throws ArgumentError save_figure(
+                        occupied,
+                        simple_figure();
+                        width_mm = 86,
+                        backup,
+                    )
+                end
+                @test read(joinpath(occupied, "inner", "kept.txt"), String) == "data"
+                @test !ispath(joinpath(dir, "occupied_#1.pdf"))
+
+                # so does one that fails while the figure is drawn, and it leaves no partial
+                # file beside them
+                broken = simple_figure()
+                plot = lines!(Axis(broken[1, 2]), 1:3, 1:3)
+                plot.color = :not_a_colour
+                listing = sort(readdir(dir))
+                @test_throws Exception save_figure(path, broken; width_mm = 86)
+                @test read(path) == before
+                @test read(first_backup) == second_bytes
+                @test sort(readdir(dir)) == listing
+            end
         end
     end
 
@@ -1078,7 +1401,7 @@ end
             ax = Axis(fig[1, 1]; yscale = log10, yticks = log_ticks(1.0e-8, 1.0e-2))
             lines!(ax, 1:7, 10.0 .^ (-8:-2))
             mktempdir() do dir
-                @test isfile(save_figure(joinpath(dir, "log.pdf"), fig; width_mm = 86))
+                @test isfile(save_figure(joinpath(dir, "log.pdf"), fig))
             end
         end
         # review fs-ticks-b: a very narrow range keeps distinct ticks and labels
@@ -1277,7 +1600,7 @@ end
             lines!(ax, 0:8, (0:8) .* 1.0e-4)
             Label(fig[1, 1, Top()], multiplier_label(exponent); halign = :left)
             mktempdir() do dir
-                @test isfile(save_figure(joinpath(dir, "linear.pdf"), fig; width_mm = 86))
+                @test isfile(save_figure(joinpath(dir, "linear.pdf"), fig))
             end
         end
     end

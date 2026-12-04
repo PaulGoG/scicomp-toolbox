@@ -1,10 +1,10 @@
 """
     Gallery
 
-Gallery of the `FigureStandard` package: seven figures, one per composition type of the
-standard layout, drawn from synthetic data under `theme_standard` and exported at the
-printed width of the configuration. The registry is [`FIGURES`](@ref), the command line
-[`main`](@ref).
+Gallery of the `FigureStandard` package: eight figures, one per composition type of the
+standard layout and one for two panels side by side, drawn from synthetic data under
+`theme_standard` and each exported at the printed width of its canvas. The registry is
+[`FIGURES`](@ref), the command line [`main`](@ref).
 """
 module Gallery
 
@@ -39,14 +39,13 @@ const TABLES = ("print", "data", "output")
 # --- settings --------------------------------------------------------------------------
 
 """
-    Settings(width_mm, dpi, max_megapixels, seed, format)
+    Settings(dpi, max_megapixels, seed, format)
 
-Validated configuration of the gallery: printed width of every figure [mm], resolution
-of a PNG at the printed width [dpi], largest PNG the gallery writes [megapixels], seed
-of the synthetic data, and export format (`"pdf"`, `"png"` or `"svg"`).
+Validated configuration of the gallery: resolution of a PNG at the printed width of its
+canvas [dpi], largest PNG the gallery writes [megapixels], seed of the synthetic data,
+and export format (`"pdf"`, `"png"` or `"svg"`).
 """
 struct Settings
-    width_mm::Float64
     dpi::Int
     max_megapixels::Float64
     seed::Int
@@ -111,9 +110,9 @@ end
 Enforce the schema of the tables `[print]`, `[data]` and `[output]`: unknown tables and
 keys are rejected, numbers must lie within the bounds stated in `config.toml` and are
 never `Bool`, `dpi` and `seed` must be integers, `format` one of `"pdf"`, `"png"`,
-`"svg"`. Absent keys take the defaults of the shipped `config.toml`. With the format
-`"png"`, width and resolution together must stay within `[print].max_megapixels`
-([`check_raster`](@ref)). Every failure is an `ArgumentError` naming the key as
+`"svg"`. `[print]` holds `dpi` and `max_megapixels` only. Absent keys take the defaults
+of the shipped `config.toml`. With the format `"png"`, the resolution at the printed
+width of every canvas must stay within `[print].max_megapixels` ([`check_raster`](@ref)). Every failure is an `ArgumentError` naming the key as
 `[table].key` and the offending value.
 """
 function validate_settings(raw::AbstractDict)
@@ -124,18 +123,10 @@ function validate_settings(raw::AbstractDict)
     print_table = section(raw, "print")
     data = section(raw, "data")
     output = section(raw, "output")
-    reject_unknown_keys(print_table, ("width_mm", "dpi", "max_megapixels"), "print")
+    reject_unknown_keys(print_table, ("dpi", "max_megapixels"), "print")
     reject_unknown_keys(data, ("seed",), "data")
     reject_unknown_keys(output, ("format",), "output")
 
-    width_mm = bounded_real(
-        print_table,
-        "print",
-        "width_mm",
-        165.0,
-        "in [40, 400]",
-        x -> 40 <= x <= 400,
-    )
     dpi = bounded_integer(
         print_table,
         "print",
@@ -167,7 +158,7 @@ function validate_settings(raw::AbstractDict)
             "got $(repr(format))",
         ),
     )
-    settings = Settings(width_mm, dpi, max_megapixels, seed, String(format))
+    settings = Settings(dpi, max_megapixels, seed, String(format))
     check_raster(settings)
     return settings
 end
@@ -175,14 +166,15 @@ end
 """
     raster_megapixels(settings::Settings) -> Float64
 
-Upper bound of the size [megapixels] of a PNG of the gallery under `settings`: the widest
-canvas of [`FIGURES`](@ref) at `px_per_unit` of the printed width and resolution, with a
-height of `MAX_ASPECT` times the width.
+Upper bound of the size [megapixels] of a PNG of the gallery under `settings`: every
+canvas of [`FIGURES`](@ref) is exported at its own printed width, `print_width`, and the
+resolution `settings.dpi`; the widest image in pixels sets the bound, with a height of
+`MAX_ASPECT` times its width.
 """
 function raster_megapixels(settings::Settings)
     widths = (figure.canvas[1] for figure in FIGURES)
     pixels = maximum(
-        width * px_per_unit(width, settings.width_mm; dpi = settings.dpi) for
+        width * px_per_unit(width, print_width(width); dpi = settings.dpi) for
         width in widths
     )
     return MAX_ASPECT * pixels^2 / 1.0e6
@@ -200,7 +192,7 @@ function check_raster(settings::Settings)
     megapixels = raster_megapixels(settings)
     megapixels <= settings.max_megapixels || throw(
         ArgumentError(
-            "[print].width_mm = $(settings.width_mm) at [print].dpi = $(settings.dpi) " *
+            "[print].dpi = $(settings.dpi) at the printed widths of the canvases " *
             "asks for a PNG of up to $(round(Int, megapixels)) megapixels, above " *
             "[print].max_megapixels = $(settings.max_megapixels)",
         ),
@@ -268,6 +260,15 @@ end
 "Lorentzian line of amplitude `A` at `f0` with half-width `γ` on the floor `N` [V² Hz⁻¹]."
 lorentzian(f, A, f0, γ, N) = A / (1 + ((f - f0) / γ)^2) + N
 
+"""
+    amplitude_ratio(r, ζ)
+
+Steady-state amplitude of a driven, damped harmonic oscillator relative to its static
+response, `G(r, ζ) = 1 / √((1 − r²)² + (2ζr)²)`, at the frequency ratio `r = ω/ω₀` and
+the damping ratio `ζ`; all three quantities are dimensionless.
+"""
+amplitude_ratio(r, ζ) = 1 / sqrt((1 - r^2)^2 + (2ζ * r)^2)
+
 "Index drawn from `rng` with the probabilities `probabilities`, which sum to one."
 function draw_category(rng, probabilities::AbstractVector{<:Real})
     u = rand(rng)
@@ -291,6 +292,9 @@ function symbol_text(symbol::AbstractString)
     startswith(symbol, 'Δ') || return rich(symbol; font = :italic)
     return rich("Δ", rich(String(chop(symbol; head = 1, tail = 0)); font = :italic))
 end
+
+"A symbol given as rich text, already set, as it is: `ω/ω₀` with an upright subscript."
+symbol_text(symbol::Makie.RichText) = symbol
 
 """
     marker_patch(sizes) -> Tuple{Float64, Float64}
@@ -680,7 +684,7 @@ function draw_spectrum(rng, sizes, canvas)
         fontsize = sizes.annotation,
         tellwidth = false,
     )
-    Legend(
+    legend = Legend(
         fig[1, 1],
         [
             [
@@ -696,6 +700,7 @@ function draw_spectrum(rng, sizes, canvas)
         [c.name for c in channels],
     )
     rowsize!(fig.layout, 4, Auto(180 / 600))
+    fit_legend!(fig, legend)
     return fig
 end
 
@@ -1036,6 +1041,111 @@ function draw_corner(rng, sizes, canvas)
     return fig
 end
 
+"""
+    draw_comparison(rng, sizes, canvas) -> Figure
+
+Steady-state amplitude of a driven, damped harmonic oscillator relative to its static
+response, `G(r, ζ) = 1 / √((1 − r²)² + (2ζr)²)` ([`amplitude_ratio`](@ref)), against the
+frequency ratio `r = ω/ω₀` over 0.5–1.5 on a canvas of size `canvas`, for the damping
+ratios ζ = 0.05 (quality factor Q = 1/(2ζ) = 10) in panel (a) and ζ = 0.20 (Q = 2.5) in
+panel (b): 31 synthetic measurements with a log-normal scatter of 5 %, the model curve
+and the unity guide of the static response. All quantities are dimensionless. The two
+cases stand as two panels of one canvas, side by side, with a shared logarithmic
+amplitude axis whose tick labels stand once and one legend above both, in place of two
+subfigures.
+"""
+function draw_comparison(rng, sizes, canvas)
+    panels = ((; label = "(a)", ζ = 0.05), (; label = "(b)", ζ = 0.20))
+    r = range(0.5, 1.5; length = 31)
+    # one draw from rng per panel, in panel order
+    measured = [
+        amplitude_ratio.(r, panel.ζ) .* exp.(0.05 .* randn(rng, length(r))) for
+        panel in panels
+    ]
+    r_fine = range(0.5, 1.5; length = 400)
+    fs = sizes.fontsize
+    italic(s) = rich(s; font = :italic)
+    frequency =
+        quantity("Drive frequency", rich(italic("ω"), "/", italic("ω"), subscript("0")))
+    amplitude = quantity(
+        "Amplitude ratio",
+        rich("|", italic("A"), "|/", italic("A"), subscript("0")),
+    )
+    yticks = log_ticks(0.5, 14)
+    xticks = 0.6:0.2:1.4
+
+    fig = Figure(size = canvas)
+    ax_left = Axis(
+        fig[2, 1];
+        yscale = log10,
+        yticks,
+        xticks,
+        xlabel = frequency,
+        ylabel = amplitude,
+    )
+    ax_right = Axis(fig[2, 2]; yscale = log10, yticks, xticks, xlabel = frequency)
+    linkyaxes!(ax_left, ax_right)
+    hideydecorations!(ax_right; grid = false, ticks = false)
+
+    for (ax, panel, data) in zip((ax_left, ax_right), panels, measured)
+        Q = 1 / (2 * panel.ζ)
+        hlines!(ax, [1.0]; color = MUTED, linestyle = :dash, linewidth = sizes.guide)
+        text!(
+            ax,
+            0.47,
+            1.0;
+            text = "Static response",
+            color = MUTED,
+            align = (:left, :top),
+            offset = (0.3 * fs, -0.2 * fs),
+        )
+        # the model in a darker shade of the colour of its data, apart from the guide
+        lines!(
+            ax,
+            r_fine,
+            amplitude_ratio.(r_fine, panel.ζ);
+            color = darker(BLUE),
+            linestyle = :dash,
+            linewidth = sizes.fit,
+        )
+        scatter!(ax, r, data; color = BLUE, marker = :circle, strokecolor = darker(BLUE))
+        text!(
+            ax,
+            0.04,
+            0.95;
+            text = rich(
+                panel.label,
+                "  ",
+                italic("ζ"),
+                @sprintf(" = %.2f,  ", panel.ζ),
+                italic("Q"),
+                @sprintf(" = %g", Q),
+            ),
+            space = :relative,
+            align = (:left, :top),
+        )
+        xlims!(ax, 0.47, 1.53)
+        ylims!(ax, 0.5, 14)
+    end
+
+    legend = Legend(
+        fig[1, 1:2],
+        [
+            MarkerElement(;
+                marker = :circle,
+                color = BLUE,
+                strokecolor = darker(BLUE),
+                strokewidth = sizes.stroke,
+                markersize = sizes.marker,
+            ),
+            LineElement(; color = darker(BLUE), linestyle = :dash, linewidth = sizes.fit),
+        ],
+        ["Measured", "Model"],
+    )
+    fit_legend!(fig, legend)
+    return fig
+end
+
 # --- registry --------------------------------------------------------------------------
 
 """
@@ -1070,8 +1180,8 @@ end
 """
     FIGURES
 
-The seven figures of the gallery, one per composition type, in the order of the
-standard layout.
+The eight figures of the gallery: one per composition type, in the order of the standard
+layout, and one for panels side by side.
 """
 const FIGURES = GalleryFigure[
     gallery_figure(
@@ -1118,6 +1228,12 @@ const FIGURES = GalleryFigure[
         (first(canvas_size()), first(canvas_size())),
         draw_corner,
     ),
+    gallery_figure(
+        "comparison",
+        "Two panels side by side on one canvas",
+        canvas_size(; wide = true),
+        draw_comparison,
+    ),
 ]
 
 # --- rendering -------------------------------------------------------------------------
@@ -1127,15 +1243,15 @@ const FIGURES = GalleryFigure[
 
 Draw `figure` from a `StableRNG` seeded with `settings.seed` under `theme_standard` at
 the base font size, and export it with `save_figure` to `out_dir/<name>.<format>` at the
-printed width `settings.width_mm` [mm] and `settings.dpi`. An existing file is kept as a
-numbered backup. The active theme is left as it was. Returns the path.
+printed width of its canvas, `print_width`, and `settings.dpi`. An existing file is kept
+as a numbered backup. The active theme is left as it was. Returns the path.
 """
 function render(figure::GalleryFigure, settings::Settings, out_dir::AbstractString)
     rng = StableRNG(settings.seed)
     path = joinpath(out_dir, figure.name * "." * settings.format)
     with_theme(theme_standard()) do
         fig = figure.draw(rng, standard_sizes())
-        save_figure(path, fig; width_mm = settings.width_mm, dpi = settings.dpi)
+        save_figure(path, fig; dpi = settings.dpi)
     end
     return path
 end
@@ -1278,8 +1394,8 @@ function usage(io::IO = stdout)
         io,
         """
         figure-standard — gallery of the FigureStandard package: one figure per
-        composition type of the standard layout, from synthetic data, exported at one
-        printed width
+        composition type of the standard layout and one of two panels side by side, from
+        synthetic data, each exported at the printed width of its canvas
 
         Usage:
           julia run.jl figure-standard --out-dir DIR [--format pdf|png|svg] [--only NAME]...
@@ -1389,13 +1505,7 @@ function main(
     out_dir === nothing && throw(ArgumentError("--out-dir is required; see --help"))
     settings = load_settings(config_path)
     if format !== nothing
-        settings = Settings(
-            settings.width_mm,
-            settings.dpi,
-            settings.max_megapixels,
-            settings.seed,
-            format,
-        )
+        settings = Settings(settings.dpi, settings.max_megapixels, settings.seed, format)
         # the size of a PNG is checked for the format that is written
         check_raster(settings)
     end
@@ -1403,7 +1513,8 @@ function main(
     mkpath(directory)
     for figure in selected
         path = render(figure, settings, directory)
-        println(io, @sprintf("%-16s %5.1f mm  %s", figure.name, settings.width_mm, path))
+        printed = print_width(figure.canvas[1])
+        println(io, @sprintf("%-16s %5.1f mm  %s", figure.name, printed, path))
     end
     return 0
 end

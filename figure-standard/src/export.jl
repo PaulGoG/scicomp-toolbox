@@ -4,27 +4,77 @@
 const EXPORT_FORMATS = (".pdf", ".svg", ".eps", ".png")
 
 """
-    canvas_size(; panels::Integer = 1, strips::Integer = 0, wide::Bool = false)
+    canvas_size(; panels::Integer = 1, strips::Integer = 0, wide::Bool = false,
+                column::Bool = false, width_mm::Union{Real, Nothing} = nothing)
         -> Tuple{Int, Int}
 
-Width and height of the canvas in canvas units: 900 wide, or 1200 for a wide overview
-(`wide = true`); 600 high for one main panel, plus 350 for every further stacked main
-panel (`panels`) and 180 for every auxiliary strip (`strips`: ratio, residual,
-counters).
+Width and height of the canvas in canvas units. The width is 900 by default, the canvas
+of a printed width of about 130 mm, the text width of a single-column journal or thesis
+page; 1200 with `wide = true`, about 173 mm, a double-column page or a wide text block;
+600 with `column = true`, about 87 mm, one column of a two-column journal; and
+`round(Int, UNITS_PER_MM * width_mm)` for a printed width `width_mm` in millimetres. At
+most one of the three is given. The first main panel is
+`min(600, round(Int, 0.75 * width))` high, a 4:3 panel on a canvas up to 800 units wide
+and 600 units beyond; every further stacked main panel (`panels`) adds 350 and every
+auxiliary strip (`strips`: ratio, residual, counters) 180. Panels narrower than a
+column, such as two subfigures side by side, are drawn as panels of one canvas instead.
 
-Throws `ArgumentError` when `panels < 1` or `strips < 0`.
+Throws `ArgumentError` when `panels < 1`, when `strips < 0`, when more than one of
+`wide`, `column` and `width_mm` is given, and when `width_mm` is not positive and finite.
 
 # Example
 ```julia
 canvas_size(; panels = 2, strips = 1)  # (900, 1130)
+canvas_size(; column = true)           # (600, 450)
+canvas_size(; width_mm = 110)          # (762, 572)
 ```
 """
-function canvas_size(; panels::Integer = 1, strips::Integer = 0, wide::Bool = false)
+function canvas_size(;
+    panels::Integer = 1,
+    strips::Integer = 0,
+    wide::Bool = false,
+    column::Bool = false,
+    width_mm::Union{Real, Nothing} = nothing,
+)
     panels >= 1 || throw(ArgumentError("panels must be at least 1, got $panels"))
     strips >= 0 || throw(ArgumentError("strips must be non-negative, got $strips"))
-    width = wide ? 1200 : 900
-    height = Int(600 + 350 * (panels - 1) + 180 * strips)
+    wide + column + !isnothing(width_mm) <= 1 ||
+        throw(ArgumentError("give at most one of wide, column and width_mm"))
+    width = if wide
+        1200
+    elseif column
+        600
+    elseif width_mm !== nothing
+        check_positive_finite("width_mm", width_mm)
+        round(Int, UNITS_PER_MM * width_mm)
+    else
+        900
+    end
+    height = Int(min(600, round(Int, 0.75 * width)) + 350 * (panels - 1) + 180 * strips)
     return (width, height)
+end
+
+"""
+    slide_size(; aspect::Rational{<:Integer} = 16 // 9) -> Tuple{Int, Int}
+
+Width and height in canvas units of a figure that fills a slide under a one-line title:
+(900, 500) for the aspect ratio `16 // 9` and (750, 560) for `4 // 3`. Beamer's frames
+are 160 × 90 mm and 128 × 96 mm, with a text width of 140 mm and 108 mm and about 80 mm
+and 86 mm of height under the title; the two canvases print there with their base text
+at 11.5 pt and 10.6 pt.
+
+Throws `ArgumentError` for an aspect ratio other than these two.
+
+# Example
+```julia
+fig = Figure(size = slide_size())                   # (900, 500)
+fig = Figure(size = slide_size(; aspect = 4 // 3))  # (750, 560)
+```
+"""
+function slide_size(; aspect::Rational{<:Integer} = 16 // 9)
+    aspect == 16 // 9 && return (900, 500)
+    aspect == 4 // 3 && return (750, 560)
+    throw(ArgumentError("aspect must be 16 // 9 or 4 // 3, got $aspect"))
 end
 
 """
@@ -80,6 +130,65 @@ function px_per_unit(fig::Figure, width_mm::Real; dpi::Real = 300)
 end
 
 """
+    print_width(canvas_width::Real) -> Float64
+    print_width(fig::Figure) -> Float64
+
+Printed width [mm] that a canvas `canvas_width` units wide (for a `Figure`, the width of
+its scene) is composed for: `canvas_width / UNITS_PER_MM`, with
+[`UNITS_PER_MM`](@ref) `= 900 / 130`.
+
+Throws `ArgumentError` when `canvas_width` is not positive and finite.
+
+# Example
+```julia
+print_width(900)   # 130.0
+print_width(600)   # 86.67
+print_width(1200)  # 173.33
+```
+"""
+function print_width(canvas_width::Real)
+    check_positive_finite("canvas_width", canvas_width)
+    return Float64(canvas_width) / UNITS_PER_MM
+end
+
+print_width(fig::Figure) = print_width(size(fig.scene)[1])
+
+"""
+    print_width_band(canvas_width::Real; fontsize::Real = 26) -> Tuple{Float64, Float64}
+    print_width_band(fig::Figure) -> Tuple{Float64, Float64}
+
+Narrowest and widest printed width [mm] at which the type of a canvas `canvas_width`
+units wide, drawn at the font size `fontsize` in canvas units, stays within the sizes
+publishers ask for: tick labels, `22 / 26` of the font size, print at no less than 8 pt
+and the base text at no more than 12 pt, the range of 8 to 12 pt at the final size of a
+figure that IOP Publishing and Springer ask for, with APS asking for lettering at least
+2 mm high. The band lies about ±12 % around [`print_width`](@ref). For a `Figure` the
+canvas width is that of its scene and the font size that of the theme it was created
+under.
+
+Throws `ArgumentError` when `canvas_width` or `fontsize` is not positive and finite.
+
+# Example
+```julia
+print_width_band(900)  # (115.5, 146.5)
+print_width_band(600)  # (77.0, 97.7)
+```
+"""
+function print_width_band(canvas_width::Real; fontsize::Real = BASE_FONTSIZE)
+    check_positive_finite("canvas_width", canvas_width)
+    check_positive_finite("fontsize", fontsize)
+    mm_per_pt = MM_PER_INCH / PT_PER_INCH
+    width = Float64(canvas_width)
+    narrowest = TICKLABEL_MIN_PT / (TICKLABEL_SCALE * fontsize) * width * mm_per_pt
+    widest = LABEL_MAX_PT / fontsize * width * mm_per_pt
+    return (Float64(narrowest), Float64(widest))
+end
+
+function print_width_band(fig::Figure)
+    return print_width_band(size(fig.scene)[1]; fontsize = figure_fontsize(fig))
+end
+
+"""
     legible_fontsize(width_mm::Real; canvas_width::Real = 900, min_font_pt::Real = 7.0,
                      smallest::Real = 21 / 26) -> Float64
 
@@ -88,9 +197,10 @@ at `min_font_pt` points when a canvas `canvas_width` units wide is exported `wid
 millimetres wide; never below the base size 26:
 `max(26, min_font_pt / smallest * canvas_width / (width_mm / 25.4 * 72))`.
 
-The layout itself is not changed for a narrow print: a figure exported at a smaller
-width is the same picture, smaller. This function is for a journal that states a
-smallest type size. The default `smallest = 21 / 26` is the size of the annotations of
+A figure exported below the width its canvas is composed for is the same picture,
+smaller; for one journal column it is drawn on `canvas_size(; column = true)` instead.
+This function is for a journal that states a smallest type size and a figure that must
+keep its canvas. The default `smallest = 21 / 26` is the size of the annotations of
 [`theme_standard`](@ref), its smallest text, 21 units at the base size. Exponents and
 subscripts are drawn smaller still, at about two thirds of the text they belong to (0.66
 in Makie's rich text, 0.7 in its LaTeX strings): with the default they print at about
@@ -194,14 +304,17 @@ function set_png_width!(path::AbstractString, width_mm::Real)
 end
 
 """
-    save_figure(path::AbstractString, fig::Figure; width_mm::Real = PRINT_WIDTH_MM,
+    save_figure(path::AbstractString, fig::Figure; width_mm::Real = print_width(fig),
                 dpi::Real = 300, backup::Bool = true) -> String
 
 Export `fig` to `path` so that it is `width_mm` millimetres wide in print, by default
-[`PRINT_WIDTH_MM`](@ref), 165 mm, and return `path`. The format follows the extension:
-`.pdf`, `.svg` and `.eps` are written at [`pt_per_unit`](@ref)`(fig, width_mm)`, `.png`
-at [`px_per_unit`](@ref)`(fig, width_mm; dpi)`, which carries at least four pixels per
-unit, `max(4, …)`, and so may exceed `dpi`.
+the width its canvas is composed for, [`print_width`](@ref)`(fig)`, and return `path`.
+A width outside [`print_width_band`](@ref)`(fig)` draws a warning that states the
+printed sizes of the base text and the tick labels, and the export goes ahead. The
+format follows the extension: `.pdf`, `.svg` and `.eps` are written at
+[`pt_per_unit`](@ref)`(fig, width_mm)`, `.png` at
+[`px_per_unit`](@ref)`(fig, width_mm; dpi)`, which carries at least four pixels per unit,
+`max(4, …)`, and so may exceed `dpi`.
 Cairo sizes a page in whole points, so the exported width lies within half a point
 (0.18 mm) of `width_mm`. A PNG states its printed width in its pHYs chunk.
 
@@ -221,15 +334,15 @@ and is not a file, and for a PNG whose pixel density at `width_mm` exceeds what 
 # Example
 ```julia
 using CairoMakie
-save_figure("decay.pdf", fig)  # 165 mm wide
-save_figure("decay.pdf", fig; width_mm = 86)
-save_figure("decay.png", fig; width_mm = 86, dpi = 600)
+save_figure("decay.pdf", fig)  # 130 mm wide for a canvas of 900 units
+save_figure("decay.pdf", fig; width_mm = 120)
+save_figure("decay.png", fig; dpi = 600)
 ```
 """
 function save_figure(
     path::AbstractString,
     fig::Figure;
-    width_mm::Real = PRINT_WIDTH_MM,
+    width_mm::Real = print_width(fig),
     dpi::Real = 300,
     backup::Bool = true,
 )
@@ -256,6 +369,25 @@ function save_figure(
     # a directory in the way would be moved aside, or removed with all it holds
     (ispath(target) && !isfile(target)) &&
         throw(ArgumentError("cannot export to $path: it exists and is not a file"))
+    narrowest, widest = print_width_band(fig)
+    if !(narrowest <= width_mm <= widest)
+        base_pt = figure_fontsize(fig) * pt_per_unit(fig, width_mm)
+        # @sprintf takes a single literal; the backslashes continue it across lines
+        @warn @sprintf(
+            "%s: at %.1f mm the canvas of %d units prints its base text at %.1f pt and \
+             its tick labels at %.1f pt; between %.1f and %.1f mm they stay within \
+             %g to %g pt",
+            basename(path),
+            width_mm,
+            size(fig.scene)[1],
+            base_pt,
+            TICKLABEL_SCALE * base_pt,
+            narrowest,
+            widest,
+            TICKLABEL_MIN_PT,
+            LABEL_MAX_PT,
+        )
+    end
     directory = dirname(target)
     mkpath(directory)
     # Makie takes the format from the extension, so the temporary file carries it as well

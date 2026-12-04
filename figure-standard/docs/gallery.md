@@ -1,12 +1,12 @@
 # Gallery
 
-Seven figures, one per composition type of the standard layout, drawn under
-`theme_standard()` from synthetic data. Every figure is on the canvas of its type at the
-base font size 26, and the images below are those canvases at 4/3 pixel per unit. The
-data come from a seeded generator and stand for nothing measured.
+Eight figures: one per composition type of the standard layout and one for two panels
+side by side, drawn under `theme_standard()` from synthetic data. Every figure is on the
+canvas of its type at the base font size 26, and the images below are those canvases at
+4/3 pixel per unit. The data come from a seeded generator and stand for nothing measured.
 
 ```bash
-julia run.jl figure-standard --out-dir plots/gallery          # the figures as PDF, 165 mm wide
+julia run.jl figure-standard --out-dir plots/gallery          # the figures as PDF, each at the printed width of its canvas
 julia figure-standard/docs/render.jl                          # the images of this page
 ```
 
@@ -77,3 +77,12 @@ Canvas 900 × 900. The layers are the defaults of PairPlots: marginals on the di
 with their intervals as titles, and the injected values as lines in every panel.
 
 ![Corner plot of the posterior samples of chirp mass, mass ratio and effective spin, with the marginal distributions on the diagonal and the injected values marked](assets/corner.png)
+
+## Two panels side by side
+
+Canvas 1200 × 600. Two cases of one quantity belong on one canvas, not in two subfigures
+that the manuscript shrinks to half the text width: the panels share the amplitude axis,
+whose tick labels stand once, and one legend at the top serves both. Each panel names its
+case in the upper left corner, and the unity guide is labelled at its free end.
+
+![Amplitude ratio of a driven damped oscillator against drive frequency for damping ratios 0.05 and 0.20, measurements and model, in two panels with a shared logarithmic amplitude axis and one legend](assets/comparison.png)

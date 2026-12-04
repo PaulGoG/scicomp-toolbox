@@ -48,15 +48,14 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
         "state-chart",
         "field",
         "corner",
+        "comparison",
     ]
     # the two figures with equal scales on both axes: their canvas follows the panel
     fitted = ("parameter-plane", "field")
 
     @testset "Configuration" begin
         defaults = Gallery.validate_settings(Dict{String, Any}())
-        @test fieldnames(Gallery.Settings) ==
-              (:width_mm, :dpi, :max_megapixels, :seed, :format)
-        @test defaults.width_mm == 165.0
+        @test fieldnames(Gallery.Settings) == (:dpi, :max_megapixels, :seed, :format)
         @test defaults.dpi == 300
         @test defaults.max_megapixels == 100.0
         @test defaults.seed == 20261127
@@ -68,12 +67,10 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
         end
         custom = gallery_settings("""
             [print]
-            width_mm = 86
             dpi = 600
             [output]
             format = "svg"
             """)
-        @test custom.width_mm === 86.0
         @test custom.dpi == 600
         @test custom.format == "svg"
         @test custom.seed == 20261127
@@ -84,10 +81,8 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             ("[print]\nmin_font_pt = 7.0", "[print].min_font_pt"),
             ("[data]\nseeds = 1", "[data].seeds"),
             ("[output]\ndpi = 300", "[output].dpi"),
-            ("[print]\nwidth_mm = \"86\"", "[print].width_mm"),
-            ("[print]\nwidth_mm = true", "[print].width_mm"),
-            ("[print]\nwidth_mm = 39.9", "[print].width_mm"),
-            ("[print]\nwidth_mm = 400.1", "[print].width_mm"),
+            # every figure is exported at the width of its canvas: no width to configure
+            ("[print]\nwidth_mm = 165.0", "[print].width_mm"),
             ("[print]\ndpi = 300.5", "[print].dpi"),
             ("[print]\ndpi = 71", "[print].dpi"),
             ("[print]\ndpi = 2401", "[print].dpi"),
@@ -95,13 +90,12 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             ("[print]\nmax_megapixels = 0", "[print].max_megapixels"),
             ("[print]\nmax_megapixels = 1000.5", "[print].max_megapixels"),
             ("[print]\nmax_megapixels = \"100\"", "[print].max_megapixels"),
-            # a PNG larger than the threshold: 37795 px across at 400 mm and 2400 dpi
+            # a PNG larger than the threshold: the canvas of 1200 units is 173.33 mm
+            # wide in print, 16378 px across at 2400 dpi, 295 megapixels at 1.1 times that
+            # in height
+            ("[print]\ndpi = 2400\n[output]\nformat = \"png\"", "[print].max_megapixels"),
             (
-                "[print]\nwidth_mm = 400\ndpi = 2400\n[output]\nformat = \"png\"",
-                "[print].max_megapixels",
-            ),
-            (
-                "[print]\nwidth_mm = 300\ndpi = 2400\n[output]\nformat = \"png\"",
+                "[print]\ndpi = 600\nmax_megapixels = 18\n[output]\nformat = \"png\"",
                 "[print].max_megapixels",
             ),
             ("[data]\nseed = -1", "[data].seed"),
@@ -124,19 +118,22 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             err isa ArgumentError && @test occursin(key, err.msg)
         end
         # the bounds themselves are allowed
-        @test gallery_settings("[print]\nwidth_mm = 40").width_mm == 40.0
-        @test gallery_settings("[print]\nwidth_mm = 400").width_mm == 400.0
         @test gallery_settings("[print]\ndpi = 72\n[data]\nseed = 0").seed == 0
         @test gallery_settings("[data]\nseed = 9223372036854775807").seed == typemax(Int64)
         @test gallery_settings("[print]\ndpi = 2400").dpi == 2400
         @test gallery_settings("[print]\nmax_megapixels = 1000").max_megapixels == 1000.0
 
         # the size of a PNG: the widest canvas, 1200 units, at four pixels per unit or at
-        # the resolution over the printed width, with a height of 1.1 times the width
+        # the resolution over its printed width of 173.33 mm, with a height of 1.1 times
+        # the width. At 300 dpi the four pixels per unit decide (2047 px would do); at
+        # 2400 dpi the resolution does: 1200 / (900 / 130) / 25.4 × 2400 = 16378.0 px
         @test Gallery.raster_megapixels(defaults) ≈ 1.1 * 4800^2 / 1.0e6
-        large = "[print]\nwidth_mm = 300\ndpi = 2400\n"
-        @test Gallery.raster_megapixels(gallery_settings(large)) ≈
-              1.1 * (300 / 25.4 * 2400)^2 / 1.0e6
+        large = "[print]\ndpi = 2400\n"
+        @test Gallery.raster_megapixels(gallery_settings(large)) ≈ 1.1 * 16377.95^2 / 1.0e6 rtol =
+            1.0e-6
+        # 600 dpi gives 4094.5 px, below the 4800 px of four pixels per unit
+        @test Gallery.raster_megapixels(gallery_settings("[print]\ndpi = 600\n")) ≈
+              1.1 * 4800^2 / 1.0e6
         # a vector format is not bound by it, and the threshold can be raised
         @test gallery_settings(large).dpi == 2400
         raised = large * "max_megapixels = 1000\n[output]\nformat = \"png\""
@@ -145,7 +142,7 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
         mktempdir() do dir
             @test_throws ArgumentError Gallery.load_settings(joinpath(dir, "missing.toml"))
             broken = joinpath(dir, "broken.toml")
-            write(broken, "[print\nwidth_mm = 86")
+            write(broken, "[print\ndpi = 300")
             @test_throws ArgumentError Gallery.load_settings(broken)
         end
     end
@@ -163,6 +160,7 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             "state-chart" => (1200, 600),
             "field" => (900, 600),
             "corner" => (900, 900),
+            "comparison" => (1200, 600),
         )
         sizes = standard_sizes()
         # the two figures with equal scales take their height from the panel
@@ -170,8 +168,11 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
         for figure in Gallery.FIGURES
             @test figure.canvas == canvases[figure.name]
             @test !isempty(figure.description)
-            # at the shipped width the smallest text of the theme prints above 7 pt
-            @test sizes.annotation * pt_per_unit(figure.canvas[1], settings.width_mm) >= 7
+            # at the width of its canvas the smallest text of the theme prints above 7 pt
+            # and the base text at body size
+            scale = pt_per_unit(figure.canvas[1], print_width(figure.canvas[1]))
+            @test sizes.annotation * scale >= 7
+            @test 10 < sizes.fontsize * scale < 11
         end
     end
 
@@ -262,11 +263,87 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
         end
     end
 
+    @testset "Narrow canvas: the legend is fitted" begin
+        settings = Gallery.load_settings(shipped)
+        with_theme(theme_standard()) do
+            # the spectrum on the canvas of one journal column: its two channel groups
+            # stand one above the other, within the canvas
+            canvas = canvas_size(; column = true, strips = 1)
+            fig = Gallery.draw_spectrum(
+                Gallery.StableRNG(settings.seed),
+                standard_sizes(),
+                canvas,
+            )
+            @test size(fig.scene) == (600, 630)
+            legend = only(block for block in fig.content if block isa Legend)
+            box = legend.layoutobservables.computedbbox[]
+            @test legend.orientation[] == :vertical
+            @test legend.nbanks[] == 2
+            @test box.origin[1] >= 9.5
+            @test box.origin[1] + box.widths[1] <= 600 - 9.5
+            # on its own canvas the legend stays a row
+            fig = gallery_figure("spectrum").draw(
+                Gallery.StableRNG(settings.seed),
+                standard_sizes(),
+            )
+            legend = only(block for block in fig.content if block isa Legend)
+            @test legend.orientation[] == :horizontal
+            @test legend.nbanks[] == 1
+        end
+    end
+
+    @testset "Two panels on one canvas" begin
+        settings = Gallery.load_settings(shipped)
+        # amplitude ratio of the driven damped oscillator, by hand: at resonance
+        # 1 / (2ζ); at r = 0.5 and ζ = 0.05, 1 / sqrt(0.75² + 0.05²) = 1.33038; at
+        # r = 1.5 and ζ = 0.2, 1 / sqrt(1.25² + 0.6²) = 1 / 1.386542 = 0.72122; static limit 1
+        @test Gallery.amplitude_ratio(1.0, 0.05) ≈ 10
+        @test Gallery.amplitude_ratio(1.0, 0.2) ≈ 2.5
+        @test Gallery.amplitude_ratio(0.5, 0.05) ≈ 1.33038 atol = 1.0e-5
+        @test Gallery.amplitude_ratio(1.5, 0.2) ≈ 0.72122 atol = 1.0e-5
+        @test Gallery.amplitude_ratio(0.0, 0.3) == 1
+        with_theme(theme_standard()) do
+            figure = gallery_figure("comparison")
+            fig = figure.draw(Gallery.StableRNG(settings.seed), standard_sizes())
+            @test size(fig.scene) == (1200, 600)
+            axes = [block for block in fig.content if block isa Axis]
+            @test length(axes) == 2
+            left, right = axes
+            # one legend for both panels, at the top
+            legend = only(block for block in fig.content if block isa Legend)
+            @test legend.layoutobservables.computedbbox[].origin[2] >
+                  left.scene.viewport[].origin[2] + left.scene.viewport[].widths[2]
+            # the panels are equally wide and high and share the amplitude axis, whose
+            # tick labels stand once
+            @test left.scene.viewport[].widths[1] ≈ right.scene.viewport[].widths[1] atol =
+                1
+            @test left.scene.viewport[].widths[2] ≈ right.scene.viewport[].widths[2] atol =
+                1
+            @test left.finallimits[].origin[2] ≈ right.finallimits[].origin[2]
+            @test left.finallimits[].widths[2] ≈ right.finallimits[].widths[2]
+            @test left.yticklabelsvisible[] && !right.yticklabelsvisible[]
+            @test left.xticklabelsvisible[] && right.xticklabelsvisible[]
+            # the same frequency axis in both
+            @test left.finallimits[].origin[1] ≈ right.finallimits[].origin[1]
+            @test left.finallimits[].widths[1] ≈ right.finallimits[].widths[1]
+            # the tick labels of the two frequency axes keep clear of each other: the
+            # last tick of the left panel and the first of the right one lie at least a
+            # tick label (56 units for four characters) inside their panels
+            for ax in axes
+                limits = ax.finallimits[]
+                ticks = ax.xticks[]
+                per_unit = ax.scene.viewport[].widths[1] / limits.widths[1]
+                @test (first(ticks) - limits.origin[1]) * per_unit >= 28
+                @test (limits.origin[1] + limits.widths[1] - last(ticks)) * per_unit >= 28
+            end
+        end
+    end
+
     @testset "Command line" begin
         status, listing = gallery_main("--list")
         @test status == 0
         lines = split(strip(listing), '\n')
-        @test length(lines) == 7
+        @test length(lines) == 8
         @test all(occursin(name, line) for (name, line) in zip(names, lines))
         @test occursin("1200 × 1130", lines[1])
         # the two figures with equal scales take their height from the panel
@@ -295,7 +372,7 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             # a configuration that holds for a vector format is checked again for PNG
             mktempdir() do other
                 config = joinpath(other, "config.toml")
-                write(config, "[print]\nwidth_mm = 400\ndpi = 2400\n")
+                write(config, "[print]\ndpi = 2400\n")
                 args = ("--out-dir", dir, "--only", "scaling", "--config", config)
                 @test_throws ArgumentError gallery_main(args..., "--format", "png")
                 @test isempty(readdir(dir))
@@ -315,17 +392,19 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             @test Makie.theme(:fontsize)[] == before
             @test sort(readdir(out)) == sort(names .* ".pdf")
             report = split(strip(printed), '\n')
-            @test length(report) == 7
+            @test length(report) == 8
             for (figure, line) in zip(Gallery.FIGURES, report)
                 path = joinpath(out, figure.name * ".pdf")
                 @test startswith(line, figure.name)
                 @test endswith(line, path)
-                @test occursin("165.0 mm", line)
-                # every figure at the one printed width
+                # every figure at the printed width of its canvas: 130.0 mm for 900 units,
+                # 173.3 mm for 1200
+                printed_mm = figure.canvas[1] == 900 ? 130.0 : 173.333
+                @test occursin(figure.canvas[1] == 900 ? "130.0 mm" : "173.3 mm", line)
                 width, height = pdf_page_size(path)
-                @test width ≈ points(165) atol = 0.5
+                @test width ≈ points(printed_mm) atol = 0.5
                 if !(figure.name in fitted)
-                    @test height ≈ points(165) * figure.canvas[2] / figure.canvas[1] atol =
+                    @test height ≈ points(printed_mm) * figure.canvas[2] / figure.canvas[1] atol =
                         0.5
                 end
                 fonts = pdf_fonts(path)
@@ -345,18 +424,19 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             @test read(joinpath(again, "scaling.png")) ==
                   read(joinpath(again, "scaling_#1.png"))
             @test png_pixels(joinpath(again, "scaling.png")) == (3600, 3120)
-            @test png_width_mm(joinpath(again, "scaling.png")) ≈ 165 atol = 0.05
+            @test png_width_mm(joinpath(again, "scaling.png")) ≈ 130 atol = 0.05
 
             # selection, format and a configuration of one's own
             config = joinpath(dir, "config.toml")
-            write(config, "[print]\nwidth_mm = 120.0\n[output]\nformat = \"png\"\n")
+            write(config, "[print]\ndpi = 1200\n[output]\nformat = \"png\"\n")
             chosen = joinpath(dir, "chosen")
             status, printed =
                 gallery_main("--out-dir", chosen, "--only", "spectrum", "--config", config)
             @test status == 0
             @test readdir(chosen) == ["spectrum.png"]
-            @test png_pixels(joinpath(chosen, "spectrum.png")) == (3600, 3120)
-            @test occursin("120.0 mm", printed)
+            # 130 mm at 1200 dpi: 6141.7 px across, 6.824 px per unit, 900 × 780 units
+            @test png_pixels(joinpath(chosen, "spectrum.png")) == (6142, 5323)
+            @test occursin("130.0 mm", printed)
             status, printed = gallery_main(
                 "--out-dir",
                 chosen,
@@ -370,7 +450,7 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
                 "pdf",
             )
             @test sort(readdir(chosen)) == ["scaling.pdf", "spectrum.pdf", "spectrum.png"]
-            @test first(pdf_page_size(joinpath(chosen, "scaling.pdf"))) ≈ points(120) atol =
+            @test first(pdf_page_size(joinpath(chosen, "scaling.pdf"))) ≈ points(130) atol =
                 0.5
         end
     end
@@ -404,7 +484,7 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
         @test render["packages"]["FigureStandard"] == string(pkgversion(FigureStandard))
         @test haskey(render["packages"], "CairoMakie")
         # the page gives every image an alternative text
-        @test length(collect(eachmatch(r"!\[[^\]]{20,}\]\(assets/", page))) == 7
+        @test length(collect(eachmatch(r"!\[[^\]]{20,}\]\(assets/", page))) == 8
     end
 
     @testset "Digest of the drawing sources" begin
@@ -469,7 +549,7 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             again = TOML.parsefile(path)
             @test again["render"]["dirty"] == false
             @test again["assets"]["scaling.png"]["sha256"] == first_digest
-            @test length(readdir(assets)) == 8
+            @test length(readdir(assets)) == 9
         end
         mktempdir() do dir
             short = joinpath(dir, "short.png")

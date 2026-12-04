@@ -15,6 +15,26 @@ a change belongs to it.
   an empty depot.
 - `test.jl` times the instantiation and the tests of a suite apart and prints Pkg's count
   of the packages it precompiled.
+- `test.jl` sets the bounds checking of every suite itself: `--check-bounds=yes` for
+  `hardware-diagnostics`, whose kernels drop the checks with `@inbounds`, and `auto` for
+  the others. Left to itself, `Pkg.test` forced `yes` on Julia 1.12, which compiled every
+  test environment a second time, and took the mode of the caller on 1.13, which checked
+  no bounds at all; a kernel that reads one row beyond its matrix now fails the suite on
+  both.
+- `FigureStandard` 0.2.0: a canvas is composed for a printed width, at
+  `UNITS_PER_MM = 900 / 130` units per millimetre, where the base text prints at 10.6 pt
+  and tick labels at 9.0 pt. `canvas_size` takes `column = true` (600 × 450, one journal
+  column) and `width_mm` (the canvas of any printed width) beside `wide = true`;
+  `slide_size` gives the canvas of a 16:9 or 4:3 slide; `print_width` and
+  `print_width_band` give the width a canvas is composed for and the range in which its
+  type stays within 8 to 12 pt. `save_figure` exports at the width of the canvas when
+  none is given, 130 mm for 900 units where it was 165 mm, and warns outside the band.
+  `PRINT_WIDTH_MM` is gone. `fit_legend!` sets a grouped legend that is wider than its
+  canvas as one row per group and wraps the entries of a plain one.
+- `figure-standard`: the gallery exports every figure at the printed width of its
+  canvas, so `[print].width_mm` is no longer a setting, and has an eighth figure, two
+  panels side by side on one canvas with a shared axis and one legend. The README gives
+  the canvas and the inclusion width for the journal, thesis and slide classes measured.
 - `figure-audit`: sub- and superscripts of a PDF are judged against a floor of their
   own, `[typography].min_script_pt`, 5.5 pt by default, and no longer against
   `min_font_pt`: a run is a script when it begins where a run at least a third larger
@@ -29,6 +49,14 @@ a change belongs to it.
   that keeps data beside the repository, the commit is that of the repository that holds
   the project; before, the record carried none. `inputs` takes one path as a string as
   well as a collection of paths.
+
+### Fixed
+
+- `FigureStandard`: tick values are read at nine significant digits, as printed
+  decimals, and the decade of a mantissa is decided on those digits: a largest tick such
+  as 9.99999999 × 10³⁵ no longer prints the mantissa 10. The ticks of a range a few units
+  in the last place wide keep distinct positions and labels, and up to 20 decimals tell
+  ticks apart, which separates any two values an axis without multiplier carries.
 
 ## 2026-12-02
 
