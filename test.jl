@@ -12,6 +12,23 @@ using TOML: TOML
 
 const REPO_ROOT = @__DIR__
 
+"""
+    BOUNDS_CHECKED_SUITES
+
+Suites whose tests run with `--check-bounds=yes`: those of a package that takes the
+bounds checks out of its kernels with `@inbounds`, where a wrong index would otherwise
+read or write beside an array without a word. Every other suite runs with
+`--check-bounds=auto`, the mode its environment was instantiated in, so that the test
+process loads the packages compiled then. The flag is given on every Julia: left to
+itself, `Pkg.test` forces `yes` up to Julia 1.12, which compiles every package of a test
+environment a second time, and takes the mode of the caller from 1.13 on, which checks
+no bounds at all.
+"""
+const BOUNDS_CHECKED_SUITES = ("hardware-diagnostics",)
+
+"The `--check-bounds` mode of the tests of the suite `name`."
+check_bounds(name::AbstractString) = name in BOUNDS_CHECKED_SUITES ? "yes" : "auto"
+
 struct SuiteResult
     name::String
     passed::Bool
@@ -76,9 +93,10 @@ end
 """
     run_suite(name::String) -> SuiteResult
 
-Instantiate the environment `name` and run its tests in a child process. Of the
-instantiation only Pkg's count of precompiled packages is printed, the whole output
-when it fails; the two stages are timed apart.
+Instantiate the environment `name` and run its tests in a child process, with the
+bounds checking [`check_bounds`](@ref) names for it. Of the instantiation only Pkg's
+count of precompiled packages is printed, the whole output when it fails; the two stages
+are timed apart.
 """
 function run_suite(name::String)
     dir = joinpath(REPO_ROOT, name)
@@ -105,9 +123,13 @@ function run_suite(name::String)
     end
     foreach(line -> println("    ", line), precompile_summary(text))
     @printf("    instantiated in %.1f s\n", instantiate_s)
-    cmd =
-        is_package(dir) ? `$julia -e 'using Pkg; Pkg.test()'` :
-        `$julia $(joinpath(dir, "test", "runtests.jl"))`
+    mode = check_bounds(name)
+    println("    tests with --check-bounds=", mode)
+    cmd = if is_package(dir)
+        `$julia -e "using Pkg; Pkg.test(; julia_args = [\"--check-bounds=$mode\"])"`
+    else
+        `$julia --check-bounds=$mode $(joinpath(dir, "test", "runtests.jl"))`
+    end
     # the suites commit to temporary repositories; the hooks, identity and signing
     # settings of the user and of the system stay out of them
     cmd = addenv(
