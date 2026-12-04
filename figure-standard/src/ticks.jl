@@ -227,12 +227,12 @@ end
 """
     decade_exponent(value::Float64) -> Int
 
-The exponent n of the decade in which the label of the positive finite `value` lies:
-10ⁿ ≤ `value` < 10ⁿ⁺¹, except that a value whose mantissa `value / 10ⁿ` reads `10` at the
-nine significant digits of a label ([`mantissa_digits`](@ref)) counts as 10ⁿ⁺¹. The
-decade is decided on the printed digits, the same that [`linear_labels`](@ref) shows, so
-that no mantissa prints as 10; this also covers the powers of ten at which `log10` falls
-short of the integer.
+The exponent n of the decade in which the label of the positive finite `value` lies, for
+[`axis_multiplier`](@ref): 10ⁿ ≤ `value` < 10ⁿ⁺¹, except that a value whose mantissa
+`value / 10ⁿ` reads `10` at the nine significant digits of a label
+([`mantissa_digits`](@ref)) counts as 10ⁿ⁺¹. The decade is decided on the printed digits,
+so that no mantissa prints as 10; this also covers the powers of ten at which `log10`
+falls short of the integer.
 """
 function decade_exponent(value::Float64)
     k = floor(Int, log10(value))
@@ -290,14 +290,22 @@ const NOISE_ULPS = 16
 const NOISE_SPAN_FRACTION = 1.0e-3
 
 """
+Largest distance of a tick from the value its label states, as a fraction of the
+smallest distance between two ticks.
+"""
+const LABEL_ACCURACY = 0.1
+
+"""
     label_decimals(values::Vector{Float64}) -> Int
 
 Decimals of the labels of `values`. The values are read at `LABEL_DIGITS` significant
 digits of the largest magnitude, printed as decimals, and the labels take the fewest
 decimals that keep every digit read; binary noise such as 0.30000000000000004 lies beyond
-those digits. The decision is made on the printed digits, so that no comparison of floats
-with a tolerance enters. Ticks that agree in all those digits and are not the same tick
-get more decimals until they print apart, at most `MAX_DECIMALS_APART`. Two values are
+those digits. The digits are taken as printed, so that no tolerance on the values
+themselves decides a label. Ticks that agree in the digits read and are not the same tick,
+or whose labels would misstate them by more than a tenth (`LABEL_ACCURACY`) of the
+distance to the next tick, the smallest distance between two ticks, get more decimals
+until they print apart and close enough, at most `MAX_DECIMALS_APART`. Two values are
 the same tick, written with binary noise, when they lie within `NOISE_ULPS` units in the
 last place of the largest magnitude and within `NOISE_SPAN_FRACTION` of the range the
 values span; the second condition keeps the ticks of a range a few such units wide apart.
@@ -319,8 +327,19 @@ function label_decimals(values::Vector{Float64})
     ]
     printed(d) = [signed_label(@sprintf("%.*f", d, c)) for c in values]
     apart(labels) = all(((i, j),) -> labels[i] != labels[j], pairs)
-    digits = printed(read)
-    if apart(digits)
+    gap = isempty(pairs) ? Inf : minimum(((i, j),) -> abs(values[i] - values[j]), pairs)
+    # a label states its tick to within a fraction of the distance to the next; a value
+    # that is not finite prints as NaN or Inf and is taken as stated
+    function accurate(d)
+        raw = [@sprintf("%.*f", d, c) for c in values]
+        return all(eachindex(values)) do i
+            isfinite(values[i]) || return true
+            return abs(parse(Float64, raw[i]) - values[i]) <= LABEL_ACCURACY * gap
+        end
+    end
+    faithful(d) = apart(printed(d)) && accurate(d)
+    if faithful(read)
+        digits = printed(read)
         # trailing zeros shared by every label carry nothing
         spare = minimum(digits) do label
             occursin('.', label) || return 0
@@ -329,7 +348,7 @@ function label_decimals(values::Vector{Float64})
         return read - min(spare, read)
     end
     for d in (read + 1):MAX_DECIMALS_APART
-        apart(printed(d)) && return d
+        faithful(d) && return d
     end
     return MAX_DECIMALS_APART
 end
@@ -385,29 +404,56 @@ function shift_decimal(text::AbstractString, places::Integer)
 end
 
 """
+    drop_common_zeros(labels::Vector{String}) -> Vector{String}
+
+`labels` without the trailing zeros of the fraction that every label has in common, and
+without a decimal point left at the end. A label without a point shares none.
+
+# Example
+```julia
+drop_common_zeros(["0.50", "1.00"])  # ["0.5", "1.0"]
+drop_common_zeros(["1.0"])           # ["1"]
+drop_common_zeros(["5", "10"])       # ["5", "10"]
+```
+"""
+function drop_common_zeros(labels::Vector{String})
+    isempty(labels) && return String[]
+    common = minimum(labels) do label
+        occursin('.', label) || return 0
+        fraction = last(split(label, '.'))
+        return length(fraction) - length(rstrip(fraction, '0'))
+    end
+    return String[rstrip(chop(label; tail = common), '.') for label in labels]
+end
+
+"""
     linear_labels(positions::Vector{Float64}, plain::Bool) -> Vector{Any}
 
 Labels of linear ticks on a logarithmic axis, with as many digits as tell the ticks
 apart: plain decimals when `plain`, otherwise mantissas of the power of ten of the
 largest tick, `m×10ⁿ`. A power of ten of 10⁻¹, 10⁰ or 10¹ gives plain decimals as well,
 so that such a factor is never shown. The digits are those of the mantissas at every
-magnitude: a plain decimal is the mantissa with its point moved. The largest mantissa
-prints as at least 1 and less than 10: a largest tick that reads as the next power of ten
-at nine significant digits ([`decade_exponent`](@ref)) is labelled as that power.
+magnitude: a plain decimal is the mantissa with its point moved. The decade is that of
+the largest tick as its label reads; the labels of the next decade are the same digits
+with the point moved, so that the label of a tick is never rounded twice, and the largest
+mantissa prints as at least 1 and less than 10 whatever the number of decimals.
 """
 function linear_labels(positions::Vector{Float64}, plain::Bool)
     isempty(positions) && return Any[]
-    # the decade of the largest tick itself: rounded to three digits first, 99980 would
-    # count as 10⁵ and give mantissas below one
     largest = maximum(positions)
-    k = decade_exponent(largest)
-    values = scaled_values(positions, k)
-    # read as the power of ten, the largest tick is that power: its mantissa is one, not
-    # the 0.999999999… the quotient holds
-    for i in eachindex(positions)
-        positions[i] == largest && values[i] < 1 && (values[i] = 1.0)
+    k = floor(Int, log10(largest))
+    mantissas = decimal_labels(scaled_values(positions, k))
+    top = mantissas[findlast(==(largest), positions)]
+    if top == "10" || startswith(top, "10.")
+        # read as its labels state it, the largest tick lies in the next decade: the same
+        # digits with the point one place to the left
+        k += 1
+        mantissas = drop_common_zeros(String[shift_decimal(m, -1) for m in mantissas])
+    elseif startswith(top, "0.")
+        # log10 fell above the integer just below a power of ten
+        k -= 1
+        mantissas = drop_common_zeros(String[shift_decimal(m, 1) for m in mantissas])
     end
-    mantissas = decimal_labels(values)
     (plain || k in (-1, 0, 1)) && return Any[shift_decimal(m, k) for m in mantissas]
     exponent = minus_sign(string(k))
     labels = Any[]
@@ -426,6 +472,10 @@ Tick format of a linear axis whose labels carry the common factor 10^`exponent`,
 values to labels: each value divided by 10^`exponent` and read at nine significant
 digits of the largest, all printed with the fewest decimals that keep those digits, more
 (up to 20) where distinct ticks agree in them, the minus sign U+2212, and no sign on zero.
+The nine digits are those of the largest value after the division, which is meant to lie
+within [10⁻³, 10⁹), as it does when `exponent` is the [`axis_multiplier`](@ref) of the
+axis; outside that range the labels are the plain decimals of the values at up to 20
+decimals.
 
 Throws `ArgumentError` for `exponent = 1`, which is folded into the tick values, and for
 an exponent outside −324 to 308, the decades of `Float64`.

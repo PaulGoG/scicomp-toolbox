@@ -38,6 +38,8 @@ module FigureStandard
 
 using Makie:
     Makie,
+    Axis,
+    Colorbar,
     Cycle,
     Figure,
     Fixed,
@@ -82,6 +84,19 @@ const LABEL_MAX_PT = 12.0
 
 "Size of tick labels relative to the font size: 22 units at the base size 26."
 const TICKLABEL_SCALE = 22 / 26
+
+"""
+Size of exponents and subscripts relative to the text they belong to, as Makie's rich
+text sets them.
+"""
+const SCRIPT_SCALE = 0.66
+
+"""
+Smallest printed size [pt] of the exponents of tick labels that
+[`print_width_band`](@ref) admits: the floor of the workbench's figure-audit for sub- and
+superscripts.
+"""
+const SCRIPT_MIN_PT = 5.5
 
 "Millimetres per inch."
 const MM_PER_INCH = 25.4

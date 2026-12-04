@@ -85,4 +85,4 @@ that the manuscript shrinks to half the text width: the panels share the amplitu
 whose tick labels stand once, and one legend at the top serves both. Each panel names its
 case in the upper left corner, and the unity guide is labelled at its free end.
 
-![Amplitude ratio of a driven damped oscillator against drive frequency for damping ratios 0.05 and 0.20, measurements and model, in two panels with a shared logarithmic amplitude axis and one legend](assets/comparison.png)
+![Amplitude ratio of a driven damped oscillator against the frequency ratio for damping ratios 0.05 and 0.20, measurements and model, in two panels with a shared logarithmic amplitude axis and one legend](assets/comparison.png)

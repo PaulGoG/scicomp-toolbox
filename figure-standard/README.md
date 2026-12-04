@@ -163,12 +163,17 @@ The first main panel is 600 high, or three quarters of the width on a canvas nar
 than 800 units; `panels` adds 350 for each further stacked main panel and `strips` 180
 for each auxiliary strip, since those heights belong to the type and not to the width.
 `print_width(fig)` is the width a canvas is composed for. `print_width_band(fig)` is the
-range of widths at which its tick labels stay at 8 pt or more and its base text at 12 pt
-or less: IOP Publishing and Springer ask for text of 8 to 12 pt at the final size of a
-figure, APS for lettering at least 2 mm high, Elsevier for at least 7 pt. The band is
-about ±12 % around the composed width, 115 to 147 mm for the canvas of 900 units, 154 to
-195 mm for 1200 and 77 to 98 mm for 600, which is the room for adjusting the width in
-the manuscript.
+range of widths at which its base text stays at 12 pt or less, its tick labels at 8 pt
+or more (IOP Publishing and Springer ask for text of 8 to 12 pt at the final size of a
+figure) and the exponents of the tick labels, drawn at two thirds of them, at 5.5 pt or
+more, the floor [`figure-audit`](../figure-audit/) holds sub- and superscripts to. The
+exponents set the narrow end, where the tick labels are at 8.3 pt: 120 to 147 mm for the
+canvas of 900 units, 160 to 195 mm for 1200 and 80 to 98 mm for 600, which is the room
+for adjusting the width in the manuscript. For a figure the sizes are read from its axes,
+colour bars and legends, so the band is right for a figure drawn outside the theme as
+well. Stricter rules narrow it further: APS asks for numerals at least 2 mm high, which
+Computer Modern reaches at 8.8 pt (127 mm on 900 units), and Elsevier for sub- and
+superscripts of 6 pt (131 mm).
 
 A panel whose shape is prescribed, such as a plane with equal scales on both axes, does
 not fit a canvas chosen beforehand: inside a fixed canvas the panel shrinks and leaves
@@ -203,9 +208,10 @@ width outside the band is exported all the same, with a warning that states what
 type comes to:
 
 ```
-Warning: spectrum.pdf: at 165.0 mm the canvas of 900 units prints its base text at
-13.5 pt and its tick labels at 11.4 pt; between 115.5 and 146.5 mm they stay within 8 to
-12 pt
+Warning: spectrum.pdf: at 165.00 mm the canvas of 900 units prints its base text at
+13.51 pt and its tick labels at 11.43 pt; between 120.27 and 146.54 mm the base text
+stays at 12 pt or less, the tick labels at 8 pt or more and their exponents at 5.5 pt or
+more
 ```
 
 | Canvas width | Printed width | pt per unit | Base text | Tick labels | Annotations | Exponents |
@@ -223,22 +229,22 @@ of the text they belong to.
 
 ### In a manuscript
 
-The figure is included at the width it was exported at, without scaling, or at a width
-within its band given as a fraction of the text width. Widths in fixed centimetres that
-differ from figure to figure give one document type of several sizes. For the classes I
-measured:
+The figure enters at the width it was exported at, without scaling by `\includegraphics`:
+the inclusion width is given to `save_figure` as `width_mm`, on the canvas whose band
+holds it. Widths in fixed centimetres that differ from figure to figure give one document
+type of several sizes. For the classes I measured:
 
-| Class | Text width | Column | Canvas and width |
+| Class | Text width | Column | Canvas, and the `width_mm` to export at |
 | :--- | ---: | ---: | :--- |
-| IOP `iopjournal` | 153 mm | | 900 at `0.85\textwidth`; `canvas_size(; width_mm = 153)` at `\textwidth` |
-| REVTeX 4.2, reprint | 179 mm | 86.5 mm | 600 at `\columnwidth`; 1200 at `\textwidth` in `figure*` |
-| Elsevier `elsarticle`, 5p | 183.5 mm | 88.6 mm | 600 at `\columnwidth`; 1200 at `\textwidth` in `figure*` |
-| Elsevier `elsarticle`, 3p | 164.5 mm | | 900 at `0.8\textwidth`; 1200 at `\textwidth` |
-| Springer `sn-jnl`, two columns | 160 mm | 76 mm | 600 at `\columnwidth`, which is 84 mm in the printed journal; 1200 at `\textwidth` |
-| Rom. J. Phys., Rom. Rep. Phys. | 129.7 mm | | 900 at `\textwidth` |
-| `scrbook`, 11 pt and 12 pt | 147 mm, 157.5 mm | | 900 at `0.88\textwidth` and `0.83\textwidth` |
-| `memoir`, 11 pt and 12 pt | 129.7 mm, 134.6 mm | | 900 at `\textwidth` |
-| beamer, 16:9 and 4:3 | 140 mm, 108 mm | | `slide_size()` and `slide_size(; aspect = 4 // 3)` at `\textwidth` |
+| IOP `iopjournal` | 153 mm | | 900 at 130 mm (`0.85\textwidth`); `canvas_size(; width_mm = 153)` for the full width |
+| REVTeX 4.2, reprint | 179 mm | 86.5 mm | 600 at 86.5 mm in a column; 1200 at 179 mm in `figure*` |
+| Elsevier `elsarticle`, 5p | 183.5 mm | 88.6 mm | 600 at 88.6 mm in a column; 1200 at 183.5 mm in `figure*` |
+| Elsevier `elsarticle`, 3p | 164.5 mm | | 900 at 131.6 mm (`0.8\textwidth`); 1200 at 164.5 mm |
+| Springer `sn-jnl`, two columns | 160 mm | 76 mm | `canvas_size(; width_mm = 76)` in a column, which is 84 mm in the printed journal; `canvas_size(; width_mm = 160)` for the full width |
+| Rom. J. Phys., Rom. Rep. Phys. | 129.7 mm | | 900 at 129.7 mm |
+| `scrbook`, 11 pt and 12 pt | 147 mm, 157.5 mm | | 900 at 130 mm (`0.88\textwidth` and `0.83\textwidth`) |
+| `memoir`, 11 pt and 12 pt | 129.7 mm, 134.6 mm | | 900 at the text width |
+| beamer, 16:9 and 4:3 | 140 mm, 108 mm | | `slide_size()` at 140 mm and `slide_size(; aspect = 4 // 3)` at 108 mm |
 
 Plots enter as vector PDF; a PNG is for an image that is one. Two cases of one quantity
 are drawn as two panels of one canvas, with a shared axis and one legend, and not as two
@@ -255,7 +261,8 @@ annotations print at `min_font_pt`, never less than 26, 32.0 for a 900-unit canv
 86 mm. Every length of the theme follows the font size, so at that size lines, markers,
 ticks, gaps and padding grow by the same factor (1.23 at 86 mm) on the same canvas; a
 figure drawn for it needs its own check for collisions, and `column = true` is the
-simpler way to a column.
+simpler way to a column. `save_figure` warns for such a figure: its tick labels print at
+7.3 pt, below the 8 pt of the band.
 
 ```julia
 fontsize = legible_fontsize(86)
@@ -267,8 +274,9 @@ end
 ```
 
 A figure whose canvas is already in points at the printed size, `Figure(size = (244, 163))`
-under `theme_standard(; fontsize = 9)`, is exported with `width_mm = 86`: the scale is
-read from the canvas of the figure and comes out as one.
+under `theme_standard(; fontsize = 10)`, is exported with `width_mm = 86`: the scale is
+read from the canvas of the figure and comes out as one, with the base text at 10 pt and
+the tick labels at 8.5 pt.
 
 ### Formats and existing files
 

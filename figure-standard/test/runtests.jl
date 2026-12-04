@@ -278,7 +278,7 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
         @test_throws ArgumentError canvas_size(; wide = true, column = true)
         @test_throws ArgumentError canvas_size(; wide = true, width_mm = 120)
         @test_throws ArgumentError canvas_size(; column = true, width_mm = 86)
-        for width_mm in (0, -86, Inf, NaN)
+        for width_mm in (0, -86, Inf, NaN, true, 0.05, 1.0e19)
             @test_throws ArgumentError canvas_size(; width_mm)
         end
         # a slide under a one-line title
@@ -324,36 +324,70 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
             @test 26 * pt_per_unit(canvas, width_mm) ≈ 10.646 atol = 0.02
         end
 
-        # the band of printed widths: tick labels of 22 units at 8 pt, base text of 26
-        # units at 12 pt. By hand, with 25.4 / 72 = 0.352778 mm per point:
-        # 8 / 22 × 900 × 0.352778 = 115.45 mm and 12 / 26 × 900 × 0.352778 = 146.54 mm
+        # the band of printed widths. Narrow end: the exponents of tick labels, 0.66 of
+        # 22 units, at 5.5 pt, which puts the tick labels at 8.333 pt, above their own
+        # floor of 8 pt; wide end: base text of 26 units at 12 pt. By hand, with
+        # 25.4 / 72 = 0.352778 mm per point: 8.3333 / 22 × 900 × 0.352778 = 120.27 mm
+        # and 12 / 26 × 900 × 0.352778 = 146.54 mm
         for (canvas, low, high) in
-            ((600, 76.97, 97.69), (900, 115.45, 146.54), (1200, 153.94, 195.38))
+            ((600, 80.18, 97.69), (900, 120.27, 146.54), (1200, 160.35, 195.38))
             narrowest, widest = print_width_band(canvas)
             @test narrowest ≈ low atol = 0.01
             @test widest ≈ high atol = 0.01
             @test narrowest < print_width(canvas) < widest
-            @test 22 * pt_per_unit(canvas, narrowest) ≈ 8
+            @test 0.66 * 22 * pt_per_unit(canvas, narrowest) ≈ 5.5
+            @test 22 * pt_per_unit(canvas, narrowest) > 8
             @test 26 * pt_per_unit(canvas, widest) ≈ 12
         end
         # at half the font size the same canvas is composed for twice the width
         narrowest, widest = print_width_band(900; fontsize = 13)
-        @test narrowest ≈ 230.91 atol = 0.01
+        @test narrowest ≈ 240.53 atol = 0.01
         @test widest ≈ 293.08 atol = 0.01
-        # of a figure: its canvas and the font size of the theme it was made under
+        # tick labels of another size move the narrow end alone: at 26 units,
+        # 8.3333 / 26 × 900 × 0.352778 = 101.76 mm
+        narrowest, widest = print_width_band(900; ticklabelsize = 26)
+        @test narrowest ≈ 101.76 atol = 0.01
+        @test widest ≈ 146.54 atol = 0.01
+        # of a figure: its canvas and the sizes its axes carry
         with_theme(theme_standard()) do
             @test collect(print_width_band(simple_figure())) ≈
                   collect(print_width_band(900))
             column = simple_figure(canvas_size(; column = true))
             @test collect(print_width_band(column)) ≈ collect(print_width_band(600))
+            # a font size given to the figure reaches the axis labels, not the tick
+            # labels the theme sets: 12 / 20 × 900 × 0.352778 = 190.50 mm
+            fig = Figure(; size = canvas_size(), fontsize = 20)
+            Axis(fig[1, 1]; xlabel = "x", ylabel = "y")
+            narrowest, widest = print_width_band(fig)
+            @test narrowest ≈ 120.27 atol = 0.01
+            @test widest ≈ 190.50 atol = 0.01
+            # tick labels that are not shown do not count
+            fig = Figure(; size = canvas_size())
+            Axis(fig[1, 1]; yticklabelsize = 5, yticklabelsvisible = false)
+            @test collect(print_width_band(fig)) ≈ collect(print_width_band(900))
+            fig = Figure(; size = canvas_size())
+            Axis(fig[1, 1]; yticklabelsize = 11)
+            @test first(print_width_band(fig)) ≈ 240.53 atol = 0.01
+            # a figure without axes: the sizes of the theme
+            @test collect(print_width_band(Figure(; size = canvas_size()))) ≈
+                  collect(print_width_band(900))
         end
         with_theme(theme_standard(; fontsize = 13)) do
             @test collect(print_width_band(simple_figure())) ≈
                   collect(print_width_band(900; fontsize = 13))
         end
+        # outside the theme the sizes are Makie's: canvas 600 × 450, every text at 14
+        # units; 8.3333 / 14 × 600 × 0.352778 = 125.99 mm, 12 / 14 × 600 × 0.352778 =
+        # 181.43 mm
+        plain = Figure()
+        Axis(plain[1, 1]; xlabel = "x", ylabel = "y")
+        narrowest, widest = print_width_band(plain)
+        @test narrowest ≈ 125.99 atol = 0.01
+        @test widest ≈ 181.43 atol = 0.01
         @test_throws ArgumentError print_width_band(0)
         @test_throws ArgumentError print_width_band(900; fontsize = 0)
         @test_throws ArgumentError print_width_band(900; fontsize = NaN)
+        @test_throws ArgumentError print_width_band(900; ticklabelsize = 0)
     end
 
     @testset "Sizes of the layout" begin
@@ -867,31 +901,34 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test first(pdf_page_size(path)) ≈ points(86.667) atol = 0.5
                 raster = @test_logs save_figure(joinpath(dir, "default.png"), fig)
                 @test png_width_mm(raster) ≈ 130 atol = 0.05
-                # no warning within the band, its ends included (115.45 mm to 146.54 mm)
+                # no warning within the band, its ends included (120.27 mm to 146.54 mm)
                 narrowest, widest = print_width_band(fig)
-                for width_mm in (narrowest, 120, 140, widest)
+                for width_mm in (narrowest, 125, 140, widest)
                     @test_logs save_figure(joinpath(dir, "band.pdf"), fig; width_mm)
                 end
                 # beyond it one warning states the printed sizes, and the export is made.
-                # By hand: 165 mm → 0.519685 pt per unit, 26 units at 13.5 pt, 22 at
-                # 11.4 pt; 86 mm → 0.270866 pt per unit, 7.0 pt and 6.0 pt
+                # By hand: 165 mm → 0.519685 pt per unit, 26 units at 13.51 pt, 22 at
+                # 11.43 pt; 86 mm → 0.270866 pt per unit, 7.04 pt and 5.96 pt
+                limits =
+                    "between 120.27 and 146.54 mm the base text stays at 12 pt or less, " *
+                    "the tick labels at 8 pt or more and their exponents at 5.5 pt or more"
                 large = joinpath(dir, "large.pdf")
                 message =
-                    "large.pdf: at 165.0 mm the canvas of 900 units prints its base text " *
-                    "at 13.5 pt and its tick labels at 11.4 pt; between 115.5 and " *
-                    "146.5 mm they stay within 8 to 12 pt"
+                    "large.pdf: at 165.00 mm the canvas of 900 units prints its base " *
+                    "text at 13.51 pt and its tick labels at 11.43 pt; " *
+                    limits
                 @test_logs (:warn, message) save_figure(large, fig; width_mm = 165)
                 @test first(pdf_page_size(large)) ≈ points(165) atol = 0.5
                 small = joinpath(dir, "small.png")
                 message =
-                    "small.png: at 86.0 mm the canvas of 900 units prints its base text " *
-                    "at 7.0 pt and its tick labels at 6.0 pt; between 115.5 and " *
-                    "146.5 mm they stay within 8 to 12 pt"
+                    "small.png: at 86.00 mm the canvas of 900 units prints its base " *
+                    "text at 7.04 pt and its tick labels at 5.96 pt; " *
+                    limits
                 @test_logs (:warn, message) save_figure(small, fig; width_mm = 86)
                 @test png_width_mm(small) ≈ 86 atol = 0.05
                 for width_mm in
-                    (prevfloat(narrowest, 4), 115.4, 146.6, nextfloat(widest, 4))
-                    @test_logs (:warn, r"they stay within 8 to 12 pt$") save_figure(
+                    (prevfloat(narrowest, 4), 120.2, 146.6, nextfloat(widest, 4))
+                    @test_logs (:warn, r"their exponents at 5\.5 pt or more$") save_figure(
                         joinpath(dir, "edge.pdf"),
                         fig;
                         width_mm,
@@ -915,12 +952,19 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
             # width of 130 mm the base text prints at 13 × 0.409449 = 5.3 pt
             with_theme(theme_standard(; fontsize = 13)) do
                 half = simple_figure()
-                @test_logs (:warn, r"base text at 5\.3 pt and its tick labels at 4\.5 pt") save_figure(
+                @test_logs (:warn, r"base text at 5\.32 pt and its tick labels at 4\.50 pt") save_figure(
                     joinpath(dir, "half.pdf"),
                     half,
                 )
                 @test_logs save_figure(joinpath(dir, "half.pdf"), half; width_mm = 260)
             end
+            # a figure made outside the theme is judged by its own sizes: Makie's canvas
+            # of 600 units at 86.67 mm prints every text of 14 units at 5.73 pt
+            plain = Figure()
+            lines!(Axis(plain[1, 1]; xlabel = "x", ylabel = "y"), 1:3, 1:3)
+            message =
+                r"^plain\.pdf: at 86\.67 mm the canvas of 600 units prints its base text at 5\.73 pt and its tick labels at 5\.73 pt; between 125\.99 and 181\.43 mm"
+            @test_logs (:warn, message) save_figure(joinpath(dir, "plain.pdf"), plain)
         end
     end
 
@@ -996,6 +1040,33 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
             after = state(legend)
             fit_legend!(fig, legend)
             @test state(legend) == after
+            # a grouped legend that is set vertically already is not the subject
+            fig = Figure(; size = (300, 450))
+            lines!(Axis(fig[2, 1]), 1:3, 1:3)
+            legend = Legend(fig[1, 1], channels()...; orientation = :vertical, nbanks = 3)
+            before = state(legend)
+            fit_legend!(fig, legend)
+            @test state(legend) == before
+
+            # Makie settles the limits of an axis when the figure is shown or saved, and
+            # the tick labels, with them the place of the legend, follow the limits:
+            # the legend is judged where the export will draw it
+            for scale in (1.0e-4, 1.0, 12345.0), width in 520:20:700
+                fig = Figure(; size = (width, 450))
+                ax = Axis(fig[2, 1]; xlabel = "Step size h", ylabel = "Error")
+                for (i, name) in enumerate(("Euler", "Heun", "RK4", "Tsit5", "Vern7"))
+                    scatterlines!(ax, 1:10, scale .* ((1:10) .+ i); label = name)
+                end
+                legend = Legend(fig[1, 1], ax)
+                fit_legend!(fig, legend)
+                # the limits are those of the data, 2 to 15 times the scale with Makie's
+                # margin of a twentieth on either side, not the default 0 to 10
+                @test ax.finallimits[].widths[2] ≈ 14.3 * scale rtol = 0.01
+                fitted = (state(legend), box(legend))
+                Makie.update_state_before_display!(fig)
+                @test (state(legend), box(legend)) == fitted
+                @test clear(fig, legend) || legend.nbanks[] == 5
+            end
 
             # a legend of one group wraps its entries into rows
             fig, legend = plain(canvas_size())
@@ -1422,8 +1493,17 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
             @test allunique(flat.(labels))
             parsed = parse.(Float64, labels)
             @test issorted(parsed)
-            @test all(abs.(parsed .- positions) .<= 0.5 * minimum(diff(positions)))
+            # each label within a tenth of a step of its tick (and a unit in the last
+            # place of the tick, which the parsing of the label may add)
+            step = minimum(diff(positions))
+            @test all(abs.(parsed .- positions) .<= 0.1 * step + eps(8.0))
         end
+        # the same just below a power of ten, where the nine digits read 10
+        positions, labels = log_ticks(9.999999997, 9.9999999975)
+        @test allunique(positions) && allunique(labels)
+        step = minimum(diff(positions))
+        @test all(abs.(parse.(Float64, labels) .- positions) .<= 0.1 * step + eps(10.0))
+        @test all(label -> startswith(label, "9.99999999"), labels)
         @test_throws ArgumentError log_ticks(big"1e-400", big"1e-350")
         @test_throws ArgumentError log_ticks(1, big"1e400")
     end
@@ -1571,6 +1651,23 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test isapprox(big(mantissa) * big(10.0)^exponent, big(v); rtol = 1.0e-8)
             end
         end
+        # review fs-ticks-r3 (2026-12-05): two ticks 5×10⁻¹⁰ apart just below ten agree
+        # in nine digits, read 10.00000000 there, and need ten decimals: each keeps its
+        # own value, and the larger is not labelled as the power of ten
+        @test FigureStandard.linear_labels([9.999999997, 9.9999999975], true) ==
+              ["9.9999999970", "9.9999999975"]
+        @test flat.(
+            FigureStandard.linear_labels([9.999999997e35, 9.9999999975e35], false),
+        ) == ["9.9999999970×10^{35}", "9.9999999975×10^{35}"]
+        # a label lies within a tenth of the smallest tick distance of its tick: nine
+        # decimals would tell these two apart and misstate the second by a whole step
+        @test multiplier_format(0)([1.000000004, 1.000000016]) ==
+              ["1.000000004", "1.000000016"]
+        @test FigureStandard.drop_common_zeros(["0.50", "1.00"]) == ["0.5", "1.0"]
+        @test FigureStandard.drop_common_zeros(["1.0"]) == ["1"]
+        @test FigureStandard.drop_common_zeros(["5", "10"]) == ["5", "10"]
+        @test FigureStandard.drop_common_zeros(["0.25", "1.50"]) == ["0.25", "1.50"]
+        @test FigureStandard.drop_common_zeros(String[]) == String[]
         # a range 20 units in the last place wide near 0.001, which takes no multiplier:
         # 0.001 is stored as 0.00100000000000000002…, the other end 4.3368e-18 above it;
         # the labels first differ at the eighteenth decimal

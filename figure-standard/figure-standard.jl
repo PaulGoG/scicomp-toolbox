@@ -1,7 +1,7 @@
 #!/usr/bin/env julia
-# figure-standard — gallery of the FigureStandard package: seven figures, one per
-# composition type of the standard layout, drawn from synthetic data and exported at one
-# printed width.
+# figure-standard — gallery of the FigureStandard package: eight figures, one per
+# composition type of the standard layout and one for panels side by side, drawn from
+# synthetic data and exported each at the printed width of its canvas.
 #
 #   julia run.jl figure-standard --out-dir DIR [--format pdf|png|svg] [--only NAME]...
 #                                [--config PATH]

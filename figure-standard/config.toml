@@ -1,7 +1,7 @@
 # Configuration of the figure-standard gallery
 
 [print]
-dpi = 300  # resolution of a PNG at the printed width of its canvas [dpi]; integer in [72, 2400]
+dpi = 300  # resolution of a PNG at the printed width of its canvas [dpi], where four pixels per canvas unit (703 dpi) are the least; integer in [72, 2400]
 max_megapixels = 100.0  # largest PNG the gallery writes [megapixels]; in (0, 1000]
 
 [data]

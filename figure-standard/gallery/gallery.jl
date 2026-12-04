@@ -112,7 +112,8 @@ keys are rejected, numbers must lie within the bounds stated in `config.toml` an
 never `Bool`, `dpi` and `seed` must be integers, `format` one of `"pdf"`, `"png"`,
 `"svg"`. `[print]` holds `dpi` and `max_megapixels` only. Absent keys take the defaults
 of the shipped `config.toml`. With the format `"png"`, the resolution at the printed
-width of every canvas must stay within `[print].max_megapixels` ([`check_raster`](@ref)). Every failure is an `ArgumentError` naming the key as
+width of every canvas must stay within `[print].max_megapixels` ([`check_raster`](@ref)).
+Every failure is an `ArgumentError` naming the key as
 `[table].key` and the offending value.
 """
 function validate_settings(raw::AbstractDict)
@@ -264,8 +265,8 @@ lorentzian(f, A, f0, γ, N) = A / (1 + ((f - f0) / γ)^2) + N
     amplitude_ratio(r, ζ)
 
 Steady-state amplitude of a driven, damped harmonic oscillator relative to its static
-response, `G(r, ζ) = 1 / √((1 − r²)² + (2ζr)²)`, at the frequency ratio `r = ω/ω₀` and
-the damping ratio `ζ`; all three quantities are dimensionless.
+response, `G(r, ζ) = |A|/A₀ = 1 / √((1 − r²)² + (2ζr)²)`, at the frequency ratio
+`r = ω/ω₀` and the damping ratio `ζ`; all three quantities are dimensionless.
 """
 amplitude_ratio(r, ζ) = 1 / sqrt((1 - r^2)^2 + (2ζ * r)^2)
 
@@ -549,7 +550,7 @@ function draw_scaling(rng, sizes, canvas)
         ax,
         h_fit,
         C .* h_fit .^ p;
-        color = BLUE,
+        color = darker(BLUE),
         linestyle = :dash,
         linewidth = sizes.fit,
     )
@@ -582,7 +583,7 @@ function draw_scaling(rng, sizes, canvas)
                 strokewidth = sizes.stroke,
                 markersize = sizes.marker,
             ),
-            LineElement(; color = BLUE, linestyle = :dash, linewidth = sizes.fit),
+            LineElement(; color = darker(BLUE), linestyle = :dash, linewidth = sizes.fit),
         ],
         ["Error", @sprintf("Slope: %.2f ± %.2f", p, σ_p)],
     )
@@ -1066,7 +1067,7 @@ function draw_comparison(rng, sizes, canvas)
     fs = sizes.fontsize
     italic(s) = rich(s; font = :italic)
     frequency =
-        quantity("Drive frequency", rich(italic("ω"), "/", italic("ω"), subscript("0")))
+        quantity("Frequency ratio", rich(italic("ω"), "/", italic("ω"), subscript("0")))
     amplitude = quantity(
         "Amplitude ratio",
         rich("|", italic("A"), "|/", italic("A"), subscript("0")),

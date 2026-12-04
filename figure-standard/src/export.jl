@@ -20,7 +20,9 @@ auxiliary strip (`strips`: ratio, residual, counters) 180. Panels narrower than 
 column, such as two subfigures side by side, are drawn as panels of one canvas instead.
 
 Throws `ArgumentError` when `panels < 1`, when `strips < 0`, when more than one of
-`wide`, `column` and `width_mm` is given, and when `width_mm` is not positive and finite.
+`wide`, `column` and `width_mm` is given, when `width_mm` is a `Bool` or is not positive
+and finite, and when `UNITS_PER_MM * width_mm` lies outside 1 to 10⁵ canvas units, a
+width outside about 0.15 mm to 14 m.
 
 # Example
 ```julia
@@ -38,6 +40,8 @@ function canvas_size(;
 )
     panels >= 1 || throw(ArgumentError("panels must be at least 1, got $panels"))
     strips >= 0 || throw(ArgumentError("strips must be non-negative, got $strips"))
+    width_mm isa Bool &&
+        throw(ArgumentError("width_mm must be a width in millimetres, got $width_mm"))
     wide + column + !isnothing(width_mm) <= 1 ||
         throw(ArgumentError("give at most one of wide, column and width_mm"))
     width = if wide
@@ -46,7 +50,14 @@ function canvas_size(;
         600
     elseif width_mm !== nothing
         check_positive_finite("width_mm", width_mm)
-        round(Int, UNITS_PER_MM * width_mm)
+        units = UNITS_PER_MM * width_mm
+        1 <= units <= 1.0e5 || throw(
+            ArgumentError(
+                "width_mm = $width_mm gives a canvas of $(units) units; expected a " *
+                "width between 0.15 mm and 14 m",
+            ),
+        )
+        round(Int, units)
     else
         900
     end
@@ -154,38 +165,79 @@ end
 print_width(fig::Figure) = print_width(size(fig.scene)[1])
 
 """
-    print_width_band(canvas_width::Real; fontsize::Real = 26) -> Tuple{Float64, Float64}
+    print_width_band(canvas_width::Real; fontsize::Real = 26,
+                     ticklabelsize::Real = 22 / 26 * fontsize) -> Tuple{Float64, Float64}
     print_width_band(fig::Figure) -> Tuple{Float64, Float64}
 
-Narrowest and widest printed width [mm] at which the type of a canvas `canvas_width`
-units wide, drawn at the font size `fontsize` in canvas units, stays within the sizes
-publishers ask for: tick labels, `22 / 26` of the font size, print at no less than 8 pt
-and the base text at no more than 12 pt, the range of 8 to 12 pt at the final size of a
-figure that IOP Publishing and Springer ask for, with APS asking for lettering at least
-2 mm high. The band lies about ±12 % around [`print_width`](@ref). For a `Figure` the
-canvas width is that of its scene and the font size that of the theme it was created
-under.
+Narrowest and widest printed width [mm] of a canvas `canvas_width` units wide, with base
+text of `fontsize` and tick labels of `ticklabelsize` canvas units: the range in which
+the base text prints at 12 pt or less, the tick labels at 8 pt or more (IOP Publishing
+and Springer ask for text of 8 to 12 pt at the final size of a figure) and the exponents
+of tick labels, two thirds of their size, at 5.5 pt or more, the floor of figure-audit.
+Under the theme the band lies about −7 % to +13 % around [`print_width`](@ref). For a
+`Figure` the canvas width is that of its scene, and the sizes are those of its axes,
+colour bars and legends: the smallest tick-label size and the largest label size, or
+those of the theme it was created under where it has none.
 
-Throws `ArgumentError` when `canvas_width` or `fontsize` is not positive and finite.
+Throws `ArgumentError` when `canvas_width`, `fontsize` or `ticklabelsize` is not positive
+and finite.
 
 # Example
 ```julia
-print_width_band(900)  # (115.5, 146.5)
-print_width_band(600)  # (77.0, 97.7)
+print_width_band(900)  # (120.3, 146.5)
+print_width_band(600)  # (80.2, 97.7)
 ```
 """
-function print_width_band(canvas_width::Real; fontsize::Real = BASE_FONTSIZE)
+function print_width_band(
+    canvas_width::Real;
+    fontsize::Real = BASE_FONTSIZE,
+    ticklabelsize::Real = TICKLABEL_SCALE * fontsize,
+)
     check_positive_finite("canvas_width", canvas_width)
     check_positive_finite("fontsize", fontsize)
+    check_positive_finite("ticklabelsize", ticklabelsize)
     mm_per_pt = MM_PER_INCH / PT_PER_INCH
     width = Float64(canvas_width)
-    narrowest = TICKLABEL_MIN_PT / (TICKLABEL_SCALE * fontsize) * width * mm_per_pt
+    smallest_pt = max(TICKLABEL_MIN_PT, SCRIPT_MIN_PT / SCRIPT_SCALE)
+    narrowest = smallest_pt / ticklabelsize * width * mm_per_pt
     widest = LABEL_MAX_PT / fontsize * width * mm_per_pt
     return (Float64(narrowest), Float64(widest))
 end
 
 function print_width_band(fig::Figure)
-    return print_width_band(size(fig.scene)[1]; fontsize = figure_fontsize(fig))
+    ticklabel, base = figure_type_sizes(fig)
+    return print_width_band(size(fig.scene)[1]; fontsize = base, ticklabelsize = ticklabel)
+end
+
+"""
+    figure_type_sizes(fig::Figure) -> Tuple{Float64, Float64}
+
+Smallest tick-label size and largest label size of the blocks of `fig`, in canvas units.
+Tick labels are those of every `Axis` whose tick labels are visible, per axis direction,
+and of every `Colorbar`; labels are the axis labels of every `Axis` and the labels of
+every `Legend` and `Colorbar`. Without a tick label the first is `22 / 26` of the font
+size of the theme `fig` was created under, without a label the second is that font size.
+"""
+function figure_type_sizes(fig::Figure)
+    size_of(attribute) = Float64(Makie.to_value(attribute))
+    ticklabels = Float64[]
+    labels = Float64[]
+    for block in fig.content
+        if block isa Axis
+            block.xticklabelsvisible[] && push!(ticklabels, size_of(block.xticklabelsize))
+            block.yticklabelsvisible[] && push!(ticklabels, size_of(block.yticklabelsize))
+            push!(labels, size_of(block.xlabelsize), size_of(block.ylabelsize))
+        elseif block isa Colorbar
+            push!(ticklabels, size_of(block.ticklabelsize))
+            push!(labels, size_of(block.labelsize))
+        elseif block isa Legend
+            push!(labels, size_of(block.labelsize))
+        end
+    end
+    ticklabel =
+        isempty(ticklabels) ? TICKLABEL_SCALE * figure_fontsize(fig) : minimum(ticklabels)
+    base = isempty(labels) ? figure_fontsize(fig) : maximum(labels)
+    return (Float64(ticklabel), Float64(base))
 end
 
 """
@@ -309,8 +361,12 @@ end
 
 Export `fig` to `path` so that it is `width_mm` millimetres wide in print, by default
 the width its canvas is composed for, [`print_width`](@ref)`(fig)`, and return `path`.
-A width outside [`print_width_band`](@ref)`(fig)` draws a warning that states the
-printed sizes of the base text and the tick labels, and the export goes ahead. The
+A width outside [`print_width_band`](@ref)`(fig)`, the range in which the base text prints
+at 12 pt or less, the tick labels at 8 pt or more (IOP Publishing and Springer ask for
+text of 8 to 12 pt at the final size of a figure) and the exponents of tick labels, two
+thirds of their size, at 5.5 pt or more, the floor of figure-audit, draws a warning that
+states the printed sizes of the base text and the tick labels, and the export goes ahead.
+The sizes are those of the axes, colour bars and legends of `fig`. The
 format follows the extension: `.pdf`, `.svg` and `.eps` are written at
 [`pt_per_unit`](@ref)`(fig, width_mm)`, `.png` at
 [`px_per_unit`](@ref)`(fig, width_mm; dpi)`, which carries at least four pixels per unit,
@@ -371,21 +427,24 @@ function save_figure(
         throw(ArgumentError("cannot export to $path: it exists and is not a file"))
     narrowest, widest = print_width_band(fig)
     if !(narrowest <= width_mm <= widest)
-        base_pt = figure_fontsize(fig) * pt_per_unit(fig, width_mm)
+        ticklabel, base = figure_type_sizes(fig)
+        scale = pt_per_unit(fig, width_mm)
         # @sprintf takes a single literal; the backslashes continue it across lines
         @warn @sprintf(
-            "%s: at %.1f mm the canvas of %d units prints its base text at %.1f pt and \
-             its tick labels at %.1f pt; between %.1f and %.1f mm they stay within \
-             %g to %g pt",
+            "%s: at %.2f mm the canvas of %d units prints its base text at %.2f pt and \
+             its tick labels at %.2f pt; between %.2f and %.2f mm the base text stays at \
+             %g pt or less, the tick labels at %g pt or more and their exponents at %g pt \
+             or more",
             basename(path),
             width_mm,
             size(fig.scene)[1],
-            base_pt,
-            TICKLABEL_SCALE * base_pt,
+            base * scale,
+            ticklabel * scale,
             narrowest,
             widest,
-            TICKLABEL_MIN_PT,
             LABEL_MAX_PT,
+            TICKLABEL_MIN_PT,
+            SCRIPT_MIN_PT,
         )
     end
     directory = dirname(target)

@@ -80,7 +80,9 @@ legend of several groups is set as one row per group, the entries of a group sid
 side and the group titles in a column on the left; a legend of one group has its entries
 wrapped into rows; a legend that fits is left as it is. Only the attributes
 `orientation`, `nbanks`, `groupgap`, `tellheight` and `tellwidth` of the legend are
-changed. A legend still too wide with one entry per row is left that way.
+changed. A legend still too wide with one entry per row is left that way. The limits of
+the axes are settled first, as an export does, and only a legend set horizontally is
+changed.
 
 Called once the legend and the axes are in place, before [`size_to_panels!`](@ref).
 
@@ -98,22 +100,24 @@ function fit_legend!(fig::Figure, legend::Legend)
     isempty(groups) && return legend
     longest = maximum(length(last(group)) for group in groups)
     longest == 0 && return legend
+    legend.orientation[] == :horizontal || return legend
+    # Makie settles the limits of the axes when a figure is displayed or saved; the tick
+    # labels, and with them the place of the legend, follow the limits. The function is
+    # not public API of Makie; the tests of fit_legend! pin the behaviour relied on
+    Makie.update_state_before_display!(fig)
     legend_overflows(fig, legend) || return legend
     if length(groups) > 1
-        if legend.orientation[] == :horizontal
-            # one row per group: a vertical legend lays its groups out top to bottom and
-            # the banks of a group side by side
-            legend.orientation = :vertical
-            legend.tellheight = true
-            legend.tellwidth = false
-            legend.groupgap = legend.rowgap[]
-            legend.nbanks = longest
-        end
+        # one row per group: a vertical legend lays its groups out top to bottom and the
+        # banks of a group side by side
+        legend.orientation = :vertical
+        legend.tellheight = true
+        legend.tellwidth = false
+        legend.groupgap = legend.rowgap[]
+        legend.nbanks = longest
         while legend_overflows(fig, legend) && legend.nbanks[] > 1
             legend.nbanks = legend.nbanks[] - 1
         end
     else
-        legend.orientation[] == :horizontal || return legend
         while legend_overflows(fig, legend) && legend.nbanks[] < longest
             legend.nbanks = legend.nbanks[] + 1
         end

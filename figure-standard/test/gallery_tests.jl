@@ -281,6 +281,8 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             @test legend.nbanks[] == 2
             @test box.origin[1] >= 9.5
             @test box.origin[1] + box.widths[1] <= 600 - 9.5
+            @test box.origin[2] >= 0
+            @test box.origin[2] + box.widths[2] <= 630
             # on its own canvas the legend stays a row
             fig = gallery_figure("spectrum").draw(
                 Gallery.StableRNG(settings.seed),
