@@ -200,6 +200,7 @@ function run_diagnostics(
     written = Ref(0)
     commit = "unavailable"
     manifest = "unavailable"
+    manifest_sha256 = "unavailable"
     try
         if config.log_to_file
             log_io = open(log_path, "w")
@@ -248,7 +249,7 @@ function run_diagnostics(
         log_io === nothing || emit(reporter, "  Log file              : $log_path")
         if config.export_metadata
             commit = repository_commit(base_dir)
-            manifest = copy_manifest(output_dir, stamp)
+            manifest, manifest_sha256 = copy_manifest(output_dir, stamp)
             export_metadata_to_toml(
                 config,
                 host,
@@ -257,6 +258,7 @@ function run_diagnostics(
                 loaded_backends = collect(loaded_backends),
                 toolbox_commit = commit,
                 manifest,
+                manifest_sha256,
                 timestamp = started,
             )
             emit(reporter, "  Provenance            : $toml_path")
@@ -288,6 +290,7 @@ function run_diagnostics(
                     toolbox_commit = commit,
                     verification = outcomes,
                     manifest,
+                    manifest_sha256,
                     timestamp = started,
                 )
             end

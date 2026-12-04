@@ -13,6 +13,20 @@ const ACCELERATOR_PACKAGES = Dict{Symbol, Symbol}(
 )
 
 """
+Versions of each backend package this tool runs on, as half-open intervals
+`[low, high)`: the last series on KernelAbstractions 0.9. They repeat the `[compat]`
+entries of `Project.toml`, which bind the tool's own environment only, so that a package
+loaded from another environment of the load path is checked as well; the test suite
+compares the two.
+"""
+const ACCELERATOR_VERSIONS = Dict(
+    :cuda => (v"5", v"6.5"),
+    :amdgpu => (v"1", v"2.10"),
+    :metal => (v"1", v"1.12"),
+    :oneapi => (v"1", v"2.10"),
+)
+
+"""
 Allowed values of the `gpu_backend` setting.
 """
 const BACKEND_NAMES = (:none, :auto, :cuda, :amdgpu, :metal, :oneapi)
@@ -50,13 +64,40 @@ the method for its `Val{name}`.
 probe_accelerator(::Val) = nothing
 
 """
+    check_accelerator_version(name::Symbol, version, path::AbstractString) -> Nothing
+
+Throw an `ArgumentError` when the GPU package of the backend `name` was loaded at a
+`version` outside [`ACCELERATOR_VERSIONS`](@ref); `path` is where it was loaded from. A
+package loaded from an environment further down the load path is not bound by the
+`[compat]` of this one, and a later series, built on another KernelAbstractions, fails
+in the device probe without saying why. A package without a version (`nothing`) passes.
+"""
+function check_accelerator_version(
+    name::Symbol,
+    version::Union{VersionNumber, Nothing},
+    path::AbstractString,
+)
+    version === nothing && return nothing
+    low, high = ACCELERATOR_VERSIONS[name]
+    low <= version < high && return nothing
+    package = ACCELERATOR_PACKAGES[name]
+    throw(
+        ArgumentError(
+            "$package $version was loaded from $path, outside the versions this tool runs on ($low up to, not including, $high: the last series on KernelAbstractions 0.9); install such a version in an environment of the load path",
+        ),
+    )
+end
+
+"""
     load_accelerator_packages(requested::Symbol) -> Vector{Symbol}
 
 Load the GPU packages that serve `requested` (`:auto` tries every backend applicable to
 this operating system) when they are installed in the load path, so that their
 extensions attach. Returns the backend names whose package was loaded. A backend that
 was requested by name but is not installed produces a warning; a package that fails to
-load raises the underlying error.
+load raises the underlying error; a package whose version lies outside
+[`ACCELERATOR_VERSIONS`](@ref) throws an `ArgumentError` naming the version and the
+directory it was loaded from.
 """
 function load_accelerator_packages(requested::Symbol)
     requested in BACKEND_NAMES || throw(
@@ -74,7 +115,12 @@ function load_accelerator_packages(requested::Symbol)
                 @warn "Requested accelerator backend '$name' but $package is not installed in the load path; install it into the default environment with `julia -e 'using Pkg; Pkg.add(\"$package\")'`."
             continue
         end
-        Base.require(Main, package)
+        loaded_module = Base.require(Main, package)
+        check_accelerator_version(
+            name,
+            pkgversion(loaded_module),
+            something(pkgdir(loaded_module), "an unknown path"),
+        )
         push!(loaded, name)
     end
     return loaded

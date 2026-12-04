@@ -9,7 +9,9 @@ using ExplicitImports
 end
 using KernelAbstractions: KernelAbstractions, CPU
 using LinearAlgebra: BLAS
+using Pkg: Pkg
 using Random: Xoshiro
+using SHA: sha256
 using TOML: TOML
 
 const HD = HardwareDiagnostics
@@ -531,6 +533,35 @@ end
         @test_throws ArgumentError discover_accelerators(:all)
         @test load_accelerator_packages(:none) == Symbol[]
         @test_throws ArgumentError load_accelerator_packages(:all)
+        # the versions a GPU package is supported at repeat [compat] of Project.toml
+        compat =
+            TOML.parsefile(joinpath(pkgdir(HardwareDiagnostics), "Project.toml"))["compat"]
+        @test sort!(collect(keys(HD.ACCELERATOR_VERSIONS))) ==
+              sort!(collect(keys(HD.ACCELERATOR_PACKAGES)))
+        for (name, package) in HD.ACCELERATOR_PACKAGES
+            spec = Pkg.Types.semver_spec(compat[String(package)])
+            low, high = HD.ACCELERATOR_VERSIONS[name]
+            versions = [VersionNumber(a, b, c) for a in 0:8 for b in 0:15 for c in (0, 7)]
+            @test all(v -> (low <= v < high) == (v in spec), versions)
+        end
+        # a GPU package from an environment down the load path is refused outside them:
+        # oneAPI 2.10 is built on KernelAbstractions 0.10
+        @test HD.check_accelerator_version(:oneapi, v"2.9.3", "/depot/oneAPI") === nothing
+        @test HD.check_accelerator_version(:oneapi, v"1.0.0", "/depot/oneAPI") === nothing
+        @test HD.check_accelerator_version(:cuda, nothing, "/depot/CUDA") === nothing
+        @test_throws "oneAPI 2.10.0 was loaded from /depot/oneAPI, outside the versions" HD.check_accelerator_version(
+            :oneapi,
+            v"2.10.0",
+            "/depot/oneAPI",
+        )
+        @test_throws ArgumentError HD.check_accelerator_version(:oneapi, v"0.9.9", "/depot")
+        @test_throws ArgumentError HD.check_accelerator_version(:cuda, v"6.5.0", "/depot")
+        @test_throws ArgumentError HD.check_accelerator_version(:metal, v"1.12.0", "/depot")
+        @test_throws ArgumentError HD.check_accelerator_version(
+            :amdgpu,
+            v"2.10.0",
+            "/depot",
+        )
         if Base.find_package("CUDA") === nothing && !Sys.isapple()
             @test (@test_logs (:warn, r"not installed") load_accelerator_packages(:cuda)) ==
                   Symbol[]
@@ -840,7 +871,16 @@ end
             @test parsed["provenance"]["package_version"] ==
                   string(pkgversion(HardwareDiagnostics))
             @test parsed["provenance"]["manifest"] == "unavailable"
+            @test parsed["provenance"]["manifest_sha256"] == "unavailable"
             @test !haskey(parsed, "verification")
+            # the report of the Julia build, and every package of the session with its
+            # version, whatever environment it was loaded from
+            @test occursin("Julia Version $VERSION", parsed["provenance"]["versioninfo"])
+            @test parsed["loaded_packages"]["HardwareDiagnostics"] ==
+                  string(pkgversion(HardwareDiagnostics))
+            @test parsed["loaded_packages"]["KernelAbstractions"] ==
+                  string(pkgversion(KernelAbstractions))
+            @test HD.loaded_package_versions() == parsed["loaded_packages"]
             outcomes = HD.VerificationOutcome[
                 (;
                     backend = "CPU",
@@ -878,9 +918,11 @@ end
                 toolbox_commit = "abc1234",
                 verification = outcomes,
                 manifest = "run_Manifest.toml",
+                manifest_sha256 = "0f1e",
             )
             parsed = TOML.parsefile(metadata)
             @test parsed["provenance"]["manifest"] == "run_Manifest.toml"
+            @test parsed["provenance"]["manifest_sha256"] == "0f1e"
             # rewritten through a renamed temporary file, its mode set by the umask
             @test !any(startswith("jl_"), readdir(dir))
             # the mode is the one the umask gives any new file
@@ -998,16 +1040,20 @@ end
             script = """
                 using HardwareDiagnostics: active_manifest, copy_manifest
                 println(something(active_manifest(), "none"))
-                println(copy_manifest(ARGS[1], "s"))
+                foreach(println, copy_manifest(ARGS[1], "s"))
                 """
             function child(project)
                 command = `$(Base.julia_cmd()) --startup-file=no --project=$project -e $script $out`
                 return readlines(addenv(command, "JULIA_LOAD_PATH" => load_path))
             end
-            @test child(keyed) ==
-                  [joinpath(keyed, "custom.toml"), "hardware_benchmark_s_Manifest.toml"]
+            @test child(keyed) == [
+                joinpath(keyed, "custom.toml"),
+                "hardware_benchmark_s_Manifest.toml",
+                bytes2hex(sha256(read(joinpath(keyed, "custom.toml")))),
+            ]
             @test first(child(member)) == joinpath(dir, "workspace", "Manifest.toml")
-            copied = last(child(linked))
+            _, copied, digest = child(linked)
+            @test digest == bytes2hex(sha256("# shared\n"))
             @test copied == "hardware_benchmark_s_Manifest#2.toml"
             @test !islink(joinpath(out, copied))
             @test read(joinpath(out, copied), String) == "# shared\n"
@@ -1049,6 +1095,10 @@ end
             # the manifest copy is the manifest of the environment running the suite
             @test metadata["provenance"]["manifest"] == only(manifests)
             @test read(joinpath(dir, only(manifests))) == read(HD.active_manifest())
+            @test metadata["provenance"]["manifest_sha256"] ==
+                  bytes2hex(sha256(read(joinpath(dir, only(manifests)))))
+            @test occursin("Julia Version", metadata["provenance"]["versioninfo"])
+            @test haskey(metadata["loaded_packages"], "HardwareDiagnostics")
             @test metadata["provenance"]["package_version"] ==
                   string(pkgversion(HardwareDiagnostics))
             # every kernel engine against mul! on the CPU, for both element types

@@ -19,7 +19,14 @@ catch err
     exit(2)
 end
 CONFIG === nothing && exit(0)
-const LOADED_BACKENDS = load_accelerator_packages(CONFIG.gpu_backend)
+# a GPU package outside the supported versions is reported the same way
+const LOADED_BACKENDS = try
+    load_accelerator_packages(CONFIG.gpu_backend)
+catch err
+    err isa ArgumentError || rethrow()
+    println(stderr, "hardware-diagnostics: ", err.msg)
+    exit(2)
+end
 # a plan with nothing to run, such as --gpu-only without a functional device, is reported
 # the same way
 try

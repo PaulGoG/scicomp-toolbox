@@ -123,20 +123,40 @@ function active_manifest()
 end
 
 """
-    copy_manifest(directory::AbstractString, stamp::AbstractString) -> String
+    copy_manifest(directory::AbstractString, stamp::AbstractString) -> Tuple{String, String}
 
 Copy the manifest of the active environment to
 `hardware_benchmark_<stamp>_Manifest.toml` in `directory` (a collision-free path from
-[`safe_filepath`](@ref)) and return the file name of the copy, or `"unavailable"` when
+[`safe_filepath`](@ref)) and return the file name of the copy and the lower-case
+hexadecimal SHA-256 of the bytes copied, or `("unavailable", "unavailable")` when
 [`active_manifest`](@ref) finds none; a manifest that is a symbolic link is copied as the
 file it points to.
 """
 function copy_manifest(directory::AbstractString, stamp::AbstractString)
     source = active_manifest()
-    source === nothing && return "unavailable"
+    source === nothing && return ("unavailable", "unavailable")
     target = safe_filepath(joinpath(directory, "hardware_benchmark_$(stamp)_Manifest.toml"))
-    cp(source, target; follow_symlinks = true)
-    return basename(target)
+    # read once, so that the digest is that of the bytes written; `read` follows links
+    bytes = read(source)
+    write(target, bytes)
+    return (basename(target), bytes2hex(sha256(bytes)))
+end
+
+"""
+    loaded_package_versions() -> Dict{String, String}
+
+Name and version of every module in `Base.loaded_modules` whose `pkgversion` is known,
+whatever environment of the load path it came from. A GPU package loaded from the
+default environment, GPUArrays and GPUCompiler are named here although the manifest copy
+of the tool's own environment does not list them.
+"""
+function loaded_package_versions()
+    versions = Dict{String, String}()
+    for (id, loaded_module) in Base.loaded_modules
+        version = pkgversion(loaded_module)
+        version === nothing || (versions[id.name] = string(version))
+    end
+    return versions
 end
 
 """
@@ -149,12 +169,15 @@ end
         toolbox_commit = "unavailable",
         verification = nothing,
         manifest = "unavailable",
+        manifest_sha256 = "unavailable",
         timestamp = now(),
     ) -> filepath
 
-Write the provenance sidecar: host fingerprint, package version, run configuration,
-accelerator inventory, file name of the manifest copy and, once the verification has
-run, its outcome per backend, element type and engine, all integers in decimal notation.
+Write the provenance sidecar: host fingerprint, the `versioninfo()` report of Julia,
+package version, run configuration, accelerator inventory, file name and SHA-256 of the
+manifest copy, the table `loaded_packages` from [`loaded_package_versions`](@ref) and,
+once the verification has run, its outcome per backend, element type and engine, all
+integers in decimal notation.
 `timestamp` is the start of the run, so that a rewritten sidecar keeps it. The file is
 written to a temporary file in the same directory and renamed over `filepath`, which
 replaces it atomically on POSIX file systems, so that an interrupted rewrite leaves the
@@ -169,6 +192,7 @@ function export_metadata_to_toml(
     toolbox_commit::AbstractString = "unavailable",
     verification::Union{Nothing, AbstractVector{VerificationOutcome}} = nothing,
     manifest::AbstractString = "unavailable",
+    manifest_sha256::AbstractString = "unavailable",
     timestamp::Dates.DateTime = now(),
 )
     provenance = Dict{String, Any}(
@@ -176,6 +200,8 @@ function export_metadata_to_toml(
         "package_version" => string(pkgversion(@__MODULE__)),
         "toolbox_commit" => String(toolbox_commit),
         "manifest" => String(manifest),
+        "manifest_sha256" => String(manifest_sha256),
+        "versioninfo" => sprint(InteractiveUtils.versioninfo),
         "hostname" => host.hostname,
         "julia_version" => host.julia_version,
         "julia_commit" => host.julia_commit,
@@ -236,6 +262,7 @@ function export_metadata_to_toml(
     ]
     payload = Dict{String, Any}(
         "provenance" => provenance,
+        "loaded_packages" => loaded_package_versions(),
         "configuration" => configuration,
         "accelerators" => accelerators,
     )

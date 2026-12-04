@@ -11,6 +11,7 @@ corresponding package is loaded in the session.
 module HardwareDiagnostics
 
 using Dates: Dates, now
+using InteractiveUtils: InteractiveUtils
 using KernelAbstractions:
     KernelAbstractions,
     CPU,
@@ -24,6 +25,7 @@ using KernelAbstractions:
 using LinearAlgebra: BLAS, mul!
 using Printf: @sprintf
 using Random: AbstractRNG, Xoshiro
+using SHA: sha256
 using Statistics: median
 using TOML: TOML
 

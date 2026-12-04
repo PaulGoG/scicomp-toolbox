@@ -131,11 +131,15 @@ load path (`auto` tries every backend applicable to the operating system), the
 corresponding extension adds the device probe of its backend, and functional devices
 enter the run. A backend requested by name that is missing or not functional produces a
 warning and the run continues on the remaining devices. Because the GPU package comes
-from the default environment, this tool's environment does not fix its version; the
-provenance sidecar records the package's `versioninfo` output for that reason. The
-`[compat]` entries bound each GPU package to its last series on KernelAbstractions 0.9
-(CUDA 6.4, AMDGPU 2.9, Metal 1.11, oneAPI 2.9). KernelAbstractions 0.10, which the later
-series require, moves the CPU backend to PoCL and is not admitted yet.
+from the default environment, this tool's environment does not fix its version, and the
+manifest copy, which covers the tool's own environment only, does not list it. The
+provenance sidecar therefore records its version, and those of GPUArrays, GPUCompiler and
+every other loaded package, under `loaded_packages`, together with the package's
+`versioninfo` output. The `[compat]` entries bound each GPU package to its last series on
+KernelAbstractions 0.9 (CUDA 6.4, AMDGPU 2.9, Metal 1.11, oneAPI 2.9). KernelAbstractions
+0.10, which the later series require, moves the CPU backend to PoCL and is not admitted
+yet. The entry point checks the loaded GPU package against the same bounds: a version
+outside them stops the run with one line on stderr and exit status 2.
 
 | Backend | Package | Status |
 | :--- | :--- | :--- |
@@ -215,12 +219,18 @@ record_hostname = true  # boolean
 
 ## Outputs
 
-Each run writes four files named `hardware_benchmark_<timestamp>*` into the output
-directory; an existing file is never overwritten (`#1`, `#2`, ... suffixes), and a run
-with nothing to benchmark (host disabled, no functional accelerator) stops before any
-file is created. The sidecar is written before the verification and again with its
-outcome, also when it fails, and the dataset grows by one row as each point completes,
-so an interrupted run keeps its provenance and every measured point.
+A run writes its files, named `hardware_benchmark_<timestamp>*`, into the output
+directory: the log when `log_to_file` is set, the CSV dataset when `export_csv` is set,
+the TOML sidecar when `export_metadata` is set and, with the sidecar, a copy of the
+manifest when Julia resolves one for the active project. An existing file is never
+overwritten (`#1`, `#2`, ... suffixes), and a run with nothing to benchmark (host
+disabled, no functional accelerator) stops before any file is created. The sidecar is
+written before the verification and again with its outcome, also when it fails, and the
+dataset grows by one row as each point completes, so an interrupted run keeps its
+provenance and every measured point. The CSV is removed when a run stops before its
+first point, as after a failed verification. The sidecar is rewritten through a
+temporary file renamed over it; this is atomic against an interruption of the process,
+not against a loss of power, since nothing is synchronised to disk before the rename.
 
 - `.log`: the report as printed to the console, without progress line or escape
   sequences: host and accelerator sections, verification, the three stages, summary.
@@ -237,12 +247,19 @@ so an interrupted run keeps its provenance and every measured point.
   `dispersion_pct` are empty for single-sample points.
 - `.toml`: provenance sidecar with the package version, the host fingerprint (CPU model,
   physical and logical counts, thread pools, BLAS library, memory, ISA flags, Julia and
-  KernelAbstractions versions, toolbox commit), the effective configuration, the
-  accelerator inventory including the GPU package's `versioninfo` report, the file name
-  of the manifest copy, and the outcome of the verification per backend, element type and
-  engine (status, deviation as a multiple of the rounding-error bound, largest relative
-  deviation, or the reason an element type could not be verified).
-- `_Manifest.toml`: copy of the manifest of the environment that ran the tool.
+  KernelAbstractions versions, toolbox commit), the `versioninfo()` report of Julia, the
+  effective configuration, the accelerator inventory including the GPU package's
+  `versioninfo` report, the file name of the manifest copy (`manifest`) and its SHA-256
+  (`manifest_sha256`), both `"unavailable"` without a manifest, and the table
+  `loaded_packages`, name and version of every package loaded in the session whatever
+  environment it came from. The table `verification` holds the outcome per backend,
+  element type and engine (status, deviation as a multiple of the rounding-error bound,
+  largest relative deviation, or the reason an element type could not be verified); it
+  ends at the first failed engine, is empty when no kernel engine is configured, and is
+  absent when the verification is switched off, interrupted or throws.
+- `_Manifest.toml`: copy of the manifest Julia resolves for the active project, the
+  tool's own environment; a GPU package loaded from another environment of the load path
+  is not in it, its version is under `loaded_packages` in the sidecar.
 
 ## Tests
 
