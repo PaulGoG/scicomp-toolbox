@@ -286,6 +286,62 @@ end
         elsewhere = provenance(; project = root, root = other)
         @test elsewhere["gitcommit"] == head_of(other)
         @test elsewhere["gitcommit"] != head_of(root)
+
+        # review rp-011 (2026-12-05). The commit is never that of a repository which
+        # neither holds the root nor lies below it: an environment kept in a repository
+        # of its own, with the root in no repository, gives the run no commit
+        shared = project_directory()
+        git_run(shared, "init")
+        git_run(shared, "add", "-A")
+        git_run(shared, "commit", "-m", "chore: environment")
+        nowhere = realpath(mktempdir())
+        apart = provenance(; project = shared, root = nowhere)
+        @test !haskey(apart, "gitcommit")
+        @test !haskey(apart, "untracked_sources")
+        @test git_record(nowhere; project = joinpath(shared, "Project.toml")) ==
+              Dict{String, Any}()
+        # a project file reached through a link from outside the root: the file itself
+        # lies below the root, and its repository is taken
+        link = joinpath(realpath(mktempdir()), "linked.toml")
+        symlink(joinpath(root, "Project.toml"), link)
+        linked = provenance(; project = link, root = dirname(root))
+        @test linked["gitcommit"] == head_of(root)
+        @test linked["project_file"] == basename(root) * "/Project.toml"
+        # a root that is a repository without a commit, or a bare one, still leaves the
+        # commit to the repository below it
+        workspace = realpath(mktempdir())
+        git_run(workspace, "init")
+        inner = joinpath(workspace, "code")
+        mkpath(inner)
+        write(joinpath(inner, "Project.toml"), "name = \"Code\"\n")
+        git_run(inner, "init")
+        git_run(inner, "add", "-A")
+        git_run(inner, "commit", "-m", "feat: code")
+        unborn = provenance(; project = inner, root = workspace)
+        @test unborn["gitcommit"] == head_of(inner)
+        # sources below the root that the commit does not hold are named: a script of
+        # the workspace outside the repository of the code; one outside the root is not
+        mkpath(joinpath(workspace, "utilities"))
+        script = joinpath(workspace, "utilities", "run.jl")
+        write(script, "println(1)\n")
+        far = joinpath(realpath(mktempdir()), "far.jl")
+        write(far, "println(2)\n")
+        sourced = git_record(
+            workspace;
+            sources = [joinpath(inner, "Project.toml"), script, far],
+            project = joinpath(inner, "Project.toml"),
+        )
+        @test sourced == Dict(
+            "gitcommit" => head_of(inner),
+            "untracked_sources" => ["utilities/run.jl"],
+        )
+        # with the root inside the repository nothing changes: a source outside the
+        # repository lies outside the root as well and is passed over
+        @test git_record(inner; sources = [script, far]) ==
+              Dict("gitcommit" => head_of(inner))
+        # a project file outside the root never opens a second repository
+        @test git_record(nowhere; project = joinpath(inner, "Project.toml")) ==
+              Dict{String, Any}()
         # for a dictionary that DrWatson tags itself
         untagged = provenance(; project = root, git = false)
         @test !haskey(untagged, "gitcommit")

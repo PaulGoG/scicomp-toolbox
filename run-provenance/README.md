@@ -94,9 +94,9 @@ What the record does not hold:
   untracked code that the run includes leaves no trace. The script is the one Julia was
   started with, resolved when the package is loaded: load the package before any `cd`.
   Built into a system image, the package is loaded before Julia knows the script, which
-  is then resolved at the first record. With `session = false` the script is no source,
-  and a script outside the work tree, or reached through a tracked link that leads out
-  of it, is never named.
+  is then resolved at the first record. With `session = false` the script is no source.
+  A script outside the work tree, or reached through a tracked link that leads out of
+  it, is named when the file lies below `root`, and passed over otherwise.
 - A file inside a git submodule is named in `untracked_sources` although the submodule
   tracks it, since the status query of the outer repository does not reach into it; a
   change inside the submodule makes the outer commit `-dirty` in any case.
@@ -127,8 +127,8 @@ by the link.
 | `versioninfo` | text of `versioninfo()` | `InteractiveUtils` |
 | `project_file` | project file | the keyword `project`, by default `Base.active_project()`; on the command line `--project`, by default the project found upwards from the working directory |
 | `manifest_file`, `manifest_sha256` | the manifest Julia resolves for the project (of its own release first, of the workspace for a member, or the one a `manifest` key names) and its SHA-256; absent without a manifest | `Base.project_file_manifest_path` |
-| `gitcommit` | hash of HEAD, `-dirty` when the work tree or the index differs from it; absent outside a repository, in a bare one, or without a commit | `LibGit2` |
-| `untracked_sources` | the project file and the script Julia was started with, when the repository does not track them (new, ignored, or in a nested repository); absent otherwise | `LibGit2.status` |
+| `gitcommit` | hash of HEAD, `-dirty` when the work tree or the index differs from it, of the repository that holds `root`, or else of the repository of a project file below `root` whose work tree lies below `root`; absent when neither `root` nor a project below it lies in a repository with a commit, and in a bare one | `LibGit2` |
+| `untracked_sources` | the project file and the script Julia was started with, when the repository does not track them (new, ignored, or in a nested repository) or when they lie below `root` outside the repository found; absent otherwise | `LibGit2.status` |
 | `timestamp_utc` | time of the record, `yyyy-mm-ddTHH:MM:SSZ` | `Dates.now(UTC)` |
 | `inputs` | one table per input file: `path`, `bytes`, `sha256` | `filesize`, `SHA.sha256` |
 | `accelerators` | one table per functional GPU backend: `backend`, `device`, `memory_bytes`, `runtime_version`, `versioninfo` | package extensions |
@@ -162,8 +162,10 @@ the one the Julia release running the tool resolves, which for a project that ke
 `--project` takes a project file or a directory; without it the project is the one Julia
 finds upwards from the working directory, and the tool stops when there is none.
 `--root` sets the directory the paths are relative to and in which the git repository is
-searched; it defaults to the directory of the project, and a root that lies in no
-repository leaves the commit to the repository of the project. `--input` may be repeated. The
+searched; it defaults to the directory of the project. A root that lies in no repository
+with a commit leaves the commit to the repository of the project when the project file
+and the work tree of that repository lie below the root; a repository elsewhere is not
+consulted. `--input` may be repeated. The
 record is printed as TOML with sorted keys, or written with `--out FILE` to a file that
 must not exist yet. An unknown option, a missing value or a positional argument stops
 the tool with exit status 2.

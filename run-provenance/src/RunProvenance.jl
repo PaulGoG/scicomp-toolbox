@@ -227,23 +227,31 @@ end
 """
     untracked_sources(repo, sources, root) -> Vector{String}
 
-Those of the files `sources` that lie in the work tree of `repo` and that the
-repository does not track: new, ignored, or inside a nested repository, whose files it
-does not see. Paths are relative to `root`. A source is the file that holds the code, so
-a symbolic link is followed; a file outside the work tree is no source of this
-repository.
+The files of `sources` below `root` that the commit of `repo` does not hold: untracked
+in the repository (new, ignored, or inside a nested repository, whose files it does not
+see), or outside its work tree. Paths are relative to `root`. A source is the file that
+holds the code, so a symbolic link is followed; a file outside both the work tree and
+`root` is passed over.
 """
 function untracked_sources(repo::LibGit2.GitRepo, sources, root::AbstractString)
     found = String[]
-    top = realpath(LibGit2.workdir(repo))
+    tree = realpath(LibGit2.workdir(repo))
+    top = realpath(root)
+    beyond(relative) = isabspath(relative) || first(splitpath(relative)) == ".."
     outside = LibGit2.Consts.STATUS_WT_NEW | LibGit2.Consts.STATUS_IGNORED
     for source in sources
         isfile(source) || continue
-        inside = relpath(realpath(source), top)
-        (isabspath(inside) || first(splitpath(inside)) == "..") && continue
-        flags = LibGit2.status(repo, replace(inside, Base.Filesystem.path_separator => "/"))
-        # no status at all: the file exists, but in a repository of its own
-        (flags === nothing || flags & outside != 0) || continue
+        file = realpath(source)
+        inside = relpath(file, tree)
+        if beyond(inside)
+            # no commit of this repository holds it; named when it lies below `root`
+            beyond(relpath(file, top)) && continue
+        else
+            flags =
+                LibGit2.status(repo, replace(inside, Base.Filesystem.path_separator => "/"))
+            # no status at all: the file exists, but in a repository of its own
+            (flags === nothing || flags & outside != 0) || continue
+        end
         path = relative_path(source, root)
         path in found || push!(found, path)
     end
@@ -266,20 +274,40 @@ function open_repository(directory::AbstractString)
 end
 
 """
+    head_commit(repo::LibGit2.GitRepo) -> Union{String, Nothing}
+
+The hash of HEAD of `repo`; `nothing` for a bare repository, which has no work tree that
+a run could have used, or for one without a commit. Any other failure of git is thrown.
+"""
+function head_commit(repo::LibGit2.GitRepo)
+    LibGit2.isbare(repo) && return nothing
+    try
+        return string(LibGit2.head_oid(repo))
+    catch err
+        (err isa LibGit2.GitError && err.code == LibGit2.Error.EUNBORNBRANCH) || rethrow()
+        return nothing
+    end
+end
+
+"""
     git_record(root::AbstractString; sources = String[],
                project::Union{AbstractString, Nothing} = nothing) -> Dict{String, Any}
 
-The source revision of the repository that holds `root`, searched upwards from `root`
-as DrWatson does. When `root` lies in no repository and `project` is given, the
-repository that holds the directory of the project file `project` is taken instead: a
-root above the repository, such as a workspace that keeps data beside it, does not lose
-the commit of the code. Key `"gitcommit"`: the hash of HEAD, followed by `-dirty` when
-the work tree or the index differs from that commit; untracked files do not count. Key
-`"untracked_sources"`, present when not empty: those of the files `sources` that lie in
-the repository and are not tracked, so that a commit is not taken for the code of a
-script or project it does not hold; see [`untracked_sources`](@ref). Empty when neither
-directory is in a repository, or the repository is bare or has no commit; any other
-failure of git is thrown.
+The source revision of a run under `root`. The repository is the one that holds `root`,
+searched upwards from `root` as DrWatson does, when it is not bare and has a commit.
+Otherwise, when `project` is an existing file that lies below `root`, it is the
+repository that holds the directory of the project file, resolved through symbolic
+links, provided that repository is not bare, has a commit and has its work tree below
+`root`: a root above the repository, such as a workspace that keeps data beside it, does
+not lose the commit of the code. The commit is never that of a repository that neither
+holds `root` nor lies below it; for a project file outside `root` no second repository
+is opened. Key `"gitcommit"`: the hash of HEAD, followed by `-dirty` when the work tree
+or the index differs from that commit; untracked files do not count. Key
+`"untracked_sources"`, present when not empty: those of the files `sources` below `root`
+that the commit does not hold, so that a commit is not taken for the code of a script or
+project it does not hold; see [`untracked_sources`](@ref). Empty when neither lookup
+finds such a repository; any failure of git other than a missing repository or a missing
+commit is thrown.
 """
 function git_record(
     root::AbstractString;
@@ -287,21 +315,37 @@ function git_record(
     project::Union{AbstractString, Nothing} = nothing,
 )
     record = Dict{String, Any}()
-    repo = open_repository(root)
-    if repo === nothing && project !== nothing
-        repo = open_repository(dirname(abspath(project)))
+    function below(path, top)
+        relative = relpath(path, top)
+        return !(isabspath(relative) || first(splitpath(relative)) == "..")
     end
-    repo === nothing && return record
-    try
-        # a bare repository has no work tree that a run could have used
-        LibGit2.isbare(repo) && return record
-        commit = try
-            string(LibGit2.head_oid(repo))
-        catch err
-            unborn = err isa LibGit2.GitError && err.code == LibGit2.Error.EUNBORNBRANCH
-            unborn || rethrow()
-            return record
+    # the repository that holds `directory` and its HEAD, when it has a commit and
+    # `accept` takes it; a handle not returned is closed here
+    function lookup(directory, accept)
+        handle = open_repository(directory)
+        handle === nothing && return nothing
+        kept = false
+        try
+            head = head_commit(handle)
+            (head === nothing || !accept(handle)) && return nothing
+            kept = true
+            return (handle, head)
+        finally
+            kept || close(handle)
         end
+    end
+    found = lookup(root, Returns(true))
+    if found === nothing && project !== nothing && isfile(project) && isdir(root)
+        top = realpath(root)
+        file = realpath(project)
+        if below(file, top)
+            within = candidate -> below(realpath(LibGit2.workdir(candidate)), top)
+            found = lookup(dirname(file), within)
+        end
+    end
+    found === nothing && return record
+    repo, commit = found
+    try
         # compared with the commit just read, not with whatever HEAD is by then
         dirty = LibGit2.isdiff(repo, commit)
         record["gitcommit"] = dirty ? commit * "-dirty" : commit
@@ -368,8 +412,11 @@ path as a string), and `"accelerators"`, the result of [`accelerator_records`](@
 vectors are present also when empty. `project` is a project file or a directory, and
 `root` defaults to the directory of the project. Relative paths of the record are
 relative to `root`; an input given by a relative path is found from the working
-directory. The commit is that of the repository that holds `root`, or, when `root` lies
-in none, of the repository that holds the project.
+directory. The commit is that of the repository that holds `root` when it is not bare
+and has a commit; otherwise, when the project file lies below `root`, that of the
+repository holding the project file, provided it is not bare, has a commit and has its
+work tree below `root`. It is never that of a repository that neither holds `root` nor
+lies below it.
 
 The commit, the manifest and the inputs are read when the function is called: call it
 when the run starts, before the computation, so that a commit or a package update made
