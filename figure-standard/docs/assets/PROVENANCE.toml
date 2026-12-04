@@ -5,9 +5,9 @@
 
 
 [assets."comparison.png"]
-bytes = 153192
+bytes = 153100
 height_px = 800
-sha256 = "475c1ecab0e6fe44f3f3b83c77f1120cae502742372a59ebbb1e8568c3bc147e"
+sha256 = "3b75c1f31e2a66ac0da7c6bec6355814025f93f0b67e4705ed5df3e6776a7aa1"
 width_px = 1600
 
 [assets."corner.png"]
@@ -29,9 +29,9 @@ sha256 = "d4cf2926cfc5d9e8ba63fdf41db1e13a838592910b3df12856a907258fd6e763"
 width_px = 1200
 
 [assets."scaling.png"]
-bytes = 132133
+bytes = 132284
 height_px = 1040
-sha256 = "df0822a1e6b1a91b42eb3782bcd49193a1b685f9c5df04a12971c6282a05f3cc"
+sha256 = "f3c501310aa2a766dc2e6f044fe0b95b0b93f17916861959344d88ccca575275"
 width_px = 1200
 
 [assets."spectrum.png"]
@@ -52,12 +52,12 @@ height_px = 1507
 sha256 = "ebca09214fbf5b690b360292841518f5d05d24606eea8225dbbe1d73af86e002"
 width_px = 1600
 [render]
-commit = "881703dd7a3eabf558eef130b19412915df12172"
+commit = "06769441e18bb0a5002f51874097a288bfc3def9"
 dirty = false
 julia = "1.13.4"
 px_per_unit = 1.3333333333333333
 seed = 20261127
-sources_sha256 = "e02c1eff09ccc4e002d94203bf9e73831bbefc875078bf995ac6985b6469dcaf"
+sources_sha256 = "abe3633b3d68820f3f475e56cf1a9def91f7ed84e7517e4fc28ca64cf465683b"
 
     [render.packages]
     AbstractFFTs = "1.5.0"
