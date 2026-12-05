@@ -208,6 +208,26 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
                     @test box.origin[2] >= 0
                     @test box.origin[2] + box.widths[2] <= height
                 end
+                # nothing is cut and nothing lies on anything else
+                @test layout_findings(fig) == LayoutFinding[]
+                # no ink of a text outside the axes within half the padding of the theme
+                # of the edge of the canvas
+                outside =
+                    [t.box for t in FigureStandard.drawn_texts(fig) if t.axis === nothing]
+                @test all(b -> b[1] >= 4.5 && b[2] >= 4.5, outside)
+                @test all(b -> b[3] <= width - 4.5 && b[4] <= height - 4.5, outside)
+                # axes whose frames share their left edge have one tick-label space, so
+                # their labels stand on one line
+                lefts = [
+                    (ax.scene.viewport[].origin[1], ax.yticklabelspace[]) for
+                    ax in axes if ax.yaxisposition[] == :left &&
+                        ax.yticklabelsvisible[] &&
+                        ax.ylabelvisible[]
+                ]
+                for (edge, space) in lefts
+                    shared = [s for (e, s) in lefts if abs(e - edge) <= 1]
+                    length(shared) > 1 && @test all(==(space), shared)
+                end
                 if figure.name == "corner"
                     # the titles of the marginals: three of them, their minus signs set
                     # as such

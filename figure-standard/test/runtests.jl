@@ -910,25 +910,25 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 # By hand: 165 mm → 0.519685 pt per unit, 26 units at 13.51 pt, 22 at
                 # 11.43 pt; 86 mm → 0.270866 pt per unit, 7.04 pt and 5.96 pt
                 limits =
-                    "between 120.27 and 146.54 mm the base text stays at 12 pt or less, " *
-                    "the tick labels at 8 pt or more and their exponents at 5.5 pt or more"
+                    "between 120.27 and 146.54 mm the largest stays at 12 pt or less, " *
+                    "the smallest at 8 pt or more and its exponents at 5.5 pt or more"
                 large = joinpath(dir, "large.pdf")
                 message =
-                    "large.pdf: at 165.00 mm the canvas of 900 units prints its base " *
-                    "text at 13.51 pt and its tick labels at 11.43 pt; " *
+                    "large.pdf: at 165.00 mm the canvas of 900 units prints its largest " *
+                    "lettering at 13.51 pt and its smallest at 11.43 pt; " *
                     limits
                 @test_logs (:warn, message) save_figure(large, fig; width_mm = 165)
                 @test first(pdf_page_size(large)) ≈ points(165) atol = 0.5
                 small = joinpath(dir, "small.png")
                 message =
-                    "small.png: at 86.00 mm the canvas of 900 units prints its base " *
-                    "text at 7.04 pt and its tick labels at 5.96 pt; " *
+                    "small.png: at 86.00 mm the canvas of 900 units prints its largest " *
+                    "lettering at 7.04 pt and its smallest at 5.96 pt; " *
                     limits
                 @test_logs (:warn, message) save_figure(small, fig; width_mm = 86)
                 @test png_width_mm(small) ≈ 86 atol = 0.05
                 for width_mm in
                     (prevfloat(narrowest, 4), 120.2, 146.6, nextfloat(widest, 4))
-                    @test_logs (:warn, r"their exponents at 5\.5 pt or more$") save_figure(
+                    @test_logs (:warn, r"its exponents at 5\.5 pt or more$") save_figure(
                         joinpath(dir, "edge.pdf"),
                         fig;
                         width_mm,
@@ -952,10 +952,10 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
             # width of 130 mm the base text prints at 13 × 0.409449 = 5.3 pt
             with_theme(theme_standard(; fontsize = 13)) do
                 half = simple_figure()
-                @test_logs (:warn, r"base text at 5\.32 pt and its tick labels at 4\.50 pt") save_figure(
-                    joinpath(dir, "half.pdf"),
-                    half,
-                )
+                @test_logs (
+                    :warn,
+                    r"largest lettering at 5\.32 pt and its smallest at 4\.50 pt",
+                ) save_figure(joinpath(dir, "half.pdf"), half)
                 @test_logs save_figure(joinpath(dir, "half.pdf"), half; width_mm = 260)
             end
             # a figure made outside the theme is judged by its own sizes: Makie's canvas
@@ -963,7 +963,7 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
             plain = Figure()
             lines!(Axis(plain[1, 1]; xlabel = "x", ylabel = "y"), 1:3, 1:3)
             message =
-                r"^plain\.pdf: at 86\.67 mm the canvas of 600 units prints its base text at 5\.73 pt and its tick labels at 5\.73 pt; between 125\.99 and 181\.43 mm"
+                r"^plain\.pdf: at 86\.67 mm the canvas of 600 units prints its largest lettering at 5\.73 pt and its smallest at 5\.73 pt; between 125\.99 and 181\.43 mm"
             @test_logs (:warn, message) save_figure(joinpath(dir, "plain.pdf"), plain)
         end
     end
@@ -1134,6 +1134,482 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
             fit_legend!(fig, legend)
             @test clear(fig, legend; margin = 5)
             @test (legend.orientation[], legend.nbanks[]) == (:vertical, 2)
+        end
+    end
+
+    @testset "Layout: ink of the text, labels in line, margins, findings" begin
+        FS = FigureStandard
+        ink(fig, string) = only(t.box for t in FS.drawn_texts(fig) if t.string == string)
+        kinds(findings) = [finding.kind for finding in findings]
+        of_kind(findings, kind) = [f for f in findings if f.kind === kind]
+        padding(fig) = fig.layout.alignmode[].padding
+        frame(axis) = (
+            r = axis.scene.viewport[];
+            (
+                r.origin[1],
+                r.origin[2],
+                r.origin[1] + r.widths[1],
+                r.origin[2] + r.widths[2],
+            )
+        )
+        # box of the dark pixels of a figure as CairoMakie draws it, in canvas units: the
+        # reference for the ink boxes, which are computed from the metrics of the glyphs
+        function drawn_ink(fig)
+            image = Makie.colorbuffer(fig; px_per_unit = 1)
+            dark = [
+                Float64(Makie.Colors.red(c)) +
+                Float64(Makie.Colors.green(c)) +
+                Float64(Makie.Colors.blue(c)) < 1.5 for c in image
+            ]
+            rows = findall(vec(any(dark; dims = 2)))
+            columns = findall(vec(any(dark; dims = 1)))
+            height = size(image, 1)
+            return (
+                first(columns) - 1.0,
+                height - last(rows) + 0.0,
+                last(columns) + 0.0,
+                height - first(rows) + 1.0,
+            )
+        end
+        function lone_text(string, rotation, fontsize; offset = (0.0, 0.0))
+            fig = Figure(; size = (600, 450))
+            ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+            hidedecorations!(ax)
+            hidespines!(ax)
+            text!(
+                ax,
+                0.5,
+                0.5;
+                text = string,
+                rotation,
+                fontsize,
+                offset,
+                align = (:center, :center),
+                color = :black,
+            )
+            Makie.update_state_before_display!(fig)
+            return fig
+        end
+
+        with_theme(theme_standard()) do
+            @testset "ink boxes are those of the drawn pixels" begin
+                # upright and quarter-turned strings: the box of the glyph outlines is that
+                # of the pixels to within one canvas unit (antialiasing and the pixel grid)
+                for (string, rotation, fontsize) in (
+                    ("2", 0.0, 100),
+                    ("xg[", 0.0, 100),
+                    (L"10^{-3}", 0.0, 100),
+                    ("−2", 0.0, 60),
+                    (rich("f", subscript("0"), " [Hz]"), 0.0, 60),
+                    ("Amplitude [m]", pi / 2, 40),
+                    ("Slope: 3.98", -pi / 2, 40),
+                )
+                    fig = lone_text(string, rotation, fontsize)
+                    computed = only(FS.drawn_texts(fig)).box
+                    @test maximum(abs.(computed .- drawn_ink(fig))) <= 1.0
+                end
+                # the offset of a text moves its ink with it
+                for (string, rotation, offset) in
+                    (("20.0 °C", 0.0, (7.8, 0.0)), ("Turned", pi / 2, (-30.0, 12.0)))
+                    fig = lone_text(string, rotation, 60; offset)
+                    computed = only(FS.drawn_texts(fig)).box
+                    @test maximum(abs.(computed .- drawn_ink(fig))) <= 1.0
+                    plain = only(FS.drawn_texts(lone_text(string, rotation, 60))).box
+                    @test collect(computed .- plain) ≈ [offset..., offset...] atol = 1.0e-3
+                end
+                # the line box Makie reports for "2" at 100 units is 100 high; its ink is
+                # the height of a figure of Computer Modern, about two thirds of the size
+                box = only(FS.drawn_texts(lone_text("2", 0.0, 100))).box
+                @test 60 < box[4] - box[2] < 70
+                # an oblique string: the box holds the ink and exceeds it by less than
+                # 0.15 of the font size on any side
+                fig = lone_text("0.25", pi / 4, 60)
+                computed = only(FS.drawn_texts(fig)).box
+                drawn = drawn_ink(fig)
+                @test computed[1] <= drawn[1] + 1 && computed[2] <= drawn[2] + 1
+                @test computed[3] >= drawn[3] - 1 && computed[4] >= drawn[4] - 1
+                @test maximum(abs.(computed .- drawn)) <= 0.15 * 60
+                # strings without ink, hidden text and text sized in data units are left out
+                fig = Figure(; size = (600, 450))
+                ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+                hidedecorations!(ax)
+                text!(ax, 0.5, 0.5; text = " ")
+                text!(ax, 0.5, 0.5; text = "hidden", visible = false)
+                text!(
+                    ax,
+                    0.5,
+                    0.5;
+                    text = "in data units",
+                    markerspace = :data,
+                    fontsize = 0.1,
+                )
+                Makie.update_state_before_display!(fig)
+                @test isempty(FS.drawn_texts(fig))
+                @test isempty(FS.annotation_sizes(fig))
+            end
+
+            @testset "a figure of the standard has no findings" begin
+                fig = Figure(; size = canvas_size())
+                ax = Axis(fig[2, 1]; xlabel = "Step size h", ylabel = "Error")
+                scatterlines!(ax, 1:10, x -> 2.0 * x; label = "Data")
+                lines!(ax, 1:10, x -> 2.0 * x + 3; label = "Fit")
+                text!(ax, 1.2, 20; text = "Slope: 2.00")
+                Legend(fig[1, 1], ax)
+                @test layout_findings(fig) == LayoutFinding[]
+                before = padding(fig)
+                @test fit_margins!(fig) === fig
+                @test padding(fig) == before
+                @test_throws ArgumentError layout_findings(fig; clearance = -1)
+                @test_throws ArgumentError layout_findings(fig; clearance = NaN)
+                @test_throws ArgumentError fit_margins!(fig; margin = -1)
+                @test_throws ArgumentError fit_margins!(fig; margin = Inf)
+            end
+
+            @testset "text cut by the frame, by the canvas, and markers cut by the frame" begin
+                # the annotation starts at 0.9 of an axis 494 units wide and is longer than
+                # the 49 units left to its frame
+                fig = Figure(; size = canvas_size(; column = true))
+                ax = Axis(fig[1, 1]; xlabel = "x", ylabel = "y", limits = (0, 1, 0, 1))
+                text!(ax, 0.9, 0.5; text = "Long annotation that leaves the axis")
+                findings = layout_findings(fig)
+                @test kinds(findings) == [:frame]
+                @test only(findings).message ==
+                      "annotation \"Long annotation that leaves the axis\" is cut by the frame of axis 1"
+                @test only(findings).box[3] > frame(ax)[3]
+
+                # tight limits on the column canvas: the last tick label, six figures of
+                # 11 units centred on the right end of the axis, 28 units from the edge,
+                # reaches 33 - 28 = 5 units beyond the canvas less its side bearing; the
+                # markers at two corners of the frame are cut in half
+                fig = Figure(; size = canvas_size(; column = true))
+                ax = Axis(
+                    fig[1, 1];
+                    xlabel = "Frequency f [Hz]",
+                    ylabel = "Power",
+                    limits = (0, 1.0e5, 0, 1),
+                    xticks = [0, 50000, 100000],
+                    xtickformat = xs -> string.(Int.(xs)),
+                )
+                scatter!(ax, [0, 5.0e4, 1.0e5], [0, 0.5, 1])
+                findings = layout_findings(fig)
+                @test kinds(findings) == [:canvas, :marker]
+                @test findings[1].message == "\"100000\" reaches beyond the canvas"
+                @test 600 + 3 < findings[1].box[3] < 600 + 5
+                @test findings[2].message == "2 markers of axis 1 are cut by its frame"
+                # the margins follow: every string outside the axes keeps 5 units, half
+                # the padding of the theme, and only the padding that had to grow has grown
+                before = padding(fig)
+                fit_margins!(fig)
+                after = padding(fig)
+                @test after.left == before.left && after.bottom == before.bottom
+                @test after.right > before.right + 8
+                width, height = size(fig.scene)
+                @test (width, height) == (600, 450)
+                for t in FS.drawn_texts(fig)
+                    t.axis === nothing || continue
+                    @test t.box[1] >= 5 - 0.5 && t.box[2] >= 5 - 0.5
+                    @test t.box[3] <= width - 5 + 0.5 && t.box[4] <= height - 5 + 0.5
+                end
+                @test kinds(layout_findings(fig)) == [:marker]
+                # a second call changes nothing
+                settled = padding(fig)
+                fit_margins!(fig)
+                @test padding(fig) == settled
+                # a wider margin is kept as well
+                fit_margins!(fig; margin = 20)
+                @test all(
+                    t -> t.axis !== nothing || t.box[3] <= 600 - 20 + 0.5,
+                    FS.drawn_texts(fig),
+                )
+                # a layout that does not carry its padding as Outside is refused
+                inside = Figure(; size = canvas_size())
+                Axis(inside[1, 1])
+                inside.layout.alignmode = Makie.GridLayoutBase.Inside()
+                @test_throws ArgumentError fit_margins!(inside; margin = 500)
+            end
+
+            @testset "margins of a canvas whose rows are fixed" begin
+                # the top tick label is centred on the frame, whose top lies 10 units of
+                # padding below the edge: its ink, half of 0.67 × 22 units, comes within
+                # 10 - 7.4 = 2.6 units of the edge; the row cannot shrink, so the canvas
+                # grows by what the padding grows and the axis keeps its 400 units
+                fig = Figure(; size = canvas_size())
+                ax = Axis(fig[1, 1]; xlabel = "x", ylabel = "y", limits = (0, 1, 0, 1))
+                lines!(ax, 0:0.1:1, x -> x)
+                size_to_panels!(fig, 1 => 400)
+                Makie.update_state_before_display!(fig)
+                height = size(fig.scene)[2]
+                top(fig) =
+                    size(fig.scene)[2] - maximum(t.box[4] for t in FS.drawn_texts(fig))
+                gap = top(fig)
+                @test 1.5 < gap < 3.5
+                fit_margins!(fig)
+                @test isapprox(top(fig), 5; atol = 0.5)
+                @test isapprox(size(fig.scene)[2] - height, 5 - gap; atol = 1.0)
+                @test size(fig.scene)[1] == 900
+                @test ax.scene.viewport[].widths[2] == 400
+                @test isapprox(padding(fig).top, 10 + 5 - gap; atol = 0.5)
+            end
+
+            @testset "text on text" begin
+                fig = Figure(; size = canvas_size(; column = true))
+                ax = Axis(fig[1, 1]; xlabel = "x", ylabel = "y", limits = (0, 1, 0, 1))
+                text!(ax, 0.2, 0.8; text = "First note")
+                text!(ax, 0.25, 0.8; text = "Second note")
+                text!(ax, 0.2, 0.3; text = "Third note")
+                findings = layout_findings(fig)
+                @test kinds(findings) == [:text]
+                @test only(findings).message == "\"First note\" overlaps \"Second note\""
+                first_box, second_box = ink(fig, "First note"), ink(fig, "Second note")
+                @test only(findings).box[1] == max(first_box[1], second_box[1])
+                @test only(findings).box[3] == min(first_box[3], second_box[3])
+                # twenty-one tick labels of four figures on 494 units collide pairwise
+                crowded = Figure(; size = canvas_size(; column = true))
+                Axis(
+                    crowded[1, 1];
+                    xticks = 0:0.05:1,
+                    xtickformat = xs -> [string(round(x; digits = 2)) for x in xs],
+                    limits = (0, 1, 0, 1),
+                )
+                @test count(==(:text), kinds(layout_findings(crowded))) == 20
+                # text in two axes is cut apart by their frames and is not compared
+                apart = Figure(; size = canvas_size(; wide = true))
+                left_axis = Axis(apart[1, 1]; limits = (0, 1, 0, 1))
+                right_axis = Axis(apart[1, 2]; limits = (0, 1, 0, 1))
+                text!(left_axis, 0.95, 0.5; text = "Leaves on the right")
+                text!(
+                    right_axis,
+                    0.02,
+                    0.5;
+                    text = "Starts on the left",
+                    align = (:right, :center),
+                    offset = (120, 0),
+                )
+                @test all(==(:frame), kinds(layout_findings(apart)))
+            end
+
+            @testset "text and legends on lines and markers" begin
+                # an annotation centred on a point of the line, on a reversed logarithmic
+                # axis, which the positions have to follow
+                fig = Figure(; size = canvas_size(; wide = true))
+                a = Axis(
+                    fig[1, 1];
+                    xlabel = "Left x",
+                    ylabel = "y",
+                    xreversed = true,
+                    xscale = log10,
+                )
+                b = Axis(fig[1, 2]; xlabel = "Right x", ylabel = "y")
+                lines!(a, 10.0 .^ (0:0.1:3), x -> log10(x))
+                lines!(b, 0:10, x -> x^2)
+                text!(a, 10.0^1.5, 1.5; text = "On the line", align = (:center, :center))
+                text!(b, 2, 60; text = "Clear of the line")
+                findings = layout_findings(fig)
+                @test kinds(findings) == [:data]
+                @test only(findings).message ==
+                      "annotation \"On the line\" lies on a line of axis 1"
+                @test only(findings).box == ink(fig, "On the line")
+
+                # the same in the second axis is named as axis 2; markers are counted
+                fig = Figure(; size = canvas_size(; wide = true))
+                a = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+                Label(fig[0, 1:2], "A label above both panels")
+                b = Axis(fig[1, 2]; limits = (0, 1, 0, 1))
+                scatter!(b, [0.3, 0.32, 0.8], [0.5, 0.5, 0.2])
+                text!(b, 0.31, 0.5; text = "On two markers", align = (:center, :center))
+                findings = layout_findings(fig)
+                @test kinds(findings) == [:data]
+                @test only(findings).message ==
+                      "annotation \"On two markers\" lies on 2 markers of axis 2"
+
+                # a second axis over the same frame: its line under a note of the first
+                fig = Figure(; size = canvas_size(; column = true))
+                main_axis = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+                twin = Axis(fig[1, 1]; limits = (0, 1, 0, 100), yaxisposition = :right)
+                hidexdecorations!(twin)
+                hidespines!(twin)
+                lines!(twin, [0, 1], [50, 50])
+                text!(
+                    main_axis,
+                    0.5,
+                    0.5;
+                    text = "Over the other axis",
+                    align = (:center, :center),
+                )
+                @test [f.message for f in layout_findings(fig)] == ["annotation \"Over the other axis\" lies on a line of axis 2"]
+
+                # a legend inside the axis across the diagonal
+                fig = Figure(; size = canvas_size(; column = true))
+                ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+                lines!(ax, 0:0.01:1, x -> x; label = "Diagonal")
+                axislegend(ax; position = :cc)
+                @test [f.message for f in of_kind(layout_findings(fig), :data)] == ["legend lies on a line of axis 1"]
+
+                # what is not drawn or is no line does not count: a hidden line, a line of
+                # width zero, a filled band
+                fig = Figure(; size = canvas_size(; column = true))
+                ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+                lines!(ax, [0, 1], [0.5, 0.5]; visible = false)
+                lines!(ax, [0, 1], [0.5, 0.5]; linewidth = 0)
+                band!(ax, [0, 1], [0.3, 0.3], [0.7, 0.7])
+                text!(ax, 0.5, 0.5; text = "Over a band", align = (:center, :center))
+                @test layout_findings(fig) == LayoutFinding[]
+
+                # clearance: a horizontal line 3 units wide at y = 0.5 and an annotation
+                # whose line box stands 12 units above it. "Above" has no descender, so its
+                # ink begins at the baseline, 0.194 × 21 = 4.1 units higher, and the gap to
+                # the edge of the line is 12 + 4.1 - 1.5 = 14.6 units, less the rounding of
+                # the frame to whole units; the finding appears once more is asked
+                fig = Figure(; size = canvas_size(; column = true))
+                ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+                lines!(ax, [0, 1], [0.5, 0.5]; linewidth = 3)
+                text!(
+                    ax,
+                    0.5,
+                    0.5;
+                    text = "Above",
+                    align = (:center, :bottom),
+                    offset = (0, 12),
+                )
+                Makie.update_state_before_display!(fig)
+                bottom, top = frame(ax)[2], frame(ax)[4]
+                line_edge = bottom + 0.5 * (top - bottom) + 1.5
+                gap = ink(fig, "Above")[2] - line_edge
+                @test 13.5 < gap < 15.5
+                @test layout_findings(fig) == LayoutFinding[]
+                @test isempty(of_kind(layout_findings(fig; clearance = gap - 1), :data))
+                @test length(of_kind(layout_findings(fig; clearance = gap + 1), :data)) == 1
+                # at such a clearance the first tick labels of the two axes, a few units
+                # apart at the corner of the frame, are too close as well; the place named
+                # is where the widened boxes meet
+                close = only(of_kind(layout_findings(fig; clearance = gap + 1), :text))
+                @test close.message == "\"0.0\" overlaps \"0.0\""
+                @test close.box[3] > close.box[1] && close.box[4] > close.box[2]
+            end
+
+            @testset "axis labels in line" begin
+                # the far side of a label turned by a quarter; both labels end in the
+                # same bracket, the tallest glyph, so the ink of both begins on one line
+                # when their baselines do
+                near_y(fig, string) = ink(fig, string)[1]
+                # stacked panels whose tick labels differ in width
+                fig = Figure(; size = canvas_size(; panels = 2))
+                top_axis = Axis(fig[1, 1]; ylabel = "Amplitude [m]")
+                bottom_axis =
+                    Axis(fig[2, 1]; xlabel = "Time t [s]", ylabel = "Residual [m]")
+                lines!(top_axis, 0:0.1:10, x -> 1.0e4 * sin(x))
+                scatter!(bottom_axis, 1:10, x -> 0.1 * x)
+                Makie.update_state_before_display!(fig)
+                wide_before = near_y(fig, "Amplitude [m]")
+                @test near_y(fig, "Residual [m]") - wide_before > 5
+                frames = (frame(top_axis), frame(bottom_axis))
+                @test align_labels!(fig) === fig
+                @test isapprox(
+                    near_y(fig, "Residual [m]"),
+                    near_y(fig, "Amplitude [m]");
+                    atol = 0.5,
+                )
+                # the label of the panel with the widest tick labels stays where it was,
+                # and so do the frames
+                @test isapprox(near_y(fig, "Amplitude [m]"), wide_before; atol = 0.5)
+                @test (frame(top_axis), frame(bottom_axis)) == frames
+                @test top_axis.yticklabelspace[] == bottom_axis.yticklabelspace[]
+                # the x-axes stand on different edges: each is a group of one, left alone
+                @test bottom_axis.xticklabelspace[] == Makie.automatic
+                # a second call changes nothing
+                space = top_axis.yticklabelspace[]
+                align_labels!(fig)
+                @test top_axis.yticklabelspace[] == space
+                @test layout_findings(fig) == LayoutFinding[]
+
+                # side by side, one panel with turned tick labels: the x labels in line
+                fig = Figure(; size = canvas_size(; wide = true))
+                a = Axis(
+                    fig[1, 1];
+                    xlabel = "Left x",
+                    ylabel = "Left y",
+                    xticklabelrotation = pi / 4,
+                )
+                b = Axis(fig[1, 2]; xlabel = "Right x", ylabel = "Right y")
+                lines!(a, 1000:1000:10000, x -> x)
+                lines!(b, 0:10, x -> x^2)
+                Makie.update_state_before_display!(fig)
+                near_x(string) = ink(fig, string)[4]
+                @test near_x("Right x") - near_x("Left x") > 5
+                align_labels!(fig)
+                @test isapprox(near_x("Right x"), near_x("Left x"); atol = 0.5)
+                # the y-axes stand on different edges and keep their own space
+                @test a.yticklabelspace[] == Makie.automatic
+                @test b.yticklabelspace[] == Makie.automatic
+
+                # an axis whose tick labels are hidden is left out of its group
+                fig = Figure(; size = canvas_size(; panels = 2))
+                a = Axis(fig[1, 1]; ylabel = "Hidden ticks", yticklabelsvisible = false)
+                b = Axis(fig[2, 1]; ylabel = "Shown ticks")
+                align_labels!(fig)
+                @test a.yticklabelspace[] == Makie.automatic
+                @test b.yticklabelspace[] == Makie.automatic
+
+                # colour bars one above the other
+                fig = Figure(; size = canvas_size(; panels = 2))
+                a = Axis(fig[1, 1]; ylabel = "y [m]")
+                b = Axis(fig[2, 1]; xlabel = "x [m]", ylabel = "y [m]")
+                first_map = heatmap!(a, 1:10, 1:10, [i + j for i in 1:10, j in 1:10])
+                second_map =
+                    heatmap!(b, 1:10, 1:10, [1.0e-4 * (i - j) for i in 1:10, j in 1:10])
+                Colorbar(fig[1, 2], first_map; label = "Field A [T]")
+                Colorbar(fig[2, 2], second_map; label = "Field B [T]")
+                Makie.update_state_before_display!(fig)
+                @test ink(fig, "Field B [T]")[1] - ink(fig, "Field A [T]")[1] > 5
+                align_labels!(fig)
+                @test isapprox(
+                    ink(fig, "Field A [T]")[1],
+                    ink(fig, "Field B [T]")[1];
+                    atol = 0.5,
+                )
+            end
+
+            @testset "text inside the axes in the printed-width band" begin
+                # annotations are 21 units under the theme, smaller than the tick labels of
+                # 22: their exponents, two thirds of them, print at 5.5 pt at
+                # (5.5 / 0.66) / 21 × 900 × 25.4 / 72 = 125.99 mm
+                fig = Figure(; size = canvas_size())
+                ax = Axis(fig[1, 1]; xlabel = "x", ylabel = "y")
+                @test collect(print_width_band(fig)) ≈ [120.265, 146.538] atol = 1.0e-3
+                text!(ax, 1, 1; text = "A note")
+                @test FS.annotation_sizes(fig) == [21.0]
+                @test collect(FS.figure_type_sizes(fig)) == [21.0, 26.0]
+                @test collect(print_width_band(fig)) ≈ [125.992, 146.538] atol = 1.0e-3
+                # a larger note is the largest lettering: 12 pt at 12 / 40 × 900 × 25.4 / 72
+                text!(ax, 2, 2; text = "A large note", fontsize = 40)
+                @test sort(FS.annotation_sizes(fig)) == [21.0, 40.0]
+                @test last(print_width_band(fig)) ≈ 95.25 atol = 1.0e-3
+                # hidden and empty text is no lettering
+                text!(ax, 3, 3; text = "Hidden", fontsize = 5, visible = false)
+                text!(ax, 3, 3; text = "", fontsize = 5)
+                @test sort(FS.annotation_sizes(fig)) == [21.0, 40.0]
+            end
+
+            @testset "the export reports what the layout leaves" begin
+                mktempdir() do dir
+                    fig = Figure(; size = canvas_size(; column = true))
+                    ax = Axis(fig[1, 1]; xlabel = "x", ylabel = "y", limits = (0, 1, 0, 1))
+                    text!(ax, 0.9, 0.5; text = "Long annotation that leaves the axis")
+                    one = "one.pdf: 1 layout finding: annotation \"Long annotation that leaves the axis\" is cut by the frame of axis 1"
+                    @test_logs (:warn, one) save_figure(joinpath(dir, "one.pdf"), fig)
+                    @test_logs save_figure(joinpath(dir, "quiet.pdf"), fig; check = false)
+                    @test isfile(joinpath(dir, "one.pdf")) &&
+                          isfile(joinpath(dir, "quiet.pdf"))
+                    # seven notes on one spot overlap in 21 pairs: five are named
+                    many = Figure(; size = canvas_size(; column = true))
+                    ax = Axis(many[1, 1]; limits = (0, 1, 0, 1))
+                    foreach(k -> text!(ax, 0.3, 0.5; text = "Note $k"), 1:7)
+                    @test length(layout_findings(many)) == 21
+                    pattern =
+                        r"^many\.pdf: 21 layout findings: (\"Note \d\" overlaps \"Note \d\"; ){4}\"Note \d\" overlaps \"Note \d\" \(and 16 more\)$"
+                    @test_logs (:warn, pattern) save_figure(joinpath(dir, "many.pdf"), many)
+                end
+            end
         end
     end
 

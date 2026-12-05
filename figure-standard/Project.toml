@@ -1,6 +1,6 @@
 name = "FigureStandard"
 uuid = "ff9eff92-f496-47a4-aa79-d9e305b749c8"
-version = "0.2.0"
+version = "0.3.0"
 authors = ["Paul-Adrian Gogîță"]
 
 [deps]

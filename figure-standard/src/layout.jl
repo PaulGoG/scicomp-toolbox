@@ -124,3 +124,203 @@ function fit_legend!(fig::Figure, legend::Legend)
     end
     return legend
 end
+
+"Passes of [`align_labels!`](@ref) at most: a layout that changes can change the ticks."
+const ALIGN_PASSES = 3
+
+"Distance [canvas units] within which two edges of frames or colour bars count as one."
+const EDGE_TOLERANCE = 1.0
+
+"Passes of [`fit_margins!`](@ref) at most."
+const MARGIN_PASSES = 4
+
+# tight_*ticklabel_spacing!, the ticklabelspace of a colour bar, the padding of the layout
+# as GridLayoutBase.Outside and GridLayoutBase.update! are not public API of Makie; its
+# version is bounded in [compat], and the tests of align_labels! and fit_margins! pin the
+# behaviour relied on
+
+"""
+    align_labels!(fig::Figure) -> Figure
+
+Give the axes of `fig` whose frames share the edge on which an axis stands the largest
+tick-label space of their group, so that their axis labels stand on one line whatever the
+width of their tick labels, and return `fig`. The edge is the left one for y-axes on the
+left, the right one for y-axes on the right, the bottom one for x-axes at the bottom and
+the top one for x-axes at the top; edges within one canvas unit of each other are shared.
+An axis whose tick labels or axis label on that side are hidden is left out, and a group
+of one is left alone. A tick-label space that a member of a group has been given before
+counts with the measured ones, so that no space is reduced. Vertical colour bars that share their left edge and horizontal ones
+that share their bottom edge are treated the same way through their `ticklabelspace`.
+Since a layout that changes can change the ticks, the alignment is repeated, three
+passes at most.
+
+The tick-label space of the axes and colour bars concerned is fixed from then on and no
+longer follows their ticks, so the function is called once limits and ticks are final.
+The limits are settled first, as an export does.
+
+# Example
+```julia
+ax_top = Axis(fig[1, 1]; ylabel = "Amplitude")      # tick labels such as −1.0
+ax_bottom = Axis(fig[2, 1]; ylabel = "Residual")    # tick labels such as 0.002
+# ... plots, limits ...
+align_labels!(fig)
+```
+"""
+function align_labels!(fig::Figure)
+    for _ in 1:ALIGN_PASSES
+        Makie.update_state_before_display!(fig)
+        changed = false
+        axis_blocks = [block for block in fig.content if block isa Axis]
+        # the side an axis stands on, the edge of its frame there, and its direction
+        sides = (
+            (ax -> ax.yaxisposition[] == :left, ax -> viewport_corners(ax.scene)[1], :y),
+            (ax -> ax.yaxisposition[] == :right, ax -> viewport_corners(ax.scene)[3], :y),
+            (ax -> ax.xaxisposition[] == :bottom, ax -> viewport_corners(ax.scene)[2], :x),
+            (ax -> ax.xaxisposition[] == :top, ax -> viewport_corners(ax.scene)[4], :x),
+        )
+        for (on_side, edge, direction) in sides
+            members = filter(axis_blocks) do ax
+                on_side(ax) || return false
+                return direction === :y ?
+                       (ax.yticklabelsvisible[] && ax.ylabelvisible[]) :
+                       (ax.xticklabelsvisible[] && ax.xlabelvisible[])
+            end
+            done = falses(length(members))
+            for i in eachindex(members)
+                done[i] && continue
+                group = [
+                    j for j in eachindex(members) if !done[j] &&
+                        abs(edge(members[j]) - edge(members[i])) <= EDGE_TOLERANCE
+                ]
+                done[group] .= true
+                length(group) > 1 || continue
+                # a space given before counts with the measured ones: none is reduced
+                given = [
+                    direction === :y ? members[j].yticklabelspace[] :
+                    members[j].xticklabelspace[] for j in group
+                ]
+                measured = [
+                    direction === :y ? Makie.tight_yticklabel_spacing!(members[j]) :
+                    Makie.tight_xticklabel_spacing!(members[j]) for j in group
+                ]
+                before = [
+                    g isa Real ? Float64(g) : Float64(m) for (g, m) in zip(given, measured)
+                ]
+                common = max(maximum(measured), maximum(before))
+                for j in group
+                    if direction === :y
+                        members[j].yticklabelspace = common
+                    else
+                        members[j].xticklabelspace = common
+                    end
+                end
+                changed |= any(space -> abs(space - common) > LAYOUT_TOLERANCE, before)
+            end
+        end
+        # colour bars that share an edge: the same space for their tick labels
+        bars = [
+            block for block in fig.content if
+            block isa Colorbar && block.ticklabelsvisible[] && block.labelvisible[]
+        ]
+        for vertical in (true, false)
+            members = filter(bar -> bar.vertical[] == vertical, bars)
+            bar_edge =
+                bar -> corners(bar.layoutobservables.computedbbox[])[vertical ? 1 : 2]
+            done = falses(length(members))
+            for i in eachindex(members)
+                done[i] && continue
+                group = [
+                    j for j in eachindex(members) if !done[j] &&
+                        abs(bar_edge(members[j]) - bar_edge(members[i])) <= EDGE_TOLERANCE
+                ]
+                done[group] .= true
+                length(group) > 1 || continue
+                given = [members[j].ticklabelspace[] for j in group]
+                measured = [Makie.tight_ticklabel_spacing!(members[j]) for j in group]
+                before = [
+                    g isa Real ? Float64(g) : Float64(m) for (g, m) in zip(given, measured)
+                ]
+                common = max(maximum(measured), maximum(before))
+                for j in group
+                    members[j].ticklabelspace = common
+                end
+                changed |= any(space -> abs(space - common) > LAYOUT_TOLERANCE, before)
+            end
+        end
+        changed || break
+    end
+    Makie.update_state_before_display!(fig)
+    return fig
+end
+
+"""
+    fit_margins!(fig::Figure; margin::Real =
+                 standard_sizes(; fontsize = figure_fontsize(fig)).padding / 2) -> Figure
+
+Widen the padding of `fig` on each side by as much as the ink of a string outside the
+axes (tick label, axis label, legend entry, label) comes closer to the edge of the
+canvas than `margin` canvas units, and return `fig`. The padding is never reduced; the
+widening is repeated, four passes at most, since the layout changes with it. The default
+`margin` is half the padding of the theme, 5 units at the base size, which the standard
+layout always leaves, so a figure of the standard is not changed. A canvas whose rows have
+fixed heights, after [`size_to_panels!`](@ref), grows in height by what is added above
+and below; its width is kept. Markers, lines and annotations are not looked at: the frame
+of the axis cuts them, and [`layout_findings`](@ref) reports them. The limits are settled
+first, as an export does.
+
+Throws `ArgumentError` when `margin` is negative or not finite, and when the padding is
+to be widened and the layout of `fig` does not carry it as `Outside` padding.
+
+# Example
+```julia
+fig = Figure(size = canvas_size())
+ax = Axis(fig[1, 1]; xticklabelrotation = π / 4)
+# ... plots ...
+fit_margins!(fig)
+```
+"""
+function fit_margins!(
+    fig::Figure;
+    margin::Real = standard_sizes(; fontsize = figure_fontsize(fig)).padding / 2,
+)
+    (isfinite(margin) && margin >= 0) ||
+        throw(ArgumentError("margin must be non-negative and finite, got $margin"))
+    for _ in 1:MARGIN_PASSES
+        Makie.update_state_before_display!(fig)
+        width, height = size(fig.scene)
+        left = right = bottom = top = 0.0
+        for drawn in drawn_texts(fig)
+            drawn.axis === nothing || continue
+            left = max(left, margin - drawn.box[1])
+            bottom = max(bottom, margin - drawn.box[2])
+            right = max(right, drawn.box[3] - (width - margin))
+            top = max(top, drawn.box[4] - (height - margin))
+        end
+        # an excess below the tolerance is none
+        left, right, bottom, top = (
+            excess > LAYOUT_TOLERANCE ? excess : 0.0 for
+            excess in (left, right, bottom, top)
+        )
+        max(left, right, bottom, top) > 0 || break
+        mode = fig.layout.alignmode[]
+        mode isa Makie.GridLayoutBase.Outside || throw(
+            ArgumentError(
+                "cannot widen the padding: the layout of the figure does not carry it " *
+                "as Outside padding",
+            ),
+        )
+        padding = mode.padding
+        fig.layout.alignmode = Makie.GridLayoutBase.Outside(
+            padding.left + left,
+            padding.right + right,
+            padding.bottom + bottom,
+            padding.top + top,
+        )
+        # the layout follows a changed padding only after update!
+        Makie.GridLayoutBase.update!(fig.layout)
+        # a row of fixed height cannot give way: the canvas grows, at its width
+        resize_to_layout!(fig)
+        size(fig.scene)[1] == width || resize!(fig, width, size(fig.scene)[2])
+    end
+    return fig
+end

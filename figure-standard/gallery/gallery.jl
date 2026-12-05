@@ -331,6 +331,15 @@ end
 # --- figures ---------------------------------------------------------------------------
 
 """
+    finished(fig::Figure) -> Figure
+
+The last step of every figure of the gallery: the axis labels of panels that share an
+edge are set on one line, and the padding is widened where the ink of a text would come
+within half the padding of the theme of the edge of the canvas.
+"""
+finished(fig::Figure) = fit_margins!(align_labels!(fig))
+
+"""
     draw_time_series(rng, sizes, canvas) -> Figure
 
 Stacked dashboard over 48 h on a canvas of size `canvas`: temperatures of channels A and
@@ -472,7 +481,7 @@ function draw_time_series(rng, sizes, canvas)
         ["Channel A", "Channel B"],
     )
     rowsize!(fig.layout, 4, Auto(180 / 350))
-    return fig
+    return finished(fig)
 end
 
 """
@@ -567,7 +576,7 @@ function draw_scaling(rng, sizes, canvas)
         text = "Unity",
         color = MUTED,
         align = (:right, :bottom),
-        offset = (-0.3 * fs, 0.15 * fs),
+        offset = (-0.3 * fs, 0.35 * fs),
     )
     scatter!(ax_r, h, ratio; color = BLUE, marker = :circle, strokecolor = darker(BLUE))
     xlims!(ax_r, x_low, x_high)
@@ -588,7 +597,7 @@ function draw_scaling(rng, sizes, canvas)
         ["Error", @sprintf("Slope: %.2f ± %.2f", p, σ_p)],
     )
     rowsize!(fig.layout, 3, Auto(180 / 600))
-    return fig
+    return finished(fig)
 end
 
 """
@@ -650,7 +659,7 @@ function draw_spectrum(rng, sizes, canvas)
         text = "Unity",
         color = MUTED,
         align = (:right, :bottom),
-        offset = (-0.3 * fs, 0.15 * fs),
+        offset = (-0.3 * fs, 0.35 * fs),
     )
     for (c, model, d, r) in zip(channels, models, data, residuals)
         lines!(ax, f, d; color = c.color, linewidth = sizes.line)
@@ -702,7 +711,7 @@ function draw_spectrum(rng, sizes, canvas)
     )
     rowsize!(fig.layout, 4, Auto(180 / 600))
     fit_legend!(fig, legend)
-    return fig
+    return finished(fig)
 end
 
 """
@@ -819,7 +828,7 @@ function draw_parameter_plane(rng, sizes, canvas)
     # the plane is square: the axis, in row 2, is as high as it is wide
     width = ax.scene.viewport[].widths[1]
     size_to_panels!(fig, 2 => width)
-    return fig
+    return finished(fig)
 end
 
 """
@@ -906,7 +915,7 @@ function draw_state_chart(rng, sizes, canvas)
         ["State", "Discipline"];
         patchsize = marker_patch(sizes),
     )
-    return fig
+    return finished(fig)
 end
 
 """
@@ -982,7 +991,7 @@ function draw_field(rng, sizes, canvas)
     # equal scales: six units of x by four of y; axis and colour bar are in row 1
     width = ax.scene.viewport[].widths[1]
     size_to_panels!(fig, 1 => width * 4 / 6)
-    return fig
+    return finished(fig)
 end
 
 """
@@ -1039,7 +1048,7 @@ function draw_corner(rng, sizes, canvas)
         halign = :right,
         valign = :top,
     )
-    return fig
+    return finished(fig)
 end
 
 """
@@ -1144,7 +1153,7 @@ function draw_comparison(rng, sizes, canvas)
         ["Measured", "Model"],
     )
     fit_legend!(fig, legend)
-    return fig
+    return finished(fig)
 end
 
 # --- registry --------------------------------------------------------------------------

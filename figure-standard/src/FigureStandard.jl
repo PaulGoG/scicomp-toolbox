@@ -15,7 +15,9 @@ Theme and sizes: [`theme_standard`](@ref), [`standard_sizes`](@ref), [`darker`](
 [`canvas_size`](@ref), [`slide_size`](@ref), [`size_to_panels!`](@ref),
 [`fit_legend!`](@ref), [`print_width`](@ref), [`print_width_band`](@ref),
 [`legible_fontsize`](@ref), [`pt_per_unit`](@ref), [`px_per_unit`](@ref),
-[`save_figure`](@ref) and [`UNITS_PER_MM`](@ref). Tick labels: [`power_label`](@ref),
+[`save_figure`](@ref) and [`UNITS_PER_MM`](@ref). Layout correction and inspection:
+[`align_labels!`](@ref), [`fit_margins!`](@ref), [`layout_findings`](@ref) and
+[`LayoutFinding`](@ref). Tick labels: [`power_label`](@ref),
 [`log_ticks`](@ref), [`axis_multiplier`](@ref), [`multiplier_label`](@ref) and
 [`multiplier_format`](@ref).
 
@@ -44,6 +46,8 @@ using Makie:
     Figure,
     Fixed,
     Legend,
+    Rect2f,
+    Scene,
     Theme,
     resize_to_layout!,
     rich,
@@ -59,6 +63,7 @@ export slide_size, fit_legend!, print_width, print_width_band
 export pt_per_unit, px_per_unit, save_figure, UNITS_PER_MM
 export power_label, log_ticks, axis_multiplier, multiplier_label, multiplier_format
 export darker, PALETTE, MARKERS, FILL_ALPHA
+export align_labels!, fit_margins!, layout_findings, LayoutFinding
 
 "Base font size of the layout in canvas units; lengths scale with `fontsize / 26`."
 const BASE_FONTSIZE = 26
@@ -117,6 +122,7 @@ figure_fontsize(fig::Figure) = Float64(Makie.to_value(fig.scene.theme[:fontsize]
 include("theme.jl")
 include("export.jl")
 include("layout.jl")
+include("inspect.jl")
 include("ticks.jl")
 
 end

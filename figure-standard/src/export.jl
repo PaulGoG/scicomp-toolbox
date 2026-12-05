@@ -176,8 +176,9 @@ and Springer ask for text of 8 to 12 pt at the final size of a figure) and the e
 of tick labels, two thirds of their size, at 5.5 pt or more, the floor of figure-audit.
 Under the theme the band lies about −7 % to +13 % around [`print_width`](@ref). For a
 `Figure` the canvas width is that of its scene, and the sizes are those of its axes,
-colour bars and legends: the smallest tick-label size and the largest label size, or
-those of the theme it was created under where it has none.
+colour bars and legends and of the text drawn inside its axes: the largest of them takes
+the place of `fontsize` and the smallest that of `ticklabelsize`, or the sizes of the
+theme it was created under where it has none.
 
 Throws `ArgumentError` when `canvas_width`, `fontsize` or `ticklabelsize` is not positive
 and finite.
@@ -212,11 +213,14 @@ end
 """
     figure_type_sizes(fig::Figure) -> Tuple{Float64, Float64}
 
-Smallest tick-label size and largest label size of the blocks of `fig`, in canvas units.
-Tick labels are those of every `Axis` whose tick labels are visible, per axis direction,
-and of every `Colorbar`; labels are the axis labels of every `Axis` and the labels of
-every `Legend` and `Colorbar`. Without a tick label the first is `22 / 26` of the font
-size of the theme `fig` was created under, without a label the second is that font size.
+Smallest and largest size of the lettering of `fig`, in canvas units: the smallest of the
+tick labels and of the text drawn inside the axes, and the largest of the labels and of
+that text. Tick labels are those of every `Axis` whose tick labels are visible, per axis
+direction, and of every `Colorbar`; labels are the axis labels of every `Axis` and the
+labels of every `Legend` and `Colorbar`; the text inside the axes is that of
+[`annotation_sizes`](@ref), whose sizes join both lists. Without a tick label or such
+text the first is `22 / 26` of the font size of the theme `fig` was created under,
+without a label or such text the second is that font size.
 """
 function figure_type_sizes(fig::Figure)
     size_of(attribute) = Float64(Makie.to_value(attribute))
@@ -234,6 +238,10 @@ function figure_type_sizes(fig::Figure)
             push!(labels, size_of(block.labelsize))
         end
     end
+    # text drawn inside the axes is a candidate for the smallest and the largest lettering
+    annotations = annotation_sizes(fig)
+    append!(ticklabels, annotations)
+    append!(labels, annotations)
     ticklabel =
         isempty(ticklabels) ? TICKLABEL_SCALE * figure_fontsize(fig) : minimum(ticklabels)
     base = isempty(labels) ? figure_fontsize(fig) : maximum(labels)
@@ -355,18 +363,22 @@ function set_png_width!(path::AbstractString, width_mm::Real)
     return nothing
 end
 
+"Messages of layout findings that the warning of [`save_figure`](@ref) quotes at most."
+const LAYOUT_MESSAGES_SHOWN = 5
+
 """
     save_figure(path::AbstractString, fig::Figure; width_mm::Real = print_width(fig),
-                dpi::Real = 300, backup::Bool = true) -> String
+                dpi::Real = 300, backup::Bool = true, check::Bool = true) -> String
 
 Export `fig` to `path` so that it is `width_mm` millimetres wide in print, by default
 the width its canvas is composed for, [`print_width`](@ref)`(fig)`, and return `path`.
-A width outside [`print_width_band`](@ref)`(fig)`, the range in which the base text prints
-at 12 pt or less, the tick labels at 8 pt or more (IOP Publishing and Springer ask for
-text of 8 to 12 pt at the final size of a figure) and the exponents of tick labels, two
-thirds of their size, at 5.5 pt or more, the floor of figure-audit, draws a warning that
-states the printed sizes of the base text and the tick labels, and the export goes ahead.
-The sizes are those of the axes, colour bars and legends of `fig`. The
+A width outside [`print_width_band`](@ref)`(fig)`, the range in which the largest
+lettering prints at 12 pt or less, the smallest at 8 pt or more (IOP Publishing and
+Springer ask for text of 8 to 12 pt at the final size of a figure) and its exponents, two
+thirds of its size, at 5.5 pt or more, the floor of figure-audit, draws a warning that
+states the printed sizes of the largest and the smallest lettering, and the export goes
+ahead. The sizes are those of the axes, colour bars and legends of `fig` and of the text
+drawn inside its axes; the smallest of them takes the place of the tick labels. The
 format follows the extension: `.pdf`, `.svg` and `.eps` are written at
 [`pt_per_unit`](@ref)`(fig, width_mm)`, `.png` at
 [`px_per_unit`](@ref)`(fig, width_mm; dpi)`, which carries at least four pixels per unit,
@@ -381,6 +393,13 @@ failed export leaves the target untouched and no partial file behind. With
 `name.ext` becomes `name_#1.ext`, earlier backups move up by one, and the newest backup
 is always number one. A target whose own name ends in `_#k` is treated like any other
 name. With `backup = false` an existing file is replaced.
+
+With `check = true` the layout of `fig` is checked before anything is written, and the
+defects that [`layout_findings`](@ref)`(fig)` finds, strings beyond the canvas or cut by
+the frame of their axis, markers cut by the frame, strings on strings and annotations or
+a legend on the data, draw one warning that counts them and quotes the first five
+messages; the export goes ahead. `layout_findings(fig)` gives the full list, and
+`check = false` leaves the check out.
 
 Throws `ArgumentError`, before anything is written, for an extension other than the four
 above or none, when `width_mm` or `dpi` is not positive and finite, when `path` exists
@@ -401,6 +420,7 @@ function save_figure(
     width_mm::Real = print_width(fig),
     dpi::Real = 300,
     backup::Bool = true,
+    check::Bool = true,
 )
     ext = lowercase(last(splitext(path)))
     ext in EXPORT_FORMATS || throw(
@@ -425,21 +445,34 @@ function save_figure(
     # a directory in the way would be moved aside, or removed with all it holds
     (ispath(target) && !isfile(target)) &&
         throw(ArgumentError("cannot export to $path: it exists and is not a file"))
+    if check
+        findings = layout_findings(fig)
+        if !isempty(findings)
+            n = length(findings)
+            quoted = join(
+                (finding.message for finding in first(findings, LAYOUT_MESSAGES_SHOWN)),
+                "; ",
+            )
+            more =
+                n > LAYOUT_MESSAGES_SHOWN ? " (and $(n - LAYOUT_MESSAGES_SHOWN) more)" : ""
+            @warn "$(basename(path)): $n layout finding$(n == 1 ? "" : "s"): $quoted$more"
+        end
+    end
     narrowest, widest = print_width_band(fig)
     if !(narrowest <= width_mm <= widest)
-        ticklabel, base = figure_type_sizes(fig)
+        smallest, largest = figure_type_sizes(fig)
         scale = pt_per_unit(fig, width_mm)
         # @sprintf takes a single literal; the backslashes continue it across lines
         @warn @sprintf(
-            "%s: at %.2f mm the canvas of %d units prints its base text at %.2f pt and \
-             its tick labels at %.2f pt; between %.2f and %.2f mm the base text stays at \
-             %g pt or less, the tick labels at %g pt or more and their exponents at %g pt \
+            "%s: at %.2f mm the canvas of %d units prints its largest lettering at %.2f \
+             pt and its smallest at %.2f pt; between %.2f and %.2f mm the largest stays \
+             at %g pt or less, the smallest at %g pt or more and its exponents at %g pt \
              or more",
             basename(path),
             width_mm,
             size(fig.scene)[1],
-            base * scale,
-            ticklabel * scale,
+            largest * scale,
+            smallest * scale,
             narrowest,
             widest,
             LABEL_MAX_PT,

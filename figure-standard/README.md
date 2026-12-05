@@ -32,7 +32,8 @@ figure-standard/
 │   ├── FigureStandard.jl        # module, exports, shared constants
 │   ├── theme.jl                 # sizes, theme, palette, markers, darker
 │   ├── export.jl                # canvas, printed width, export scale, save_figure
-│   ├── layout.jl                # canvas that follows its panels, legend fitted to the canvas
+│   ├── layout.jl                # canvas that follows its panels, legend, labels and margins fitted
+│   ├── inspect.jl               # ink of the text, layout findings
 │   └── ticks.jl                 # power-of-ten labels, logarithmic ticks, axis multiplier
 └── test/
     ├── Project.toml             # CairoMakie, MathTeXEngine, Poppler_jll, the gallery's packages, Aqua, ExplicitImports, JET
@@ -170,9 +171,12 @@ more, the floor [`figure-audit`](../figure-audit/) holds sub- and superscripts t
 exponents set the narrow end, where the tick labels are at 8.3 pt: 120 to 147 mm for the
 canvas of 900 units, 160 to 195 mm for 1200 and 80 to 98 mm for 600, which is the room
 for adjusting the width in the manuscript. For a figure the sizes are read from its axes,
-colour bars and legends, so the band is right for a figure drawn outside the theme as
-well. Stricter rules narrow it further: APS asks for numerals at least 2 mm high, which
-Computer Modern reaches at 8.8 pt (127 mm on 900 units), and Elsevier for sub- and
+colour bars and legends and from the text drawn inside its axes, the largest of them in
+place of the base text and the smallest in place of the tick labels, so the band is right
+for a figure drawn outside the theme as well. Annotations at the 21 units of the theme
+move the narrow end to 126 mm on 900 units, 168 mm on 1200 and 84 mm on 600. Stricter
+rules narrow it further: APS asks for numerals at least 2 mm high, which Computer Modern
+reaches at 8.8 pt (127 mm on 900 units), and Elsevier for sub- and
 superscripts of 6 pt (131 mm).
 
 A panel whose shape is prescribed, such as a plane with equal scales on both axes, does
@@ -205,13 +209,12 @@ Makie exports a vector figure at 0.75 pt per canvas unit, which makes a 900-unit
 238 mm wide. `save_figure(path, fig)` exports at the width the canvas is composed for, so
 that the file enters LaTeX at its natural size, and `width_mm` gives another width. A
 width outside the band is exported all the same, with a warning that states what the
-type comes to:
+largest and the smallest lettering come to, the annotations inside the axes counted:
 
 ```
-Warning: spectrum.pdf: at 165.00 mm the canvas of 900 units prints its base text at
-13.51 pt and its tick labels at 11.43 pt; between 120.27 and 146.54 mm the base text
-stays at 12 pt or less, the tick labels at 8 pt or more and their exponents at 5.5 pt or
-more
+Warning: spectrum.pdf: at 165.00 mm the canvas of 900 units prints its largest lettering
+at 13.51 pt and its smallest at 10.91 pt; between 125.99 and 146.54 mm the largest stays
+at 12 pt or less, the smallest at 8 pt or more and its exponents at 5.5 pt or more
 ```
 
 | Canvas width | Printed width | pt per unit | Base text | Tick labels | Annotations | Exponents |
@@ -262,7 +265,7 @@ annotations print at `min_font_pt`, never less than 26, 32.0 for a 900-unit canv
 ticks, gaps and padding grow by the same factor (1.23 at 86 mm) on the same canvas; a
 figure drawn for it needs its own check for collisions, and `column = true` is the
 simpler way to a column. `save_figure` warns for such a figure: its tick labels print at
-7.3 pt, below the 8 pt of the band.
+7.3 pt and its annotations at 7.0 pt, below the 8 pt of the band.
 
 ```julia
 fontsize = legible_fontsize(86)
@@ -292,6 +295,81 @@ is refused. The figure is written to a temporary file first, and a failed export
 the target untouched and no partial file behind. Within a DrWatson pipeline,
 `safesave(plotsdir("name.pdf"), fig; pt_per_unit = pt_per_unit(fig, print_width(fig)))`
 does the same with DrWatson's own bookkeeping.
+
+## Layout checks
+
+Three functions finish a figure once its plots, legend and panel heights are in place.
+`align_labels!(fig)` gives axes whose frames share the edge on which their axis stands
+the tick-label space of the widest among them, so that the axis labels of stacked panels
+stand on one line whatever the width of their tick labels; vertical colour bars that
+share their left edge, and horizontal ones that share their bottom edge, are treated
+alike. An axis whose tick labels or axis label are hidden on that side is left out. The
+space it sets no longer follows the ticks, so the function is called once limits and
+ticks are final. `fit_margins!(fig)` widens the padding of the figure on each side by as
+much as the ink of a string outside the axes, a tick label, an axis label, a legend entry
+or a label, comes closer to the edge of the canvas than `margin`. The default is half the
+padding of the theme, 5 units at the base size, which the standard layout always leaves,
+so a figure of the standard is not changed; a long last tick label of the x-axis or a
+rotated one is given room. A canvas whose rows have fixed heights, after
+`size_to_panels!`, grows in height by what is added above and below and keeps its width.
+Padding is never reduced.
+
+`layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
+`LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the
+axis (counted from 1 among the axes of the figure) and the `box` of the place in canvas
+units:
+
+| Kind | Finding |
+| :--- | :--- |
+| `:canvas` | the ink of a string outside the axes reaches beyond the canvas |
+| `:frame` | the ink of a string drawn inside an axis reaches beyond its frame, where it is cut |
+| `:marker` | markers whose centres lie inside the frame are cut by it |
+| `:text` | the ink of two strings overlaps; strings inside two axes apart are not compared |
+| `:data` | a string inside an axis, or a legend whose centre lies inside the frame, is on a line or on markers of that axis or of a twin over the same frame |
+
+`clearance` is the distance in canvas units asked between two ink boxes and between ink
+and a line or a marker; at 0 only an overlap counts. `save_figure` runs the check before
+it writes and reports what is left in one warning that quotes the first five messages;
+`check = false` leaves it out. In a figure the calls come in this order:
+
+```julia
+using CairoMakie, FigureStandard
+
+fig = with_theme(theme_standard()) do
+    fig = Figure(size = canvas_size(; strips = 1))
+    t = range(0, 10; length = 200)
+    signal, model = sin.(t), 0.98 .* sin.(t)
+    ax = Axis(fig[2, 1]; ylabel = "Amplitude")
+    strip = Axis(fig[3, 1]; xlabel = "Time t [s]", ylabel = "Residual")
+    hidexdecorations!(ax; grid = false, ticks = false)
+    linkxaxes!(ax, strip)
+    lines!(ax, t, signal; label = "Data")
+    lines!(ax, t, model; linestyle = :dash, label = "Fit")
+    lines!(strip, t, signal .- model)
+    legend = Legend(fig[1, 1], ax)
+    fit_legend!(fig, legend)
+    size_to_panels!(fig, 2 => 420, 3 => 150)
+    align_labels!(fig)   # "Amplitude" and "Residual" on one line
+    fit_margins!(fig)
+    fig
+end
+layout_findings(fig; clearance = 4)  # the full list, with 4 units asked between ink and data
+save_figure("signal.pdf", fig)       # warns about what is left
+```
+
+The check measures each string by the box of its ink, which is exact to about a canvas
+unit for upright text and text turned by a quarter, and larger than the ink for oblique
+text such as tick labels rotated by 45°, so that two such labels can be reported where
+their letters do not touch. Data are the lines and line segments of positive width,
+widened by half their width, and the markers of scatter plots, by their outline and half
+their stroke. Filled areas, heat maps, images, the grid and text sized in data units are
+not looked at: an annotation over a band or a heat map is not reported, and neither is
+text placed in data space. Of an annotation that leaves its frame only the part inside
+it is compared with the rest, and several lines under one annotation are one finding.
+The functions read parts of Makie that are not public API
+(glyph collections and their boxes, the projection of a scene, the padding of the
+layout); the version of Makie is bounded in `[compat]`, and the tests pin what they rely
+on.
 
 ## Tick labels
 
@@ -416,9 +494,14 @@ their headers (SVG, EPS, PNG). The suite also checks that the layout of a figure
 same at three font sizes, and that it is not when only the named lengths are scaled.
 The canvases and the band of printed widths are checked against hand arithmetic, the
 warning of `save_figure` against its wording, and `fit_legend!` on canvases on which a
-legend does and does not fit. The gallery is part of the suite: its configuration and
-command line, every figure drawn at the standard layout with its legend inside the
-canvas, the spectrum redrawn on the column canvas, the equal scales of the two fitted
+legend does and does not fit. The ink boxes of strings, upright, turned and offset, are
+compared with the pixels CairoMakie draws; the layout findings are provoked one kind at
+a time on figures whose defect is known by construction, the clearance against a gap
+worked out by hand; `align_labels!` and `fit_margins!` are judged by where the ink of the
+labels then lies. The gallery is part of the suite: its configuration and command line,
+every figure drawn at the standard layout with its legend inside the canvas, without a
+layout finding and with the labels of stacked panels on one line, the spectrum redrawn on
+the column canvas, the equal scales of the two fitted
 figures, an export of every figure whose page width and fonts are read back, and the
 images of the gallery page against their record. Static QA runs with Aqua and
 ExplicitImports, and with JET from Julia 1.13 on.
