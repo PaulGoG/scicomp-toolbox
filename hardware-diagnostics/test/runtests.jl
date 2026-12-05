@@ -67,6 +67,38 @@ function capture_stdout(f)
     end
 end
 
+"""
+Backend of the tests: the arrays of the host, the engines of the host, and a tiled kernel
+whose first entry is wrong. It reaches `run_diagnostics` through the probe of a backend
+whose package the suite never loads; the probe answers `nothing`, as the fallback does,
+unless a test switches it on.
+"""
+struct FaultyBackend <: KernelAbstractions.Backend end
+const FAULTY_DEVICE_ON = Ref(false)
+HD.to_device(x::AbstractArray, ::FaultyBackend) = Array(x)
+HD.dual_gemm_blas!(::FaultyBackend, D, A, B, C) = HD.dual_gemm_blas!(CPU(), D, A, B, C)
+function HD.evaluate_engine!(engine::Symbol, ::FaultyBackend, D, A, B, C)
+    HD.evaluate_engine!(engine, CPU(), D, A, B, C)
+    engine === :ka_tiled && (D[1, 1] += one(eltype(D)))
+    return D
+end
+faulty_device() = AcceleratorDevice(
+    :metal,
+    "Host-backed mock",
+    "CPU with a wrong tiled kernel",
+    "none",
+    0,
+    0,
+    0,
+    2^40,
+    2^40,
+    FaultyBackend(),
+    Dict{String, String}(),
+)
+if Base.get_extension(HD, :HardwareDiagnosticsMetalExt) === nothing
+    HD.probe_accelerator(::Val{:metal}) = FAULTY_DEVICE_ON[] ? faulty_device() : nothing
+end
+
 @testset "HardwareDiagnostics" begin
     @testset "Static QA" begin
         Aqua.test_all(HardwareDiagnostics)
@@ -1133,6 +1165,68 @@ end
             )
             @test isempty(readdir(dir))
         end
+    end
+
+    @testset "A failed verification ends the run and stays on record (N = 32)" begin
+        # the tiled kernel of the mock device returns D[1, 1] + 1: the run must stop
+        # after the verification, with the outcome in the sidecar and no dataset
+        @test Base.get_extension(HD, :HardwareDiagnosticsMetalExt) === nothing
+        mktempdir() do dir
+            raw = base_config_dict()
+            raw["output"]["output_directory"] = dir
+            raw["benchmark"]["target_types"] = ["Float32"]
+            raw["hardware"]["run_cpu"] = false
+            raw["hardware"]["gpu_backend"] = "metal"
+            config = validate_config(raw)
+            FAULTY_DEVICE_ON[] = true
+            failure, console = try
+                capture_stdout() do
+                    try
+                        run_diagnostics(config; base_dir = TOOL_DIR, loaded_backends = [:metal])
+                        nothing
+                    catch err
+                        err
+                    end
+                end
+            finally
+                FAULTY_DEVICE_ON[] = false
+            end
+            @test failure isa ErrorException
+            @test startswith(
+                failure.msg,
+                "cross-engine verification failed for Float32 with ka_tiled on FaultyBackend: deviation ",
+            )
+            @test occursin("FAILED", console)
+            @test !occursin("Completed in", console)
+            files = readdir(dir)
+            # no measured point: the dataset is not left behind; log, sidecar and manifest are
+            @test count(endswith(".csv"), files) == 0
+            @test count(endswith(".log"), files) == 1
+            sidecars =
+                filter(f -> endswith(f, ".toml") && !endswith(f, "_Manifest.toml"), files)
+            @test length(sidecars) == 1
+            @test count(endswith("_Manifest.toml"), files) == 1
+            @test !any(endswith(".tmp"), files)
+            metadata = TOML.parsefile(joinpath(dir, only(sidecars)))
+            verification = metadata["verification"]
+            # the naive kernel passed, the tiled one failed, and the check stopped there
+            @test [
+                (v["backend"], v["type"], v["engine"], v["status"]) for v in verification
+            ] == [
+                ("FaultyBackend", "Float32", "ka", "passed"),
+                ("FaultyBackend", "Float32", "ka_tiled", "failed"),
+            ]
+            @test verification[1]["bound_ratio"] <= 1
+            # an error of 1 in an entry whose rounding-error bound is of the order of
+            # 16 units in the last place of single precision
+            @test verification[2]["bound_ratio"] > 1.0e3
+            @test metadata["accelerators"][1]["device_name"] ==
+                  "CPU with a wrong tiled kernel"
+            log_text = read(joinpath(dir, only(filter(endswith(".log"), files))), String)
+            @test occursin("FAILED", log_text)
+        end
+        # the probe is back to the fallback's answer
+        @test isempty(discover_accelerators(:metal))
     end
 
     @testset "Bounds, operand shapes, budgets and operation counts" begin
