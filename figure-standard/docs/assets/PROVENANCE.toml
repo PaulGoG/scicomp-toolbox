@@ -17,9 +17,9 @@ sha256 = "4761e37d6e5dca96fe00c51f2bb0e76126f10c87736c274961afbd67b8c12450"
 width_px = 1200
 
 [assets."field.png"]
-bytes = 122383
-height_px = 729
-sha256 = "aab5b72e420466a09b582b15bbc66ff7d8ff1e48ac78851908cb996dd526d3c5"
+bytes = 122426
+height_px = 733
+sha256 = "45a2e3a4f6e937cfcbd0dd62894f11f969c89f186e4ef018e71aaa332db2cf26"
 width_px = 1200
 
 [assets."parameter-plane.png"]
@@ -29,15 +29,15 @@ sha256 = "d4cf2926cfc5d9e8ba63fdf41db1e13a838592910b3df12856a907258fd6e763"
 width_px = 1200
 
 [assets."scaling.png"]
-bytes = 132284
+bytes = 132434
 height_px = 1040
-sha256 = "f3c501310aa2a766dc2e6f044fe0b95b0b93f17916861959344d88ccca575275"
+sha256 = "e91c807d7f4d0189c2317001cc03133b14b6e982ecfcf0425ff97c839701dc7f"
 width_px = 1200
 
 [assets."spectrum.png"]
-bytes = 259320
+bytes = 259305
 height_px = 1040
-sha256 = "1b8c2210e0a10c424230454d72c8262cfef6cafdec1e5f1b7503a84b9704d427"
+sha256 = "5702e98ff5db1412b2c921c74eebed5541c4d3961ad89008608cffda989a6f74"
 width_px = 1200
 
 [assets."state-chart.png"]
@@ -47,17 +47,17 @@ sha256 = "2d15dd700516677d8c7973cc4f26ba94b89c506dc7e5d13b6b8c4716f08926d2"
 width_px = 1600
 
 [assets."time-series.png"]
-bytes = 477929
+bytes = 478033
 height_px = 1507
-sha256 = "ebca09214fbf5b690b360292841518f5d05d24606eea8225dbbe1d73af86e002"
+sha256 = "e4ffe86a2c81a339a06c2ad1cc6185419294708a77bc23f84a7a915119a50466"
 width_px = 1600
 [render]
-commit = "06769441e18bb0a5002f51874097a288bfc3def9"
+commit = "6c0b13f47f040ffb771502210418681e0a79e7b8"
 dirty = false
 julia = "1.13.4"
 px_per_unit = 1.3333333333333333
 seed = 20261127
-sources_sha256 = "abe3633b3d68820f3f475e56cf1a9def91f7ed84e7517e4fc28ca64cf465683b"
+sources_sha256 = "9cadb3e115ca528ab339cad28a61434e14b951451610ae2a66f0316e2ece9a67"
 
     [render.packages]
     AbstractFFTs = "1.5.0"
@@ -125,7 +125,7 @@ sources_sha256 = "abe3633b3d68820f3f475e56cf1a9def91f7ed84e7517e4fc28ca64cf46568
     FastInterpolations = "0.4.20"
     FastInterpolationsChainRulesCoreExt = "0.4.20"
     FastInterpolationsColorVectorSpaceExt = "0.4.20"
-    FigureStandard = "0.2.0"
+    FigureStandard = "0.3.0"
     FileIO = "1.20.0"
     FilePaths = "0.9.0"
     FilePathsBase = "0.9.24"
