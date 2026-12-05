@@ -83,13 +83,19 @@ safety_factor`, one row per series; fine, medium and coarse grid in that order, 
 relative errors and indices as fractions. `asymptotic_ratio` is GCI₃₂ / (r₂₁ᵖ GCI₂₁),
 equal to |φ₁/φ₂| for a monotone series ([`GridConvergence`](@ref)); `safety_factor` is
 the factor F_s of the two indices, the value passed to [`grid_convergence`](@ref) for
-the run.
+the run, and throws an `ArgumentError` before anything is written when it is a `Bool`,
+not finite or below 1.
 """
 function write_grid_csv(
     path::AbstractString,
     grids::Vector{Pair{String, GridConvergence}};
     safety_factor::Real,
 )
+    (safety_factor isa Bool || !isfinite(safety_factor) || safety_factor < 1) && throw(
+        ArgumentError(
+            "safety_factor must be a finite number of at least 1, got $(safety_factor)",
+        ),
+    )
     header = join(
         (
             "series",
@@ -154,21 +160,24 @@ Paths of the two CSV files of a run, named as a pair:
 `convergence_<stem>_<stamp><suffix>.csv` for the levels and
 `convergence_<stem>_<stamp><suffix>_three-grid.csv` for the three-grid results, with
 `<suffix>` empty for k = 0 and `#k` otherwise, where k ≥ 0 is the smallest integer for
-which neither path exists. Both files therefore carry the same suffix whichever of them
-is written.
+which neither path is taken. Both files therefore carry the same suffix whichever of them
+is written. A path is taken when anything exists there, a dangling symbolic link
+included, so that no link is written through. Two runs started within the same second on
+the same input can still choose the same pair.
 """
 function paired_paths(
     directory::AbstractString,
     stem::AbstractString,
     stamp::AbstractString,
 )
+    taken(path) = ispath(path) || islink(path)
     k = 0
     while true
         suffix = k == 0 ? "" : "#$(k)"
         base = "convergence_$(stem)_$(stamp)$(suffix)"
         levels_path = joinpath(directory, "$(base).csv")
         grid_path = joinpath(directory, "$(base)_three-grid.csv")
-        (ispath(levels_path) || ispath(grid_path)) || return levels_path, grid_path
+        (taken(levels_path) || taken(grid_path)) || return levels_path, grid_path
         k += 1
     end
 end
@@ -240,11 +249,12 @@ end
     main(args::Vector{String} = ARGS; io::IO = stdout) -> Union{NamedTuple, Nothing}
 
 Parse the command line (see `--help`), fit the order of every series of the input CSV,
-print the tables to `io`, write the CSV of the levels and the figure. With `--quantity`
-the three finest levels of each series go through [`grid_convergence`](@ref), whose
-report is printed; the results of the three-grid procedure of every series, oscillatory
-ones included, go to `convergence_<stem>_<timestamp>_three-grid.csv` beside the levels
-CSV, and the levels are tabulated by [`extrapolated_estimate`](@ref): the errors are the
+print the tables to `io`, write the CSV of the levels, `convergence_<stem>_<stamp>#k.csv`,
+and the figure. With `--quantity` the three finest levels of each series go through
+[`grid_convergence`](@ref), whose report is printed; the results of the three-grid
+procedure of every series, oscillatory ones included, go to
+`convergence_<stem>_<stamp>#k_three-grid.csv` beside the levels CSV, with the same
+suffix `#k` ([`paired_paths`](@ref)), and the levels are tabulated by [`extrapolated_estimate`](@ref): the errors are the
 distances |q - q_ext| from the extrapolated value and the order is that of the three-grid
 procedure, without a fit. A series that converges in an oscillatory manner gets the
 three-grid report and its row of the three-grid CSV only.

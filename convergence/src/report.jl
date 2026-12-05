@@ -60,8 +60,9 @@ and extrapolated relative errors, the grid convergence indices of the fine and m
 grids in percent and the ratio GCI₃₂ / (r₂₁ᵖ GCI₂₁). For a monotone series a note
 follows that this ratio equals |φ₁/φ₂| by construction, since three levels fix the
 order, the constant and the limit and leave no test of the asymptotic range; an
-oscillatory series gets instead a final line stating that the extrapolation formulas
-assume a monotone error.
+oscillatory series gets instead a final note that the extrapolated value and the indices
+assume a monotone error and that the ratio is no test of the asymptotic range there
+either.
 
 Returns `nothing`.
 """
@@ -151,7 +152,8 @@ function convergence_table(
     )
     grid.oscillatory && println(
         io,
-        "  oscillatory convergence: the extrapolated value and the indices assume a monotone error",
+        "  oscillatory convergence: the extrapolated value and the indices assume a monotone error;\n",
+        "   the ratio above is no test of the asymptotic range either",
     )
     return nothing
 end

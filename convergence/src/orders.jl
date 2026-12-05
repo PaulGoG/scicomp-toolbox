@@ -52,6 +52,12 @@ for a monotone series equals |φ₁/φ₂| identically, since p is the order obs
 same grids: it measures how close the two finest values are and is no test of the
 asymptotic range, and `oscillatory`, set when the differences between successive grids
 change sign.
+
+For an oscillatory series (s = -1) `asymptotic_ratio` equals
+|φ₁/φ₂| tanh((p/2) ln r₂₁) / tanh((p/2) ln r₃₂), which is |φ₁/φ₂| again at a constant
+refinement ratio; three levels fix the three unknowns of φ_ext + C (-1)ᵏ hₖᵖ as well, so
+it is no test there either, and its departure from |φ₁/φ₂| at unequal ratios comes from
+the formulas of the indices, which keep rᵖ - 1 where the order equation has rᵖ + 1.
 """
 struct GridConvergence
     h::NTuple{3, Float64}
@@ -328,14 +334,19 @@ asymptotic range. `e_ext` is `Inf` when φ_ext vanishes.
 
 Under oscillatory convergence φ_ext, e_ext and the indices are those of the published
 formulas, which assume a monotone error; an alternating error would place the limit
-between φ₁ and φ₂.
+between φ₁ and φ₂. The asymptotic ratio then equals
+|φ₁/φ₂| tanh((p/2) ln r₂₁) / tanh((p/2) ln r₃₂), which is |φ₁/φ₂| again at a constant
+refinement ratio; three levels fix the three unknowns of φ_ext + C (-1)ᵏ hₖᵖ as well, so
+it is no test there either, and its departure from |φ₁/φ₂| at unequal ratios comes from
+the formulas of the indices, which keep rᵖ - 1 where the order equation has rᵖ + 1.
 
 References: I. B. Celik, U. Ghia, P. J. Roache, C. J. Freitas, H. Coleman and
 P. E. Raad, J. Fluids Eng. 130(7), 078001 (2008), doi:10.1115/1.2960953;
 P. J. Roache, J. Fluids Eng. 116(3), 405–413 (1994), doi:10.1115/1.2910291.
 
 Returns a [`GridConvergence`](@ref). Throws `ArgumentError` unless exactly three levels
-with distinct, positive, finite h and finite values are given; for F_s < 1; when the
+with distinct, positive, finite h and finite values are given; for an F_s that is not
+finite or below 1; when the
 quantity does not change between two grids; when φ₁ or φ₂ vanishes; when no positive
 order exists or the order is beyond 1024 ([`observed_order`](@ref)); when r₂₁ᵖ or r₃₂ᵖ
 overflows; and when the differences are so close to round-off that their rounding error
@@ -356,8 +367,9 @@ function grid_convergence(
             "the three-grid procedure takes exactly three levels, got $(length(h)) step sizes and $(length(values)) values",
         ),
     )
-    safety_factor >= 1 ||
-        throw(ArgumentError("the safety factor must be >= 1, got $safety_factor"))
+    (isfinite(safety_factor) && safety_factor >= 1) || throw(
+        ArgumentError("the safety factor must be finite and >= 1, got $safety_factor"),
+    )
     all(hk -> isfinite(hk) && hk > 0, h) ||
         throw(ArgumentError("the step sizes h must be positive and finite"))
     allunique(h) || throw(ArgumentError("the step sizes h must be distinct"))

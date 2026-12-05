@@ -42,11 +42,12 @@ julia convergence/convergence.jl errors.csv --no-csv                # without th
 
 Every column besides `h` is a series. The report gives, per series, the table of levels
 with their pairwise orders and the fitted order with its interval. The CSV file
-`convergence_<stem>_<timestamp>.csv` goes to `data/` and the figure
-`convergence_<stem>.<format>` to `plots/`, or both to `--out-dir`; existing files are
-never overwritten (`#1`, `#2`, ... suffixes). With `--quantity` a second CSV file
-`convergence_<stem>_<timestamp>_three-grid.csv` holds the results of the three-grid
-procedure. `--no-csv` suppresses the CSV files and `--no-figure` the figure.
+`convergence_<stem>_<stamp>#k.csv`, with `<stamp>` the time of the run, goes to `data/`
+and the figure `convergence_<stem>.<format>` to `plots/`, or both to `--out-dir`;
+existing files are never overwritten (`#1`, `#2`, ... suffixes, none while the name is
+free). With `--quantity` a second CSV file `convergence_<stem>_<stamp>#k_three-grid.csv`,
+with the same `#k`, holds the results of the three-grid procedure. `--no-csv` suppresses
+the CSV files and `--no-figure` the figure.
 
 With `--quantity` the columns hold values of a quantity of interest instead of errors.
 The three finest levels of each series go through the three-grid procedure, whose report
@@ -117,10 +118,17 @@ assume a monotone error.
 The report also gives the ratio GCI32 / (r21^p GCI21). For a monotone series it equals
 |φ₁/φ₂| identically, because p is the order observed on the same three grids: three
 levels determine the three unknowns φ_ext, C and p of φ(h) = φ_ext + C h^p exactly and
-leave nothing over to test that model. The ratio therefore approaches 1 for every
-convergent sequence and does not show whether the grids lie in the asymptotic range:
-q = 1 + 0.01 h + 0.5 h⁴ at h = 0.1, 0.2, 0.4 gives p = 3 where the asymptotic order is 1,
-an extrapolated value of 1.0008 where the limit is 1, and a ratio of 0.99825. What does
+leave nothing over to test that model. For a sequence that converges to a limit other
+than zero the ratio therefore approaches 1 whatever the range, and for a limit of zero it
+approaches r21^(−p) (φ = h² at h = 0.1, 0.2, 0.4 gives 0.25); in neither case does it
+show whether the grids lie in the asymptotic range: q = 1 + 0.01 h + 0.5 h⁴ at
+h = 0.1, 0.2, 0.4 gives p = 3 where the asymptotic order is 1, an extrapolated value of
+1.0008 where the limit is 1, and a ratio of 0.99825. For an oscillatory series (s = −1)
+the ratio equals |φ₁/φ₂| · tanh((p/2) ln r21) / tanh((p/2) ln r32), which is |φ₁/φ₂|
+again at a constant refinement ratio; three levels fix the three unknowns of
+φ_ext + C (−1)^k h_k^p as well, so it is no test there either, and its departure from
+|φ₁/φ₂| at unequal ratios comes from the formulas of the indices, which keep r^p − 1
+where the order equation has r^p + 1. What does
 show the asymptotic range is the agreement of the observed order with the formal order
 of the scheme, and a fourth level: the pairwise orders (error mode) or the three-grid
 orders of successive triplets drift while the sequence is not yet in it.
@@ -130,7 +138,14 @@ The procedure follows Celik, Ghia, Roache, Freitas, Coleman and Raad, J. Fluids 
 report the order, the extrapolated value, the two relative errors and the fine-grid
 index. The grid convergence index is due to Roache, J. Fluids Eng. 116(3), 405–413
 (1994), doi:[10.1115/1.2910291](https://doi.org/10.1115/1.2910291), and the index of the
-medium grid and the ratio above follow that paper.
+medium grid and the ratio above follow that paper. With the formal order p_f of the
+scheme, or an order observed on other grids, in place of the order observed on these
+three, the ratio is the check of the asymptotic range that Roache describes: for a
+monotone series it then equals |φ₁/φ₂| · |ε32/ε21| (r21^p_f − 1) / (r21^p_f (r32^p_f − 1)),
+which is |φ₁/φ₂| r^(p − p_f) at a constant ratio r, and so differs from |φ₁/φ₂| exactly
+when the observed order differs from the formal one. The tool evaluates the ratio with
+the observed order only; the comparison of the observed with the formal order carries
+the same information.
 
 **Richardson extrapolation.** Two solutions of a scheme of order p on grids with
 refinement ratio r = h_coarse / h_fine combine into (r^p f_fine − f_coarse) / (r^p − 1),

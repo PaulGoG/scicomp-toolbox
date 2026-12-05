@@ -370,6 +370,49 @@ end
         vanishing = grid_convergence(h, h .^ 2)
         @test vanishing.extrapolated == 0 && isinf(vanishing.extrapolated_relative_error)
         @test vanishing.order ≈ 2.0
+        # the ratio of the indices, by hand. A limit of zero: q = h² at r = 2 gives
+        # |q1/q2| = 1/4 = r^(−p), not 1
+        zero_limit = grid_convergence([0.1, 0.2, 0.4], [0.01, 0.04, 0.16])
+        @test zero_limit.asymptotic_ratio ≈ 0.25 rtol = 1e-12
+        # oscillatory series at unequal ratios: with r^p + 1 in the order equation and
+        # r^p − 1 in the indices the ratio is |q1/q2| tanh(p ln r21 / 2) / tanh(p ln r32 / 2);
+        # the data are those of Celik et al. (2008), Table 1, third column
+        # (doi:10.1115/1.2960953): N = 18000, 4500, 980 cells in two dimensions
+        h_celik = [18000, 4500, 980] .^ -0.5
+        q_celik = [6.0042, 5.9624, 6.0909]
+        celik = grid_convergence(h_celik, q_celik)
+        @test celik.oscillatory
+        r21, r32 = h_celik[2] / h_celik[1], h_celik[3] / h_celik[2]
+        @test celik.asymptotic_ratio ≈
+              abs(q_celik[1] / q_celik[2]) * tanh(celik.order / 2 * log(r21)) /
+              tanh(celik.order / 2 * log(r32)) rtol = 1e-10
+        @test !isapprox(celik.asymptotic_ratio, abs(q_celik[1] / q_celik[2]); rtol = 1e-2)
+        # at a constant ratio it is |q1/q2| again: r = 2, q = 1.0, 0.9, 1.3 gives 10/9
+        @test grid_convergence([0.1, 0.2, 0.4], [1.0, 0.9, 1.3]).asymptotic_ratio ≈ 10 / 9 rtol =
+            1e-12
+        # with the formal order in place of the observed one the ratio is a test: for
+        # q = 1 + 0.01 h + 0.5 h⁴ at r = 2 the observed order is 3, and the indices
+        # recomputed with p_f = 1 give |q1/q2| 2^(3 − 1)
+        q_mixed = [1 + 0.01 * hk + 0.5 * hk^4 for hk in (0.1, 0.2, 0.4)]
+        mixed = grid_convergence([0.1, 0.2, 0.4], q_mixed)
+        @test mixed.order ≈ 3 atol = 1e-9
+        gci(e, r, p) = 1.25 * e / (r^p - 1)
+        e21 = abs((q_mixed[1] - q_mixed[2]) / q_mixed[1])
+        e32 = abs((q_mixed[2] - q_mixed[3]) / q_mixed[2])
+        @test gci(e32, 2, 1) / (2^1 * gci(e21, 2, 1)) ≈
+              abs(q_mixed[1] / q_mixed[2]) * 2^(mixed.order - 1) rtol = 1e-9
+        @test gci(e32, 2, 1) / (2^1 * gci(e21, 2, 1)) ≈ 3.993019545 rtol = 1e-9
+        # a safety factor that is not finite is refused as one below 1 is
+        @test_throws ArgumentError grid_convergence(
+            [0.1, 0.2, 0.4],
+            [1.0, 1.1, 1.4];
+            safety_factor = Inf,
+        )
+        @test_throws ArgumentError grid_convergence(
+            [0.1, 0.2, 0.4],
+            [1.0, 1.1, 1.4];
+            safety_factor = NaN,
+        )
 
         io = IOBuffer()
         convergence_table(io, grid)
@@ -688,6 +731,10 @@ end
             wavy_text = String(take!(io))
             @test occursin("oscillatory convergence", wavy_text)
             @test !occursin("by construction", wavy_text)
+            @test occursin(
+                "the ratio above is no test of the asymptotic range either",
+                wavy_text,
+            )
             # unequal refinement ratios keep their columns apart: h = 0.1, 0.125, 0.25
             uneven = joinpath(dir, "uneven.csv")
             open(uneven, "w") do io
@@ -724,6 +771,50 @@ end
                 "convergence_pair_$stamp#2.csv",
                 "convergence_pair_$stamp#2_three-grid.csv",
             )
+            # a dangling symbolic link at one of the names counts as taken, so that
+            # nothing is written through it
+            free = Convergence.paired_paths(dir, "dangling", stamp)
+            symlink(joinpath(dir, "no-such-target"), free[1])
+            @test islink(free[1]) && !ispath(free[1])
+            @test basename.(Convergence.paired_paths(dir, "dangling", stamp)) == (
+                "convergence_dangling_$stamp#1.csv",
+                "convergence_dangling_$stamp#1_three-grid.csv",
+            )
+            # the safety factor of a configured run is the last column, and the index of
+            # the fine grid gives it back: GCI21 (r21^p − 1) / e_a = F_s
+            configured = joinpath(dir, "safety.toml")
+            shipped_text = read(joinpath(TOOL_DIR, "config.toml"), String)
+            @test occursin("safety_factor = 1.25", shipped_text)
+            write(
+                configured,
+                replace(shipped_text, "safety_factor = 1.25" => "safety_factor = 3.0"),
+            )
+            factored = main(
+                [
+                    quantity,
+                    "--quantity",
+                    "--out-dir",
+                    dir,
+                    "--no-figure",
+                    "--config",
+                    configured,
+                ];
+                io = IOBuffer(),
+            )
+            cells = split(readlines(factored.grid_csv)[2], ',')
+            @test parse(Float64, cells[18]) == 3.0
+            order, e_a, gci_fine = parse.(Float64, cells[[10, 12, 14]])
+            @test gci_fine * (2^order - 1) / e_a ≈ 3.0 rtol = 1e-12
+            # a factor that no index was computed with is not written
+            refused = joinpath(dir, "refused.csv")
+            for factor in (0.5, NaN, Inf, true)
+                @test_throws ArgumentError Convergence.write_grid_csv(
+                    refused,
+                    factored.grids;
+                    safety_factor = factor,
+                )
+            end
+            @test !ispath(refused)
             io = IOBuffer()
             main(["--help"]; io)
             help = String(take!(io))
