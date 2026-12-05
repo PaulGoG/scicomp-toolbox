@@ -4,6 +4,51 @@ Notable changes to the workbench. The repository itself carries no version; the
 `HardwareDiagnostics` package follows semantic versioning and its version is given where
 a change belongs to it.
 
+## 2026-12-06
+
+### Added
+
+- `FigureStandard` 0.3.0: `align_labels!` gives the axes whose frames share an edge one
+  tick-label space, so that the axis labels of stacked or adjacent panels stand on one
+  line whatever the width of their tick labels; colour bars are treated alike.
+  `fit_margins!` widens the padding where the ink of a tick label, an axis label or a
+  legend entry would come within half the padding of the theme of the edge of the canvas,
+  and lets a canvas whose rows are fixed grow by as much. `layout_findings` measures a
+  figure as drawn and returns what is wrong with it: text beyond the canvas, an
+  annotation cut by the frame of its axis, markers cut by the frame, text on text, and
+  an annotation or a legend on a line or on markers. Strings are measured by the box of
+  their ink. `save_figure` runs the check and reports the findings in one warning
+  (`check = false` leaves it out).
+
+### Changed
+
+- `FigureStandard`: the band of printed widths counts the text drawn inside the axes.
+  Annotations are the smallest lettering of the theme, 21 units against the 22 of the
+  tick labels, so the band of a figure with annotations begins at 126 mm for 900 units
+  where it began at 120 mm; before, an annotation with an exponent could print below the
+  5.5 pt of `figure-audit` inside the band. The warning of `save_figure` names the
+  largest and the smallest lettering where it named base text and tick labels.
+- The gallery figures end with `align_labels!` and `fit_margins!`: the y labels of the
+  three stacked figures stand on one line, and the field figure is three units higher.
+- `Convergence` 0.2.3: the README and the docstrings say what the ratio
+  GCI32 / (r21^p GCI21) is in every case: |φ₁/φ₂| for a monotone series, which tends to
+  r21^(−p) and not to 1 when the limit is zero; |φ₁/φ₂| tanh((p/2) ln r21) /
+  tanh((p/2) ln r32) for an oscillatory one; and a test of the asymptotic range only
+  when it is evaluated with the formal order, where it equals |φ₁/φ₂| r^(p − p_f) at a
+  constant ratio. The report says for an oscillatory series, too, that the ratio is no
+  test.
+
+### Fixed
+
+- `FigureStandard` gallery: the descender of the label "Unity" touched its guide line in
+  two figures.
+- `Convergence`: a dangling symbolic link at the name of a CSV file was written through;
+  a safety factor that is not finite was accepted.
+- `figure-audit`: `[ocr].language` admitted a value ending in a line end; the Tesseract
+  version was asked for before the check knew that it had numerals to report.
+- `slurm-launch`: a word ending in a line end went into the job script unquoted, and a
+  cluster or job name ending in one was accepted.
+
 ## 2026-12-05
 
 ### Changed
