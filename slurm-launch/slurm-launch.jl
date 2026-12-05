@@ -146,7 +146,7 @@ end
 
 "Single-quote `text` for the shell unless it consists of safe characters only."
 shell_quote(text::AbstractString) =
-    occursin(r"^[A-Za-z0-9_./=:@%+,-]+$", text) ? String(text) :
+    occursin(r"\A[A-Za-z0-9_./=:@%+,-]+\z", text) ? String(text) :
     "'" * replace(text, "'" => "'\\''") * "'"
 
 function dotted_keys(value, context::AbstractString)
@@ -184,12 +184,12 @@ function validate_cluster(name::AbstractString, table)
         ),
         context,
     )
-    occursin(r"^[A-Za-z0-9_.-]+$", name) || throw(
+    occursin(r"\A[A-Za-z0-9_.-]+\z", name) || throw(
         ArgumentError("$context: a cluster name may hold letters, digits and _.- only"),
     )
     partition = get_string(table, "partition", "", context; nonempty = true)
     time_limit = get_string(table, "time_limit", "", context; nonempty = true)
-    occursin(r"^(?:\d+-)?\d{1,2}:\d{2}:\d{2}$", time_limit) || throw(
+    occursin(r"\A(?:\d+-)?\d{1,2}:\d{2}:\d{2}\z", time_limit) || throw(
         ArgumentError("$context.time_limit must read [D-]HH:MM:SS, got '$time_limit'"),
     )
     remote_root = get_string(table, "remote_root", "", context)
@@ -858,13 +858,13 @@ function build_spec(
             )
             after = string(record["job_id"])
         end
-        occursin(r"^\d+(?:_\d+)?$", after) || throw(
+        occursin(r"\A\d+(?:_\d+)?\z", after) || throw(
             ArgumentError("--after expects a job id or a submission record, got '$after'"),
         )
     end
     parallel = parse(Int, get(options, "parallel", "0"))
     name = get(options, "name", basename(project))
-    occursin(r"^[A-Za-z0-9_.-]+$", name) ||
+    occursin(r"\A[A-Za-z0-9_.-]+\z", name) ||
         throw(ArgumentError("--name may hold letters, digits and _.- only, got '$name'"))
     # jobs generated within the same second take a numeric suffix
     base = "$(name)_$(Dates.format(timestamp, "yyyy-mm-dd_HH-MM-SS"))"

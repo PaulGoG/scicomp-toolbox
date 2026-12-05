@@ -224,6 +224,9 @@ end
             Dict("clusters" => Dict("s" => Dict("time_limit" => "01:00:00"))),
         )
         @test_throws "time_limit" bad(site("time_limit" => "two hours"))
+        # a line end after an admissible name is no part of one: `$` would let it pass
+        # (values are stripped before they are judged, keys are not)
+        @test_throws "cluster name" bad(Dict("clusters" => Dict("name\n" => Dict())))
         @test_throws "remote_root" bad(site("remote_root" => "relative/path"))
         @test_throws "mail_type" bad(site("mail_type" => "SOMETIMES"))
         @test_throws "gpu_types" bad(site("gpu_types" => Dict("a100" => 0)))
@@ -318,6 +321,8 @@ end
         @test (both.cpus_per_task, both.memory_gb, both.gpus) == (8, 39, 1)
         @test shell_quote("a/b_c.toml") == "a/b_c.toml" &&
               shell_quote("it's") == "'it'\\''s'"
+        # a word that ends its line is quoted, or the line of the script would end with it
+        @test shell_quote("a\n") == "'a\n'"
     end
 
     mktempdir() do root
