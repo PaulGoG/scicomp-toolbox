@@ -350,7 +350,7 @@ strings and strings turned by a quarter, and larger than the ink for oblique one
 are the `Lines` and `LineSegments` of positive width, widened by half their width, and the
 markers of `Scatter` plots, widened by half their extent and half their stroke: a
 `BezierPath` marker by its outline, any other by its full size. Filled areas, heat maps,
-images, the grid and text sized in data units are not looked at. Two strings inside two
+images, the grid, and text and markers sized in data units are not looked at. Two strings inside two
 axes apart are not compared, since each axis cuts its own; an axis and its twin over the
 same frame are judged together. Of an annotation that leaves its frame only the part
 inside it is compared with other strings and with the data. Lines and markers placed in another space than that of the
@@ -466,6 +466,8 @@ function layout_findings(fig::Figure; clearance::Real = 0)
                         push!(findings, LayoutFinding(:data, message, box))
                     end
                 elseif primitive isa Makie.Scatter
+                    # markers sized in the units of the data have no extent in canvas units
+                    Makie.to_value(primitive.markerspace) === :pixel || return
                     points = canvas_positions(primitive, scene)
                     cut = 0
                     cutbox = (Inf, Inf, -Inf, -Inf)

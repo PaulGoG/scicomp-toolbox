@@ -1452,6 +1452,10 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 lines!(ax, [0, 1], [0.5, 0.5]; visible = false)
                 lines!(ax, [0, 1], [0.5, 0.5]; linewidth = 0)
                 band!(ax, [0, 1], [0.3, 0.3], [0.7, 0.7])
+                # nor do markers sized in the units of the data, or a line placed in
+                # another space than that of the data
+                scatter!(ax, [0.5], [0.5]; markerspace = :data, markersize = 0.2)
+                lines!(ax, [0, 1], [0.5, 0.5]; space = :relative)
                 text!(ax, 0.5, 0.5; text = "Over a band", align = (:center, :center))
                 @test layout_findings(fig) == LayoutFinding[]
 

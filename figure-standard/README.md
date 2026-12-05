@@ -362,7 +362,8 @@ unit for upright text and text turned by a quarter, and larger than the ink for 
 text such as tick labels rotated by 45°, so that two such labels can be reported where
 their letters do not touch. Data are the lines and line segments of positive width,
 widened by half their width, and the markers of scatter plots, by their outline and half
-their stroke. Filled areas, heat maps, images, the grid and text sized in data units are
+their stroke. Filled areas, heat maps, images, the grid, text and markers sized in data
+units and lines placed in another space than that of the data are
 not looked at: an annotation over a band or a heat map is not reported, and neither is
 text placed in data space. Of an annotation that leaves its frame only the part inside
 it is compared with the rest, and several lines under one annotation are one finding.
