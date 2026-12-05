@@ -220,7 +220,7 @@ function validate_settings(raw::AbstractDict)
         x -> 0 <= x <= 100,
     )
     ocr_language = get(ocr, "language", "eng")
-    (ocr_language isa AbstractString && occursin(r"^[A-Za-z0-9_+]+$", ocr_language)) ||
+    (ocr_language isa AbstractString && occursin(r"\A[A-Za-z0-9_+]+\z", ocr_language)) ||
         throw(
             ArgumentError(
                 "[ocr].language must be a string of letters, digits, \"_\" and \"+\", got $(repr(ocr_language))",
@@ -1198,9 +1198,9 @@ function measure_numerals(figure, settings::AuditSettings, target_mm::Float64)
         )
     end
     heights isa CheckResult && return heights
-    version = tesseract_version(tesseract)
     n = length(heights)
     n < 3 && return CheckResult(:numerals, :skip, "fewer than three numerals read")
+    version = tesseract_version(tesseract)
     sorted = sort(heights)
     middle = n ÷ 2
     median_mm = isodd(n) ? sorted[middle + 1] : (sorted[middle] + sorted[middle + 1]) / 2

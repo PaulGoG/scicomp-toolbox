@@ -291,6 +291,7 @@ hocr_word(
             ("ocr", "min_digit_mm", "1.6"),
             ("ocr", "language", ""),
             ("ocr", "language", "en g"),
+            ("ocr", "language", "eng\n"),
             ("ocr", "language", 3),
             ("ocr", "max_megapixels", 0),
             ("ocr", "max_megapixels", 1000.5),
