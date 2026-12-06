@@ -341,7 +341,9 @@ of the width and height it has without padding. A title too long for where its p
 stand, or the titles of two panels side by side that are longer than their panels, would
 come inside the canvas only with the panels pressed to nothing. Such a string is set
 aside and left to the check below; the strings beside it, a tick label that ends beyond
-the edge, are still given their room, and no widening moves it further out.
+the edge, are still given their room. Of two strings that cannot both be served, such as
+those two titles, one is. The function goes over the figure until that changes nothing,
+so a second call finds nothing to do.
 
 `layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
 `LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the

@@ -2797,8 +2797,11 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 state(fig) = (padding(fig), size(fig.scene), widths(fig))
                 long(fig, string) = (box = ink(fig, string); box[3] - box[1])
                 # two columns under titles longer than a column and shorter than the
-                # canvas: only panels pressed to nothing would bring both inside it (a
-                # title moves with the centre of its panel). Left as they were
+                # canvas. A title moves with the centre of its panel, by three quarters
+                # of what is added on its side and a quarter of what is added across:
+                # either title alone comes in for less than half of its panel, and
+                # bringing in both would take the panels whole. One is brought in, the
+                # panels keep half and more, and the other is left to the findings
                 titles = ("First of two long titles here", "Second of two long titles")
                 side_by_side() = begin
                     fig = Figure(; size = (600, 400))
@@ -2814,8 +2817,13 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 before = state(fig)
                 @test all(before[3] .> 200)
                 @test fit_margins!(fig) === fig
-                @test state(fig) == before
+                kept(title) = (box = ink(fig, title); box[1] >= 4.5 && box[3] <= 595.5)
+                @test count(kept, titles) == 1
+                @test all(widths(fig) .>= 0.5 .* before[3])
                 @test :canvas in [finding.kind for finding in layout_findings(fig)]
+                settled = state(fig)
+                fit_margins!(fig)
+                @test state(fig) == settled
                 # the share is the caller's: with none kept the titles are brought in
                 # and the panels given up, with all of it kept nothing is widened at all
                 fig = side_by_side()
@@ -2864,7 +2872,9 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test state(fig) == settled
                 # the same across the two sides: tick labels beyond the left edge are
                 # given their room although the title over the fixed column on the
-                # right, which stays where it is, cannot be given its own
+                # right, which stays where it is, cannot be given its own; nor do seven
+                # more strings over that column, each further out than the last, keep
+                # the tick labels from it
                 over = "A title over the fixed column"
                 fig = Figure(; size = (600, 400))
                 Axis(
@@ -2888,6 +2898,14 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test FS.margin_excess(fig, 5.0)[1] <= 0.5
                 @test ink(fig, over) == before[2]
                 @test first(widths(fig)) >= first(before[1][3]) / 2
+                foreach(1:7) do k
+                    text = "Line $k over the column " * "m"^(8 + 2 * k)
+                    return Label(fig[1 - k, 2], text; fontsize = 24, tellwidth = false)
+                end
+                fit_margins!(fig)
+                @test FS.margin_excess(fig, 5.0)[1] <= 0.5
+                @test FS.margin_excess(fig, 5.0)[2] > 60
+                @test padding(fig).right == before[1][1].right
                 # tick labels 66 units beyond the left edge take 66 of 551 units of
                 # their panel: given by default. A panel that is to keep all of its
                 # width and height gives nothing, to no side

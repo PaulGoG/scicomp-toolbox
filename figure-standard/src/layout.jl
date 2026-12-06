@@ -180,7 +180,13 @@ const MARGIN_PANEL_SHARE = 0.5
 Times at most that [`fit_margins!`](@ref) widens two opposite sides anew in one round,
 each time after setting aside the strings that only the panels could have paid for.
 """
-const MARGIN_RETRIES = 4
+const MARGIN_RETRIES = 8
+
+"""
+Times at most that [`fit_margins!`](@ref) goes over a figure, each time from the padding
+the last time left and with no string set aside, until one of them changes nothing.
+"""
+const MARGIN_REPEATS = 4
 
 # tight_*ticklabel_spacing!, the ticklabelspace of a colour bar, the padding of the layout
 # as GridLayoutBase.Outside and GridLayoutBase.update! are not public API of Makie; its
@@ -415,20 +421,22 @@ end
 
 """
     outside_excess(fig::Figure, margin)
-        -> Vector{Pair{Tuple{UInt, Int}, NTuple{4, Float64}}}
+        -> Vector{Pair{Tuple{UInt, Int, String}, NTuple{4, Float64}}}
 
-For every string outside the axes of `fig`, under its `id` ([`DrawnText`](@ref)): by how
-much its ink comes closer to the left, right, bottom and top edge of the canvas than
-`margin` [canvas units], 0 for a side on which it keeps the margin. A string longer than
-the canvas is wide less the two margins has 0 for left and right, and one longer than
-the canvas is high less the two margins for bottom and top: no padding gives it room,
-and moving it between the edges would only take room from the panels. The limits are
-settled first.
+For every string outside the axes of `fig`: by how much its ink comes closer to the
+left, right, bottom and top edge of the canvas than `margin` [canvas units], 0 for a
+side on which it keeps the margin. A string longer than the canvas is wide less the two
+margins has 0 for left and right, and one longer than the canvas is high less the two
+margins for bottom and top: no padding gives it room, and moving it between the edges
+would only take room from the panels. A string goes under its `id`
+([`DrawnText`](@ref)) and its text: the tick labels of an axis are one plot whose
+strings change with the ticks, and a label that takes the place of another is another
+string. The limits are settled first.
 """
 function outside_excess(fig::Figure, margin)
     Makie.update_state_before_display!(fig)
     width, height = size(fig.scene)
-    found = Pair{Tuple{UInt, Int}, NTuple{4, Float64}}[]
+    found = Pair{Tuple{UInt, Int, String}, NTuple{4, Float64}}[]
     for drawn in drawn_texts(fig)
         drawn.axis === nothing || continue
         left = right = bottom = top = 0.0
@@ -440,7 +448,7 @@ function outside_excess(fig::Figure, margin)
             bottom = max(0.0, margin - drawn.box[2])
             top = max(0.0, drawn.box[4] - (height - margin))
         end
-        push!(found, drawn.id => (left, right, bottom, top))
+        push!(found, (drawn.id..., drawn.string) => (left, right, bottom, top))
     end
     return found
 end
@@ -449,12 +457,12 @@ end
     largest_excess(found, aside) -> Vector{Float64}
 
 The largest excess on each side among the strings of `found`
-([`outside_excess`](@ref)), without those whose `id` is a key of `aside`.
+([`outside_excess`](@ref)), without those that `aside` holds.
 """
 function largest_excess(found, aside)
     excess = zeros(4)
-    for (id, each) in found
-        haskey(aside, id) || (excess .= max.(excess, each))
+    for (key, each) in found
+        key in aside || (excess .= max.(excess, each))
     end
     return excess
 end
@@ -467,10 +475,7 @@ right, bottom and top edge of the canvas than `margin` [canvas units]; 0 for a s
 keeps the margin: the largest of [`outside_excess`](@ref) on each side.
 """
 function margin_excess(fig::Figure, margin)
-    return largest_excess(
-        outside_excess(fig, margin),
-        Dict{Tuple{UInt, Int}, NTuple{4, Float64}}(),
-    )
+    return largest_excess(outside_excess(fig, margin), ())
 end
 
 """
@@ -549,22 +554,8 @@ function pressed(now, before, floors)
 end
 
 """
-    further_out(found, aside, sides) -> Bool
-
-Whether a string set aside has more excess on one of `sides` in `found`
-([`outside_excess`](@ref)) than `aside` holds for it, beyond the tolerance.
-"""
-function further_out(found, aside, sides)
-    isempty(aside) && return false
-    return any(found) do (id, each)
-        held = get(aside, id, nothing)
-        return held !== nothing && any(each[k] > held[k] + LAYOUT_TOLERANCE for k in sides)
-    end
-end
-
-"""
     widen_side!(fig::Figure, margin, side, least_height, floors, aside)
-        -> Vector{Tuple{UInt, Int}}
+        -> Vector{Tuple{UInt, Int, String}}
 
 The work of [`fit_margins!`](@ref) for one side, 1 to 4 for left, right, bottom and top.
 Each pass widens the padding of the side by its excess times a gain and measures again.
@@ -577,17 +568,17 @@ room the canvas still has can take up a first widening without moving anything; 
 falls short as well, padding cannot give the string room and the side is left as it was
 before the pass.
 
-The strings whose `id` is a key of `aside` do not count towards the excess, and a pass
-that moves one of them further out on the side or on the one opposite than `aside` holds
-for it is taken back and ends the work. `floors` holds the width and the height below
-which no axis may be taken, in the order of [`panel_sizes`](@ref). A pass that takes an
-axis below them ([`pressed`](@ref)) is taken back and ends the work as well: the strings
-it was made for, those with the largest excess on the side, are returned. In every other
-case the result is empty.
+The strings that `aside` holds do not count towards the excess. `floors` holds the width
+and the height below which no axis may be taken, in the order of
+[`panel_sizes`](@ref). A pass that takes an axis below them ([`pressed`](@ref)) is taken
+back and, where its gain was above 1, made once more without gain, the smallest step
+that can serve its string. If that presses an axis as well, the work ends and the
+strings the pass was made for, those with the largest excess on the side, are returned.
+In every other case the result is empty.
 """
 function widen_side!(fig::Figure, margin, side, least_height, floors, aside)
     opposite = (2, 1, 4, 3)[side]
-    gain, retried = 1.0, false
+    gain, retried, eased = 1.0, false, false
     found = outside_excess(fig, margin)
     excess = largest_excess(found, aside)
     for _ in 1:MARGIN_PASSES
@@ -600,28 +591,76 @@ function widen_side!(fig::Figure, margin, side, least_height, floors, aside)
         # room for the text is not bought with the panels
         if pressed(panel_sizes(fig), panels, floors)
             restore_padding!(fig, padding, canvas)
-            return Tuple{UInt, Int}[
-                id for (id, each) in found if
-                !haskey(aside, id) && each[side] >= excess[side] - LAYOUT_TOLERANCE
+            if gain > 1 && !eased
+                gain, eased = 1.0, true
+                continue
+            end
+            return Tuple{UInt, Int, String}[
+                key for (key, each) in found if
+                !(key in aside) && each[side] >= excess[side] - LAYOUT_TOLERANCE
             ]
         end
-        found_after = outside_excess(fig, margin)
-        after = largest_excess(found_after, aside)
+        after_found = outside_excess(fig, margin)
+        after = largest_excess(after_found, aside)
         gained = excess[side] + excess[opposite] - after[side] - after[opposite]
-        pushed = further_out(found_after, aside, (side, opposite))
-        if gained >= MARGIN_PROGRESS * by[side] && !pushed
+        if gained >= MARGIN_PROGRESS * by[side]
             gain = clamp(by[side] / gained, 1.0, MARGIN_GAIN)
-            retried = false
-            found, excess = found_after, after
+            retried, eased = false, false
+            found, excess = after_found, after
         else
             restore_padding!(fig, padding, canvas)
-            (pushed || retried || gain >= MARGIN_GAIN) && break
+            (retried || gain >= MARGIN_GAIN) && break
             gain, retried = MARGIN_GAIN, true
-            found = outside_excess(fig, margin)
-            excess = largest_excess(found, aside)
         end
     end
-    return Tuple{UInt, Int}[]
+    return Tuple{UInt, Int, String}[]
+end
+
+"""
+    serve_sides!(fig::Figure, margin, least_height, floors) -> Figure
+
+One time over the figure for [`fit_margins!`](@ref): rounds over left with right and
+bottom with top, each side widened by [`widen_side!`](@ref), until a round changes
+nothing, `MARGIN_ROUNDS` at most. When a side returns strings that only the panels could
+pay for, they are set aside for that pair of sides, the pair gets back the padding it
+had when this time began, and it is widened anew for the strings that still count, up to
+`MARGIN_RETRIES` times in a round; the last of them keeps what it has served and the
+next round goes on.
+"""
+function serve_sides!(fig::Figure, margin, least_height, floors)
+    # under any other padding no side is widened: the first attempt throws
+    outside = fig.layout.alignmode[] isa Makie.GridLayoutBase.Outside
+    start = outside ? layout_padding(fig) : zeros(4)
+    # per pair of sides: a title too long for its panel still counts above and below
+    aside = (Set{Tuple{UInt, Int, String}}(), Set{Tuple{UInt, Int, String}}())
+    # further rounds for what the widening of one side has moved towards its opposite,
+    # and for ticks that changed with the room
+    for _ in 1:MARGIN_ROUNDS
+        before = (fig.layout.alignmode[], size(fig.scene))
+        unsettled = false
+        for pair in 1:2
+            sides = (2 * pair - 1):(2 * pair)
+            for attempt in 1:MARGIN_RETRIES
+                beyond = Tuple{UInt, Int, String}[]
+                for side in sides
+                    isempty(beyond) || break
+                    beyond =
+                        widen_side!(fig, margin, side, least_height, floors, aside[pair])
+                end
+                isempty(beyond) && break
+                union!(aside[pair], beyond)
+                if attempt == MARGIN_RETRIES
+                    unsettled = true
+                    break
+                end
+                padding = layout_padding(fig)
+                padding[sides] = start[sides]
+                set_padding!(fig, padding, least_height)
+            end
+        end
+        (!unsettled && (fig.layout.alignmode[], size(fig.scene)) == before) && break
+    end
+    return fig
 end
 
 """
@@ -658,11 +697,17 @@ padding, a measure that is the same however much padding the figure carries alre
 A title too long for where its panel can stand, or the titles of two panels side by side
 that are longer than their panels, could be brought inside the canvas only by pressing
 the panels to nothing. A string that a widening could serve only below that share is set
-aside for the rest of the call: the side and the one opposite get back the padding they
-had at the call and are widened anew for the other strings, so that a tick label beside
-such a title is still given its room, and no widening is kept that moves a string set
-aside further out. The figure needs shorter text or another layout there, and
-`layout_findings` reports what leaves the canvas.
+aside and no longer counts on that side and the one opposite: the two get back the
+padding they had and are widened anew for the other strings, so that a tick label beside
+such a title is still given its room. Once the others are served, the strings set aside
+are tried once more from where the figure then stands. Of two strings that cannot both
+be served, such as the two titles, one is, and which one follows from the order of the
+passes. The figure needs shorter text or another layout there, and `layout_findings`
+reports what leaves the canvas.
+
+The work ends when going over the figure changes nothing, which a second call then
+finds as well. The numbers of rounds and repeats are bounded; a figure still changing
+at the bound is left as the last pass made it, and another call goes on from there.
 
 Markers, lines and annotations are not looked at: the frame of the axis cuts them, and
 `layout_findings` reports them as well. The limits are settled first, as an export does,
@@ -695,51 +740,27 @@ function fit_margins!(
     outside = fig.layout.alignmode[] isa Makie.GridLayoutBase.Outside
     outside && set_padding!(fig, layout_padding(fig), least_height)
     Makie.update_state_before_display!(fig)
-    # the padding the call began with. Under any other padding no side is widened, the
-    # first attempt throws, and neither this value nor the floors are read
-    start = outside ? layout_padding(fig) : zeros(4)
     # what a widening may take is measured on the axes as they are without any padding,
     # which does not move with the padding already given: a second call has the same
-    # floors as the first and takes nothing more
-    canvas = size(fig.scene)
-    outside && set_padding!(fig, zeros(4), least_height)
-    Makie.update_state_before_display!(fig)
-    floors = [least_panel .* panel for panel in panel_sizes(fig)]
-    outside && restore_padding!(fig, start, canvas)
-    Makie.update_state_before_display!(fig)
-    # the strings that only the panels could pay for, with the excess they are left at
-    aside = Dict{Tuple{UInt, Int}, NTuple{4, Float64}}()
-    # further rounds for what the widening of one side has moved towards its opposite,
-    # and for ticks that changed with the room: until a round changes nothing
-    for _ in 1:MARGIN_ROUNDS
-        before = (fig.layout.alignmode[], size(fig.scene))
-        # left with right, then bottom with top
-        for pair in 1:2
-            sides = (2 * pair - 1):(2 * pair)
-            for _ in 1:MARGIN_RETRIES
-                beyond = widen_side!(fig, margin, first(sides), least_height, floors, aside)
-                isempty(beyond) && (
-                    beyond = widen_side!(
-                        fig,
-                        margin,
-                        last(sides),
-                        least_height,
-                        floors,
-                        aside,
-                    )
-                )
-                isempty(beyond) && break
-                # these strings stay where the call found them: the pair gets back the
-                # padding it had and is widened anew for the others
-                padding = layout_padding(fig)
-                padding[sides] = start[sides]
-                set_padding!(fig, padding, least_height)
-                for (id, each) in outside_excess(fig, margin)
-                    id in beyond && (aside[id] = each)
-                end
-            end
-        end
-        (fig.layout.alignmode[], size(fig.scene)) == before && break
+    # floors as the first
+    if outside
+        padding, canvas = layout_padding(fig), size(fig.scene)
+        set_padding!(fig, zeros(4), least_height)
+        Makie.update_state_before_display!(fig)
+        floors = [least_panel .* panel for panel in panel_sizes(fig)]
+        restore_padding!(fig, padding, canvas)
+        Makie.update_state_before_display!(fig)
+    else
+        # no side can be widened: the first attempt throws and the floors are not read
+        floors = [least_panel .* panel for panel in panel_sizes(fig)]
+    end
+    # a string set aside while the others were being served is tried again once they
+    # are: the figure is gone over until that changes nothing, so that a second call
+    # finds nothing to do
+    for _ in 1:MARGIN_REPEATS
+        began = (fig.layout.alignmode[], size(fig.scene))
+        serve_sides!(fig, margin, least_height, floors)
+        (fig.layout.alignmode[], size(fig.scene)) == began && break
     end
     Makie.update_state_before_display!(fig)
     return fig
