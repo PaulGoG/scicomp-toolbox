@@ -124,7 +124,7 @@ function run_suite(name::String)
     end
     # a package that fails to precompile does not fail the instantiation: its errors are
     # shown here, where they arise, and not only when the tests fail to load it
-    if occursin("failed to precompile", text)
+    if occursin(r"failed to precompile|dependenc(?:y|ies) errored"i, text)
         print(stderr, text)
     else
         foreach(line -> println("    ", line), precompile_summary(text))
