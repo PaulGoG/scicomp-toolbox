@@ -258,7 +258,11 @@ their ticks stand are treated the same way through their `ticklabelspace`. Since
 that changes can change the ticks, the alignment is repeated, three passes at most.
 
 What then stands on one line is the side of the labels towards their frames, to within
-the unit by which shared edges may differ. Labels of different size or of several lines
+the unit by which shared edges may differ. Labels longer than their panels are high or
+wide then lie on one another where they lay side by side before, which
+[`layout_findings`](@ref) reports. A member whose space was given smaller than its tick
+labels need is widened with the rest, and the frames of its column or row move by the
+difference, together. Labels of different size or of several lines
 differ on their far side, and the ink of two labels differs by what their glyphs differ
 in depth. The tick-label space is what differs between the panels of a figure drawn under
 one theme. The other lengths between a frame and its label, the width of the spine, the

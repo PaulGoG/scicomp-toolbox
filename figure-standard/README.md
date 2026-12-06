@@ -312,7 +312,8 @@ over the same frame that stand on the same side, whose labels would be set on on
 another. An inset is aligned with the other insets of its axis only. Edges count as one
 when they follow each other within a canvas unit.
 A space given to an axis before is never reduced. What then stands on one line is the
-side of the labels towards their frames. The tick-label space is what differs between
+side of the labels towards their frames; labels longer than their panels then lie on one
+another, which the check below reports. The tick-label space is what differs between
 panels drawn under one theme; an axis whose label padding, tick size or spine width was
 changed by hand stands off by that difference. The space the function sets no longer
 follows the ticks, so it is called once limits and ticks are final.
