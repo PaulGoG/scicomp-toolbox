@@ -11,15 +11,22 @@ a change belongs to it.
 - `FigureStandard` 0.3.0: `align_labels!` gives the axes whose frames share an edge one
   tick-label space, so that the axis labels of stacked or adjacent panels stand on one
   line whatever the width of their tick labels; colour bars are treated alike.
-  `fit_margins!` widens the padding where the ink of a tick label, an axis label or a
-  legend entry would come within half the padding of the theme of the edge of the canvas,
-  and lets a canvas whose rows are fixed grow by as much. `layout_findings` measures a
+  An inset and one of two axes over the same frame are left out. `fit_margins!` widens
+  the padding where the ink of a tick label, an axis label or a legend entry would come
+  within half the padding of the theme of the edge of the canvas, side by side: a string
+  centred on its panel, which moves by half of what is added, is followed up; what
+  padding cannot give is taken back with padding and canvas as they were, and the sides
+  that could be helped keep their room. A canvas whose rows are fixed grows by what is
+  added. `layout_findings` measures a
   figure as drawn and returns what is wrong with it: text beyond the canvas, an
   annotation cut by the frame of its axis, markers cut by the frame, text on text, and
   an annotation or a legend on a line or on markers. Strings are measured by the
   rectangle of their ink, turned as the string is, so that tick labels at 45° are judged
-  by themselves and not by the boxes around them. `save_figure` runs the check and
-  reports the findings in one warning (`check = false` leaves it out).
+  by themselves and not by the boxes around them. Markers drawn hollow count like
+  filled ones, a marker on an axis limit counts as cut, and a dash or a minus sign is
+  found on what it lies on however thin its ink. `save_figure` runs the check and
+  reports the findings in one warning (`check = false` leaves it out); a check that
+  fails on a figure is reported and the export is made.
 
 ### Changed
 
@@ -27,9 +34,14 @@ a change belongs to it.
   Annotations are the smallest lettering of the theme, 21 units against the 22 of the
   tick labels, so the band of a figure with annotations begins at 126 mm for 900 units
   where it began at 120 mm; before, an annotation with an exponent could print below the
-  5.5 pt of `figure-audit` inside the band. Titles and `Label` blocks count as lettering
-  as well. The warning of `save_figure` names the largest and the smallest lettering
-  where it named base text and tick labels, and says when no width keeps both.
+  5.5 pt of `figure-audit` inside the band. The sizes are now those of the strings a
+  figure shows, whatever they belong to: before, the smallest was sought among the tick
+  labels and the largest among the labels, so that an axis label or legend entries
+  smaller than the tick labels passed unseen, tick labels larger than the labels gave a
+  smallest size above the largest, hidden and empty labels counted, and subtitles and
+  the titles of legends did not. The warning of `save_figure` names the largest and the
+  smallest lettering where it named base text and tick labels, and says when no width
+  keeps both.
 - The gallery figures end with `align_labels!` and `fit_margins!`: the y labels of the
   three stacked figures stand on one line, and the field figure is three units higher.
 - `Convergence` 0.2.3: the README and the docstrings say what the ratio
@@ -46,8 +58,37 @@ a change belongs to it.
   two figures.
 - `Convergence`: a dangling symbolic link at the name of a CSV file was written through;
   a safety factor that is not finite was accepted.
-- `figure-audit`: `[ocr].language` admitted a value ending in a line end; the Tesseract
-  version was asked for before the check knew that it had numerals to report.
+- `FigureStandard`: the labels of ticks a few units in the last place apart could print
+  alike or misstate their tick by more than the tenth of a step the formatter keeps to:
+  the division by the power of ten was rounded, and a label was judged against the float
+  nearest to what it printed. Both are now held in extended precision, down to
+  neighbouring floats. The ticks of a logarithmic axis whose range is a few such units
+  wide could lie outside it.
+- `FigureStandard`: `fit_legend!` left a legend alone that was given a width of its
+  own, such as that of its cell, however far its entries ran beyond the canvas.
+  `canvas_size` and `print_width` took `true` for a number, and a PNG at a resolution
+  beyond the integers was refused with the wrong exception.
+- `figure-audit`: the numerals of a figure without readable text are measured in the
+  render itself, by the ink of the digits that stand on the baseline of each number
+  Tesseract finds, where the height of the word box was taken: a power of ten read as a
+  plain number no longer carries its exponent. The render is read a second time with
+  `--psm 6`, which finds single digits: a figure whose tick labels are single digits was
+  skipped, and passed however small they were. A minus sign read as a dash is one; what
+  Tesseract says of a failure is quoted; a PNG whose image data do not decode is a
+  failed render. The README gave the digits of Computer Modern as 0.64 em high; their
+  ink is 0.67 to 0.69 em, so the floor of 1.6 mm is about 6.7 pt.
+- `figure-audit`: `[ocr].language` admitted a value ending in a line end, and
+  `[ocr].tesseract` blank ends and control characters; the Tesseract version was asked
+  for before the check knew that it had numerals to report.
+- `HardwareDiagnostics` 0.4.4: with `record_hostname = false` (`--no-hostname`) the
+  sidecar still held the `versioninfo()` report of Julia whole, whose last section lists
+  the `JULIA_*`, `LD_*` and `DYLD_*` variables with their values, paths that can name the
+  user or the site; the section is now left out with the host name. The version of a GPU
+  package is read from its project file before the package is loaded, so that a series
+  this tool does not run on is refused in one line where it could fail to load with a
+  stack trace; a pre-release counts with the series it leads to, as `[compat]` reads it.
+- `test.jl` showed the output of an instantiation only when Pkg wrote "failed to
+  precompile" in lower case.
 - `slurm-launch`: a word ending in a line end went into the job script unquoted, and a
   cluster or job name ending in one was accepted.
 
