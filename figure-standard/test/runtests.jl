@@ -22,6 +22,7 @@ using Logging: Logging
 using MathTeXEngine: texfont
 using Poppler_jll: pdffonts, pdfinfo
 using SHA: sha256
+using StableRNGs: StableRNG
 using TOML: TOML
 
 # the gallery is a script beside the package; its module is judged with it
@@ -1363,7 +1364,9 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 inside = Figure(; size = canvas_size())
                 Axis(inside[1, 1])
                 inside.layout.alignmode = Makie.GridLayoutBase.Inside()
-                @test_throws ArgumentError fit_margins!(inside; margin = 500)
+                @test_throws ArgumentError fit_margins!(inside; margin = 40)
+                # where nothing is to be widened, such a layout is left alone
+                @test fit_margins!(inside; margin = 0) === inside
             end
 
             @testset "margins of a canvas whose rows are fixed" begin
@@ -2625,6 +2628,58 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 state = (padding(fig), size(fig.scene))
                 fit_margins!(fig)
                 @test (padding(fig), size(fig.scene)) == state
+            end
+
+            @testset "margins: what holds for any figure" begin
+                # figures drawn at random from the elements of the standard: the padding
+                # is never lowered, the width kept, the height never lowered, no side
+                # and its opposite left with more excess than before, and a second call
+                # changes nothing
+                rng = StableRNG(20261206)
+                room(fig) = fig.layout.alignmode[].padding
+                sides(fig) = (p = room(fig); [p.left, p.right, p.bottom, p.top])
+                for _ in 1:40
+                    fig = Figure(;
+                        size = rand(
+                            rng,
+                            (canvas_size(), canvas_size(; column = true), (450, 400)),
+                        ),
+                    )
+                    rows, columns = rand(rng, 1:2), rand(rng, 1:2)
+                    for row in 1:rows, column in 1:columns
+                        ax = Axis(
+                            fig[row, column];
+                            xlabel = rand(
+                                rng,
+                                (
+                                    "x",
+                                    "Abscissa x [m]",
+                                    repeat("Long label ", rand(rng, 1:7)),
+                                ),
+                            ),
+                            ylabel = rand(
+                                rng,
+                                ("", "Ordinate y [m]", repeat("Long ", rand(rng, 1:9))),
+                            ),
+                            xticklabelrotation = rand(rng, (0.0, pi / 4)),
+                            title = rand(rng, ("", repeat("Title ", rand(rng, 1:12)))),
+                            yticklabelspace = rand(rng, (Makie.automatic, 10.0, 60.0)),
+                        )
+                        lines!(ax, 0:10, x -> 10.0^rand(rng, -4:6) * x)
+                    end
+                    rand(rng) < 0.4 &&
+                        size_to_panels!(fig, (row => 200 for row in 1:rows)...)
+                    rand(rng) < 0.3 && colsize!(fig.layout, 1, Fixed(rand(rng, (200, 400))))
+                    before = (sides(fig), size(fig.scene), FS.margin_excess(fig, 5.0))
+                    fit_margins!(fig)
+                    after = (sides(fig), size(fig.scene), FS.margin_excess(fig, 5.0))
+                    @test all(after[1] .>= before[1])
+                    @test after[2][1] == before[2][1] && after[2][2] >= before[2][2]
+                    @test after[3][1] + after[3][2] <= before[3][1] + before[3][2] + 0.5
+                    @test after[3][3] + after[3][4] <= before[3][3] + before[3][4] + 0.5
+                    fit_margins!(fig)
+                    @test (sides(fig), size(fig.scene)) == (after[1], after[2])
+                end
             end
 
             @testset "text inside the axes in the printed-width band" begin

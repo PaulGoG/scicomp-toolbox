@@ -150,8 +150,11 @@ const ALIGN_PASSES = 3
 "Distance [canvas units] within which two edges of frames or colour bars count as one."
 const EDGE_TOLERANCE = 1.0
 
-"Passes of [`fit_margins!`](@ref) at most, for each side."
+"Passes of [`fit_margins!`](@ref) at most, for each side in each round."
 const MARGIN_PASSES = 6
+
+"Rounds of [`fit_margins!`](@ref) over the four sides at most."
+const MARGIN_ROUNDS = 4
 
 """
 Part of a widening of the padding by which the text it was made for has to come in, for
@@ -377,7 +380,10 @@ end
 
 By how much the ink of the strings outside the axes of `fig` comes closer to the left,
 right, bottom and top edge of the canvas than `margin` [canvas units]; 0 for a side that
-keeps the margin. The limits are settled first.
+keeps the margin. A string longer than the canvas is wide less the two margins does not
+count for left and right, nor one longer than the canvas is high for bottom and top: no
+padding gives it room, and moving it between the edges would only take room from the
+panels. The limits are settled first.
 """
 function margin_excess(fig::Figure, margin)
     Makie.update_state_before_display!(fig)
@@ -385,10 +391,14 @@ function margin_excess(fig::Figure, margin)
     excess = zeros(4)
     for drawn in drawn_texts(fig)
         drawn.axis === nothing || continue
-        excess[1] = max(excess[1], margin - drawn.box[1])
-        excess[2] = max(excess[2], drawn.box[3] - (width - margin))
-        excess[3] = max(excess[3], margin - drawn.box[2])
-        excess[4] = max(excess[4], drawn.box[4] - (height - margin))
+        if drawn.box[3] - drawn.box[1] <= width - 2 * margin
+            excess[1] = max(excess[1], margin - drawn.box[1])
+            excess[2] = max(excess[2], drawn.box[3] - (width - margin))
+        end
+        if drawn.box[4] - drawn.box[2] <= height - 2 * margin
+            excess[3] = max(excess[3], margin - drawn.box[2])
+            excess[4] = max(excess[4], drawn.box[4] - (height - margin))
+        end
     end
     return excess
 end
@@ -500,9 +510,10 @@ changes with the padding: a string attached to its panel moves by what is added 
 side, one centred on the panel by half of it, and the next pass is scaled by what the
 last one achieved. A pass that does not bring the strings of its side and of the one
 opposite in, taken together and by a quarter of what it added at least, is taken back,
-padding and size of the canvas exactly as they were: a string wider than the canvas, or
-one beside a column of fixed width, cannot be given room by padding, and
-[`layout_findings`](@ref) reports it. A side that could be helped keeps its widening
+padding and size of the canvas exactly as they were: a string beside a column of fixed
+width cannot be given room by padding, and [`layout_findings`](@ref) reports it. A
+string longer than the canvas is wide or high is not looked at, and is reported as
+well. A side that could be helped keeps its widening
 whatever becomes of the others. Markers, lines and annotations are
 not looked at: the frame of the axis cuts them, and `layout_findings` reports them as
 well. The limits are settled first, as an export does.
@@ -529,9 +540,14 @@ function fit_margins!(
     # there is no matter of padding
     fig.layout.alignmode[] isa Makie.GridLayoutBase.Outside &&
         set_padding!(fig, layout_padding(fig), least_height)
-    # a second round for what the widening of one side has moved towards its opposite
-    for _ in 1:2, side in 1:4
-        widen_side!(fig, margin, side, least_height)
+    # further rounds for what the widening of one side has moved towards its opposite,
+    # and for ticks that changed with the room: until a round changes nothing
+    for _ in 1:MARGIN_ROUNDS
+        before = (fig.layout.alignmode[], size(fig.scene))
+        for side in 1:4
+            widen_side!(fig, margin, side, least_height)
+        end
+        (fig.layout.alignmode[], size(fig.scene)) == before && break
     end
     return fig
 end
