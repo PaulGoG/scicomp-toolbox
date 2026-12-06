@@ -16,9 +16,10 @@ a change belongs to it.
   and lets a canvas whose rows are fixed grow by as much. `layout_findings` measures a
   figure as drawn and returns what is wrong with it: text beyond the canvas, an
   annotation cut by the frame of its axis, markers cut by the frame, text on text, and
-  an annotation or a legend on a line or on markers. Strings are measured by the box of
-  their ink. `save_figure` runs the check and reports the findings in one warning
-  (`check = false` leaves it out).
+  an annotation or a legend on a line or on markers. Strings are measured by the
+  rectangle of their ink, turned as the string is, so that tick labels at 45° are judged
+  by themselves and not by the boxes around them. `save_figure` runs the check and
+  reports the findings in one warning (`check = false` leaves it out).
 
 ### Changed
 
@@ -26,8 +27,9 @@ a change belongs to it.
   Annotations are the smallest lettering of the theme, 21 units against the 22 of the
   tick labels, so the band of a figure with annotations begins at 126 mm for 900 units
   where it began at 120 mm; before, an annotation with an exponent could print below the
-  5.5 pt of `figure-audit` inside the band. The warning of `save_figure` names the
-  largest and the smallest lettering where it named base text and tick labels.
+  5.5 pt of `figure-audit` inside the band. Titles and `Label` blocks count as lettering
+  as well. The warning of `save_figure` names the largest and the smallest lettering
+  where it named base text and tick labels, and says when no width keeps both.
 - The gallery figures end with `align_labels!` and `fit_margins!`: the y labels of the
   three stacked figures stand on one line, and the field figure is three units higher.
 - `Convergence` 0.2.3: the README and the docstrings say what the ratio
