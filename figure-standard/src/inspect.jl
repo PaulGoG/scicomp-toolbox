@@ -50,7 +50,9 @@ sides parallel to the canvas. `string` is the text; `axis` the axis whose scene 
 or `nothing` for text outside the axes; `fontsize` the size of its largest glyph in
 canvas units. `angle` is the turn of the string [rad], and `ink` the box of its ink in
 the frame of the string, that is in canvas coordinates turned back by `angle`: for a
-turned string the ink is that rectangle, which `box` only contains.
+turned string the ink is that rectangle, which `box` only contains. `id` names the
+string while the layout changes: the plot that draws it and its number among the strings
+of that plot.
 """
 struct DrawnText
     box::NTuple{4, Float64}
@@ -59,6 +61,7 @@ struct DrawnText
     fontsize::Float64
     angle::Float64
     ink::NTuple{4, Float64}
+    id::Tuple{UInt, Int}
 end
 
 """
@@ -235,14 +238,15 @@ function glyph_collections(plot)
 end
 
 """
-    outlined(plot) -> Bool
+    outlined(plot, j) -> Bool
 
-Whether the text plot `plot` draws an outline about its glyphs: a stroke of some width
-in a colour that is seen.
+Whether the text plot `plot` draws an outline about the glyphs of its string `j`: a
+stroke of some width in a colour that is seen, either of which a plot can hold once or
+per string.
 """
-function outlined(plot)
-    any(>(0), Makie.to_value(plot.strokewidth)) || return false
-    return !unseen(Makie.to_value(plot.strokecolor))
+function outlined(plot, j)
+    any(>(0), per_element(Makie.to_value(plot.strokewidth), j)) || return false
+    return !unseen(per_element(Makie.to_value(plot.strokecolor), j))
 end
 
 "The colour of glyph `i` of `collection`, or `nothing` where the collection holds none."
@@ -259,8 +263,8 @@ end
 Whether glyph `i` of `collection` is drawn and leaves ink: CairoMakie skips the glyph 0,
 a glyph of size 0 covers nothing, a space has an outline without area, and a glyph in a
 fully transparent colour, which the `alpha` of the plot gives every glyph and rich text
-or a colour per string gives some, shows only where the plot draws an outline about its
-glyphs (`outline`, see [`outlined`](@ref)).
+or a colour per string gives some, shows only where the plot draws an outline about the
+glyphs of its string (`outline`, see [`outlined`](@ref)).
 """
 function inked(collection, i, outline::Bool)
     collection.glyphs[i] == 0 && return false
@@ -282,8 +286,8 @@ not where they are placed.
 """
 function string_sizes(plot)
     sizes = Float64[]
-    outline = outlined(plot)
-    for collection in glyph_collections(plot)
+    for (j, collection) in enumerate(glyph_collections(plot))
+        outline = outlined(plot, j)
         largest = NaN
         for i in eachindex(collection.glyphs)
             inked(collection, i, outline) || continue
@@ -315,9 +319,9 @@ function ink_rectangles(plot)
     placed = Makie.glyph_boundingboxes(plot)
     relative = Makie.fast_glyph_boundingboxes(plot)
     offsets = Makie.to_value(plot.offset)
-    outline = outlined(plot)
     k = 0
     for (j, collection) in enumerate(collections)
+        outline = outlined(plot, j)
         offset = offsets isa AbstractVector{<:Number} ? offsets : offsets[min(j, end)]
         first_inked =
             findfirst(i -> inked(collection, i, outline), eachindex(collection.glyphs))
@@ -435,7 +439,15 @@ function drawn_texts(fig::Figure)
             ink = shifted(ink, turned(origin, -angle))
             push!(
                 texts,
-                DrawnText(hull(ink, angle), strings[i], axis, sizes[i], angle, ink),
+                DrawnText(
+                    hull(ink, angle),
+                    strings[i],
+                    axis,
+                    sizes[i],
+                    angle,
+                    ink,
+                    (objectid(plot), i),
+                ),
             )
         end
     end
@@ -478,8 +490,8 @@ function lettering(plot)
     collections = glyph_collections(plot)
     raw = raw_strings(plot)
     given = Makie.to_value(plot.fontsize)
-    outline = outlined(plot)
     for (j, collection) in enumerate(collections)
+        outline = outlined(plot, j)
         scales = Float64[
             maximum(per_glyph(collection.scales, i)) for
             i in eachindex(collection.glyphs) if inked(collection, i, outline)

@@ -154,7 +154,7 @@ const EDGE_TOLERANCE = 1.0
 const MARGIN_PASSES = 6
 
 "Rounds of [`fit_margins!`](@ref) over the four sides at most."
-const MARGIN_ROUNDS = 4
+const MARGIN_ROUNDS = 6
 
 """
 Part of a widening of the padding by which the text it was made for has to come in, for
@@ -170,10 +170,17 @@ added on one side.
 const MARGIN_GAIN = 2.0
 
 """
-Share of its width and of its height that every axis keeps under [`fit_margins!`](@ref)
-unless the call says otherwise: a widening that would leave an axis less is not made.
+Share of the width and of the height it has without padding that every axis keeps under
+[`fit_margins!`](@ref) unless the call says otherwise: a widening that would leave an
+axis less is not made.
 """
 const MARGIN_PANEL_SHARE = 0.5
+
+"""
+Times at most that [`fit_margins!`](@ref) widens two opposite sides anew in one round,
+each time after setting aside the strings that only the panels could have paid for.
+"""
+const MARGIN_RETRIES = 4
 
 # tight_*ticklabel_spacing!, the ticklabelspace of a colour bar, the padding of the layout
 # as GridLayoutBase.Outside and GridLayoutBase.update! are not public API of Makie; its
@@ -249,6 +256,21 @@ end
 holds(outer::Axis, inner::Axis) = frame_within(inner, outer) && !frame_within(outer, inner)
 
 """
+    framed(ax::Axis) -> Bool
+
+Whether `ax` shows an axis of its own, a spine or tick labels. An axis with all of them
+hidden, laid behind several panels to carry a label they share, is no frame around them.
+"""
+function framed(ax::Axis)
+    return ax.leftspinevisible[] ||
+           ax.rightspinevisible[] ||
+           ax.bottomspinevisible[] ||
+           ax.topspinevisible[] ||
+           ax.xticklabelsvisible[] ||
+           ax.yticklabelsvisible[]
+end
+
+"""
     align_labels!(fig::Figure) -> Figure
 
 Give the axes of `fig` whose frames share the edge on which an axis stands the largest
@@ -263,7 +285,9 @@ titles of such panels come to stand on one line. Of two axes over the same frame
 stand on the same side neither is touched, since their labels would be set on one
 another. An axis whose frame lies inside that of another axis, an inset, is aligned with
 the other insets of the same axes only, whatever those axes carry on that side, so that
-its label is not set away from its ticks onto the line of a panel outside. A tick-label
+its label is not set away from its ticks onto the line of a panel outside; an axis that
+shows neither a spine nor tick labels, laid behind panels for a label they share, is no
+frame around them. A tick-label
 space that a member of a group has been given before counts with the measured ones, so
 that no space is reduced. Colour bars that share the edge on which their ticks stand are
 treated the same way through their `ticklabelspace`. Since a layout that changes can
@@ -354,8 +378,9 @@ function align_labels!(fig::Figure)
             panels = filter(!twin, candidates)
             # an inset is one among the insets of the same axes only, whether or not
             # those axes carry a label on this side
+            frames = filter(framed, axis_blocks)
             parents = [
-                Set(objectid(other) for other in axis_blocks if holds(other, ax)) for
+                Set(objectid(other) for other in frames if holds(other, ax)) for
                 ax in panels
             ]
             for held in unique(parents)
@@ -389,31 +414,63 @@ function align_labels!(fig::Figure)
 end
 
 """
+    outside_excess(fig::Figure, margin)
+        -> Vector{Pair{Tuple{UInt, Int}, NTuple{4, Float64}}}
+
+For every string outside the axes of `fig`, under its `id` ([`DrawnText`](@ref)): by how
+much its ink comes closer to the left, right, bottom and top edge of the canvas than
+`margin` [canvas units], 0 for a side on which it keeps the margin. A string longer than
+the canvas is wide less the two margins has 0 for left and right, and one longer than
+the canvas is high less the two margins for bottom and top: no padding gives it room,
+and moving it between the edges would only take room from the panels. The limits are
+settled first.
+"""
+function outside_excess(fig::Figure, margin)
+    Makie.update_state_before_display!(fig)
+    width, height = size(fig.scene)
+    found = Pair{Tuple{UInt, Int}, NTuple{4, Float64}}[]
+    for drawn in drawn_texts(fig)
+        drawn.axis === nothing || continue
+        left = right = bottom = top = 0.0
+        if drawn.box[3] - drawn.box[1] <= width - 2 * margin
+            left = max(0.0, margin - drawn.box[1])
+            right = max(0.0, drawn.box[3] - (width - margin))
+        end
+        if drawn.box[4] - drawn.box[2] <= height - 2 * margin
+            bottom = max(0.0, margin - drawn.box[2])
+            top = max(0.0, drawn.box[4] - (height - margin))
+        end
+        push!(found, drawn.id => (left, right, bottom, top))
+    end
+    return found
+end
+
+"""
+    largest_excess(found, aside) -> Vector{Float64}
+
+The largest excess on each side among the strings of `found`
+([`outside_excess`](@ref)), without those whose `id` is a key of `aside`.
+"""
+function largest_excess(found, aside)
+    excess = zeros(4)
+    for (id, each) in found
+        haskey(aside, id) || (excess .= max.(excess, each))
+    end
+    return excess
+end
+
+"""
     margin_excess(fig::Figure, margin) -> Vector{Float64}
 
 By how much the ink of the strings outside the axes of `fig` comes closer to the left,
 right, bottom and top edge of the canvas than `margin` [canvas units]; 0 for a side that
-keeps the margin. A string longer than the canvas is wide less the two margins does not
-count for left and right, nor one longer than the canvas is high less the two margins
-for bottom and top: no padding gives it room, and moving it between the edges would only
-take room from the panels. The limits are settled first.
+keeps the margin: the largest of [`outside_excess`](@ref) on each side.
 """
 function margin_excess(fig::Figure, margin)
-    Makie.update_state_before_display!(fig)
-    width, height = size(fig.scene)
-    excess = zeros(4)
-    for drawn in drawn_texts(fig)
-        drawn.axis === nothing || continue
-        if drawn.box[3] - drawn.box[1] <= width - 2 * margin
-            excess[1] = max(excess[1], margin - drawn.box[1])
-            excess[2] = max(excess[2], drawn.box[3] - (width - margin))
-        end
-        if drawn.box[4] - drawn.box[2] <= height - 2 * margin
-            excess[3] = max(excess[3], margin - drawn.box[2])
-            excess[4] = max(excess[4], drawn.box[4] - (height - margin))
-        end
-    end
-    return excess
+    return largest_excess(
+        outside_excess(fig, margin),
+        Dict{Tuple{UInt, Int}, NTuple{4, Float64}}(),
+    )
 end
 
 """
@@ -479,7 +536,35 @@ function panel_sizes(fig::Figure)
 end
 
 """
-    widen_side!(fig::Figure, margin, side, least_height, floors) -> Bool
+    pressed(now, before, floors) -> Bool
+
+Whether a widening has taken an axis below its floor: in width or in height it is
+smaller than the floor allows and smaller than it was before the widening. `now` and
+`before` are the sizes of the axes ([`panel_sizes`](@ref)), `floors` their floors.
+"""
+function pressed(now, before, floors)
+    return any(zip(now, before, floors)) do (left, was, floor)
+        return any(left[k] < floor[k] && left[k] < was[k] for k in 1:2)
+    end
+end
+
+"""
+    further_out(found, aside, sides) -> Bool
+
+Whether a string set aside has more excess on one of `sides` in `found`
+([`outside_excess`](@ref)) than `aside` holds for it, beyond the tolerance.
+"""
+function further_out(found, aside, sides)
+    isempty(aside) && return false
+    return any(found) do (id, each)
+        held = get(aside, id, nothing)
+        return held !== nothing && any(each[k] > held[k] + LAYOUT_TOLERANCE for k in sides)
+    end
+end
+
+"""
+    widen_side!(fig::Figure, margin, side, least_height, floors, aside)
+        -> Vector{Tuple{UInt, Int}}
 
 The work of [`fit_margins!`](@ref) for one side, 1 to 4 for left, right, bottom and top.
 Each pass widens the padding of the side by its excess times a gain and measures again.
@@ -492,39 +577,51 @@ room the canvas still has can take up a first widening without moving anything; 
 falls short as well, padding cannot give the string room and the side is left as it was
 before the pass.
 
-`floors` holds the width and the height below which no axis may come, in the order of
-[`panel_sizes`](@ref). A pass that takes an axis below them is taken back and ends the
-work: the return value is `false` then, and `true` in every other case.
+The strings whose `id` is a key of `aside` do not count towards the excess, and a pass
+that moves one of them further out on the side or on the one opposite than `aside` holds
+for it is taken back and ends the work. `floors` holds the width and the height below
+which no axis may be taken, in the order of [`panel_sizes`](@ref). A pass that takes an
+axis below them ([`pressed`](@ref)) is taken back and ends the work as well: the strings
+it was made for, those with the largest excess on the side, are returned. In every other
+case the result is empty.
 """
-function widen_side!(fig::Figure, margin, side, least_height, floors)
+function widen_side!(fig::Figure, margin, side, least_height, floors, aside)
     opposite = (2, 1, 4, 3)[side]
     gain, retried = 1.0, false
-    excess = margin_excess(fig, margin)
+    found = outside_excess(fig, margin)
+    excess = largest_excess(found, aside)
     for _ in 1:MARGIN_PASSES
         excess[side] > LAYOUT_TOLERANCE || break
         padding, canvas = layout_padding(fig), size(fig.scene)
+        panels = panel_sizes(fig)
         by = zeros(4)
         by[side] = gain * excess[side]
         set_padding!(fig, padding .+ by, least_height)
         # room for the text is not bought with the panels
-        if any(any(left .< floor) for (left, floor) in zip(panel_sizes(fig), floors))
+        if pressed(panel_sizes(fig), panels, floors)
             restore_padding!(fig, padding, canvas)
-            return false
+            return Tuple{UInt, Int}[
+                id for (id, each) in found if
+                !haskey(aside, id) && each[side] >= excess[side] - LAYOUT_TOLERANCE
+            ]
         end
-        after = margin_excess(fig, margin)
+        found_after = outside_excess(fig, margin)
+        after = largest_excess(found_after, aside)
         gained = excess[side] + excess[opposite] - after[side] - after[opposite]
-        if gained >= MARGIN_PROGRESS * by[side]
+        pushed = further_out(found_after, aside, (side, opposite))
+        if gained >= MARGIN_PROGRESS * by[side] && !pushed
             gain = clamp(by[side] / gained, 1.0, MARGIN_GAIN)
             retried = false
-            excess = after
+            found, excess = found_after, after
         else
             restore_padding!(fig, padding, canvas)
-            (retried || gain >= MARGIN_GAIN) && break
+            (pushed || retried || gain >= MARGIN_GAIN) && break
             gain, retried = MARGIN_GAIN, true
-            excess = margin_excess(fig, margin)
+            found = outside_excess(fig, margin)
+            excess = largest_excess(found, aside)
         end
     end
-    return true
+    return Tuple{UInt, Int}[]
 end
 
 """
@@ -555,14 +652,17 @@ string longer than the canvas is wide or high, less the two margins, is not look
 and is reported as well. A side that could be helped keeps its widening whatever becomes
 of the sides across.
 
-Room for the text is not bought with the panels: no axis is left with less than the
-share `least_panel` of the width and of the height it had at the call, half by default.
+Room for the text is not bought with the panels: no widening takes an axis below the
+share `least_panel`, half by default, of the width and of the height it has without any
+padding, a measure that is the same however much padding the figure carries already.
 A title too long for where its panel can stand, or the titles of two panels side by side
 that are longer than their panels, could be brought inside the canvas only by pressing
-the panels to nothing. Where a widening would take an axis below its share, what the
-call has added on that side and on the one opposite is taken back and the two are left
-alone; the figure needs shorter text or another layout, and `layout_findings` reports
-what leaves the canvas.
+the panels to nothing. A string that a widening could serve only below that share is set
+aside for the rest of the call: the side and the one opposite get back the padding they
+had at the call and are widened anew for the other strings, so that a tick label beside
+such a title is still given its room, and no widening is kept that moves a string set
+aside further out. The figure needs shorter text or another layout there, and
+`layout_findings` reports what leaves the canvas.
 
 Markers, lines and annotations are not looked at: the frame of the axis cuts them, and
 `layout_findings` reports them as well. The limits are settled first, as an export does,
@@ -595,25 +695,49 @@ function fit_margins!(
     outside = fig.layout.alignmode[] isa Makie.GridLayoutBase.Outside
     outside && set_padding!(fig, layout_padding(fig), least_height)
     Makie.update_state_before_display!(fig)
-    floors = [least_panel .* panel for panel in panel_sizes(fig)]
     # the padding the call began with. Under any other padding no side is widened, the
-    # first attempt throws, and the value is not read
+    # first attempt throws, and neither this value nor the floors are read
     start = outside ? layout_padding(fig) : zeros(4)
-    # left with right, bottom with top: a pair that cannot be helped is given up
-    helped = trues(2)
+    # what a widening may take is measured on the axes as they are without any padding,
+    # which does not move with the padding already given: a second call has the same
+    # floors as the first and takes nothing more
+    canvas = size(fig.scene)
+    outside && set_padding!(fig, zeros(4), least_height)
+    Makie.update_state_before_display!(fig)
+    floors = [least_panel .* panel for panel in panel_sizes(fig)]
+    outside && restore_padding!(fig, start, canvas)
+    Makie.update_state_before_display!(fig)
+    # the strings that only the panels could pay for, with the excess they are left at
+    aside = Dict{Tuple{UInt, Int}, NTuple{4, Float64}}()
     # further rounds for what the widening of one side has moved towards its opposite,
     # and for ticks that changed with the room: until a round changes nothing
     for _ in 1:MARGIN_ROUNDS
         before = (fig.layout.alignmode[], size(fig.scene))
-        for side in 1:4
-            pair = (side + 1) ÷ 2
-            helped[pair] || continue
-            widen_side!(fig, margin, side, least_height, floors) && continue
-            # only at the cost of the panels: the pair gets back the padding it had
-            helped[pair] = false
-            padding = layout_padding(fig)
-            padding[(2 * pair - 1):(2 * pair)] = start[(2 * pair - 1):(2 * pair)]
-            set_padding!(fig, padding, least_height)
+        # left with right, then bottom with top
+        for pair in 1:2
+            sides = (2 * pair - 1):(2 * pair)
+            for _ in 1:MARGIN_RETRIES
+                beyond = widen_side!(fig, margin, first(sides), least_height, floors, aside)
+                isempty(beyond) && (
+                    beyond = widen_side!(
+                        fig,
+                        margin,
+                        last(sides),
+                        least_height,
+                        floors,
+                        aside,
+                    )
+                )
+                isempty(beyond) && break
+                # these strings stay where the call found them: the pair gets back the
+                # padding it had and is widened anew for the others
+                padding = layout_padding(fig)
+                padding[sides] = start[sides]
+                set_padding!(fig, padding, least_height)
+                for (id, each) in outside_excess(fig, margin)
+                    id in beyond && (aside[id] = each)
+                end
+            end
         end
         (fig.layout.alignmode[], size(fig.scene)) == before && break
     end

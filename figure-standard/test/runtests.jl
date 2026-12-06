@@ -1798,6 +1798,35 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 pair.strokecolor = (:black, 0.0)
                 Makie.update_state_before_display!(fig)
                 @test [t.string for t in FS.drawn_texts(fig)] == ["Seen"]
+                # an outline given per string counts for its string alone, in width and
+                # in colour, as the pixels show
+                outlines(; stroke...) = begin
+                    fig = Figure(; size = (600, 450))
+                    ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+                    hidedecorations!(ax)
+                    hidespines!(ax)
+                    text!(
+                        ax,
+                        [Point2f(0.1, 0.7), Point2f(0.5, 0.3)];
+                        text = ["Seen", "Not seen"],
+                        fontsize = [40, 9],
+                        color = [Makie.RGBAf(0, 0, 0, 1), Makie.RGBAf(0, 0, 0, 0)],
+                        stroke...,
+                    )
+                    Makie.update_state_before_display!(fig)
+                    fig
+                end
+                fig = outlines(; strokewidth = [1, 0], strokecolor = :black)
+                @test only(FS.drawn_texts(fig)).string == "Seen"
+                @test maximum(abs.(only(FS.drawn_texts(fig)).box .- drawn_ink(fig))) <= 1.5
+                fig = outlines(; strokewidth = [0, 1], strokecolor = :black)
+                @test [t.string for t in FS.drawn_texts(fig)] == ["Seen", "Not seen"]
+                fig = outlines(;
+                    strokewidth = 1,
+                    strokecolor = [Makie.RGBAf(0, 0, 0, 1), Makie.RGBAf(0, 0, 0, 0)],
+                )
+                @test only(FS.drawn_texts(fig)).string == "Seen"
+                @test maximum(abs.(only(FS.drawn_texts(fig)).box .- drawn_ink(fig))) <= 1.5
                 # not measurable, left out: text of a three-dimensional scene, text turned
                 # out of the plane of the canvas, text that follows the transformation of
                 # the data
@@ -2568,6 +2597,22 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 align_labels!(fig)
                 @test ink(fig, "Panel 1")[2] ≈ ink(fig, "Panel 2")[2] atol = 0.5
                 @test all(ax -> ax.xticklabelspace[] == Makie.automatic, below)
+                # nor is an axis without spines and tick labels, laid behind two of three
+                # panels for a label they share: the three stay one group
+                fig = Figure(; size = canvas_size(; panels = 3))
+                stacked = [Axis(fig[row, 1]; ylabel = "Panel $row") for row in 1:3]
+                lines!(stacked[1], 0:10, x -> 1.0e5 * x)
+                lines!(stacked[2], 0:10, x -> 0.1 * x)
+                lines!(stacked[3], 0:10, x -> 1.0e3 * x)
+                behind = Axis(fig[1:2, 1])
+                hidedecorations!(behind)
+                hidespines!(behind)
+                Makie.update_state_before_display!(fig)
+                @test abs(ink(fig, "Panel 1")[1] - ink(fig, "Panel 2")[1]) > 5
+                align_labels!(fig)
+                @test allequal(ax.yticklabelspace[] for ax in stacked)
+                @test ink(fig, "Panel 1")[1] ≈ ink(fig, "Panel 3")[1] atol = 0.5
+                @test ink(fig, "Panel 2")[1] ≈ ink(fig, "Panel 3")[1] atol = 0.5
                 # a twin over the frame of one panel only is no frame around that panel:
                 # the left axes of the two panels stay one group
                 fig = Figure(; size = canvas_size(; panels = 2))
@@ -2789,9 +2834,63 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 before = state(fig)
                 fit_margins!(fig)
                 @test state(fig) == before
+                # such a title is set aside and what can be helped beside it is helped:
+                # the last tick label of the x-axis, which ends beyond the right edge
+                # and moves with its panel, is brought to the margin by as much padding
+                # as it was beyond it, and the title is moved no further out
+                integers(values) = [string(round(Int, v)) for v in values]
+                fig = Figure(; size = (600, 400))
+                Axis(
+                    fig[1, 1];
+                    title,
+                    titlesize = 35,
+                    yticklabelspace = 360.0,
+                    limits = (0, 1.0e6, 0, 1),
+                    xticks = [0, 1.0e6],
+                    xtickformat = integers,
+                )
+                Makie.update_state_before_display!(fig)
+                beyond = ink(fig, "1000000")[3] - 595
+                @test 10 < beyond < 20
+                before = (state(fig), ink(fig, title))
+                fit_margins!(fig)
+                @test ink(fig, "1000000")[3] ≈ 595 atol = 0.5
+                @test padding(fig).right - before[1][1].right ≈ beyond atol = 0.5
+                @test padding(fig).left == before[1][1].left
+                @test only(widths(fig)) ≈ only(before[1][3]) - beyond atol = 1.0
+                @test 595 < ink(fig, title)[3] <= before[2][3] + 0.5
+                settled = state(fig)
+                fit_margins!(fig)
+                @test state(fig) == settled
+                # the same across the two sides: tick labels beyond the left edge are
+                # given their room although the title over the fixed column on the
+                # right, which stays where it is, cannot be given its own
+                over = "A title over the fixed column"
+                fig = Figure(; size = (600, 400))
+                Axis(
+                    fig[1, 1];
+                    yticklabelspace = 5.0,
+                    limits = (0, 1, 0, 1.0e6),
+                    ytickformat = integers,
+                )
+                narrow = Axis(fig[1, 2]; title = over, titlesize = 36)
+                hideydecorations!(narrow)
+                colsize!(fig.layout, 2, Fixed(300))
+                Makie.update_state_before_display!(fig)
+                excess = FS.margin_excess(fig, 5.0)
+                @test long(fig, over) <= 590
+                @test excess[1] > 60 && excess[2] > 60
+                @test excess[1] + excess[2] > first(widths(fig)) / 2
+                before = (state(fig), ink(fig, over))
+                fit_margins!(fig)
+                @test padding(fig).left - before[1][1].left ≈ excess[1] atol = 0.5
+                @test padding(fig).right == before[1][1].right
+                @test FS.margin_excess(fig, 5.0)[1] <= 0.5
+                @test ink(fig, over) == before[2]
+                @test first(widths(fig)) >= first(before[1][3]) / 2
                 # tick labels 66 units beyond the left edge take 66 of 551 units of
-                # their panel: given by default, refused when the panel is to keep all
-                # of its width, and the sides above and below are served all the same
+                # their panel: given by default. A panel that is to keep all of its
+                # width and height gives nothing, to no side
                 crowded() = begin
                     fig = Figure(; size = (600, 400))
                     Axis(
@@ -2808,10 +2907,8 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test excess[1] > 60 && 2 < excess[4] < 4
                 before = state(fig)
                 fit_margins!(fig; least_panel = 1)
-                @test padding(fig).left == before[1].left
-                @test padding(fig).right == before[1].right
-                @test widths(fig) == before[3]
-                @test FS.margin_excess(fig, 5.0)[1] ≈ excess[1] atol = 0.5
+                @test state(fig) == before
+                @test FS.margin_excess(fig, 5.0) ≈ excess atol = 0.5
                 fig = crowded()
                 fit_margins!(fig)
                 @test maximum(FS.margin_excess(fig, 5.0)) <= 0.5

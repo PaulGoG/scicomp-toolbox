@@ -310,7 +310,8 @@ edge on which their ticks stand are treated alike. An axis whose tick labels or 
 label are hidden on that side, or whose label is empty, is left out, and so are two axes
 over the same frame that stand on the same side, whose labels would be set on one
 another. An inset is aligned with the other insets of its axis only, whatever that axis
-carries on the side. Above an x-axis at the top, a title counts like the label: the
+carries on the side; an axis without spines and tick labels, laid behind panels for a
+label they share, does not count as one around them. Above an x-axis at the top, a title counts like the label: the
 titles of panels in a row then stand on one line although their tick labels differ in
 height. Edges count as one when they follow each other within a canvas unit.
 A space given to an axis before is never reduced. What then stands on one line is the
@@ -335,11 +336,12 @@ Padding is never reduced, and a widening that does not bring its string in is ta
 back, padding and canvas as they were: a label wider than the canvas, or one beside a
 column of fixed width, cannot be given room by padding and is left to the check below,
 while the sides that could be helped keep their room. Room is not bought with the
-panels either: no axis is left with less than the share `least_panel` of its width and
-height, half by default. A title too long for where its panel can stand, or the titles
-of two panels side by side that are longer than their panels, would come inside the
-canvas only with the panels pressed to nothing; the function then takes back what it
-added on those two sides and leaves the figure to the check below.
+panels either: no widening takes an axis below the share `least_panel`, half by default,
+of the width and height it has without padding. A title too long for where its panel can
+stand, or the titles of two panels side by side that are longer than their panels, would
+come inside the canvas only with the panels pressed to nothing. Such a string is set
+aside and left to the check below; the strings beside it, a tick label that ends beyond
+the edge, are still given their room, and no widening moves it further out.
 
 `layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
 `LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the
