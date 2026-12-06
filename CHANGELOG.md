@@ -19,9 +19,10 @@ a change belongs to it.
   centred on its panel, which moves by half of what is added, is followed up; what
   padding cannot give is taken back with padding and canvas as they were, and the sides
   that could be helped keep their room. A canvas whose rows are fixed grows by what is
-  added. Room is not bought with the panels: no axis is left with less than half its
-  width or height (`least_panel`), and a title that only panels pressed to nothing
-  would bring inside the canvas is left to the check. `layout_findings` measures a
+  added. Room is not bought with the panels: no widening takes an axis below half the
+  width or height it has without padding (`least_panel`); a title that only panels
+  pressed to nothing would bring inside the canvas is set aside and left to the check,
+  and the strings beside it are still given their room. `layout_findings` measures a
   figure as drawn and returns what is wrong with it: text beyond the canvas, an
   annotation cut by the frame of its axis, markers cut by the frame, text on text, and
   an annotation or a legend on a line or on markers. Strings are measured by the
@@ -69,7 +70,10 @@ a change belongs to it.
   large, by a factor of 40 at the threshold, and passed the check against round-off it
   should have failed: differences one unit in the last place above the threshold gave
   an order of 3 × 10⁻¹⁴ and an index of 10¹³ where the input is refused. The order is
-  now found to 10⁻¹³ of its value. The differences r^p − 1 are taken as expm1(p ln r)
+  now found to 10⁻¹³ of its value; two ratios count as one only where they agree to the
+  rounding of their quotients, not to 10⁻¹²; and the check against round-off counts the
+  rounding of the ratios, which moves a small order of a monotone series by up to
+  2 eps / (ln r21 ln r32). The differences r^p − 1 are taken as expm1(p ln r)
   and φ_ext as φ₁ − ε21 / (r21^p − 1): at a small order the indices and their ratio
   keep their digits, and at a large one φ_ext no longer overflows before r21^p does.
 - `FigureStandard`: the labels of ticks a few units in the last place apart could print
