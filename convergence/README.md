@@ -119,14 +119,17 @@ The report also gives the ratio GCI32 / (r21^p GCI21). For a monotone series it 
 |φ₁/φ₂| identically, because p is the order observed on the same three grids: three
 levels determine the three unknowns φ_ext, C and p of φ(h) = φ_ext + C h^p exactly and
 leave nothing over to test that model. For a sequence that converges to a limit other
-than zero the ratio therefore approaches 1 whatever the range, and for a limit of zero it
-approaches r21^(−p) (φ = h² at h = 0.1, 0.2, 0.4 gives 0.25); in neither case does it
+than zero the ratio therefore approaches 1 whatever the range, and for a quantity that
+vanishes like a power of h it approaches r21^(−p) (φ = h² at h = 0.1, 0.2, 0.4 gives
+0.25); one that vanishes otherwise need not (φ = 0.01 h + 0.5 h⁴ on these grids gives
+p = 3 and a ratio of 0.375, not 0.125). In no case does it
 show whether the grids lie in the asymptotic range: q = 1 + 0.01 h + 0.5 h⁴ at
 h = 0.1, 0.2, 0.4 gives p = 3 where the asymptotic order is 1, an extrapolated value of
 1.0008 where the limit is 1, and a ratio of 0.99825. For an oscillatory series (s = −1)
 the ratio equals |φ₁/φ₂| · tanh((p/2) ln r21) / tanh((p/2) ln r32), which is |φ₁/φ₂|
 again at a constant refinement ratio; three levels fix the three unknowns of
-φ_ext + C (−1)^k h_k^p as well, so it is no test there either, and its departure from
+φ₀ + C (−1)^k h_k^p as well, whose limit φ₀ is not φ_ext, so it is no test there either,
+and its departure from
 |φ₁/φ₂| at unequal ratios comes from the formulas of the indices, which keep r^p − 1
 where the order equation has r^p + 1. What does
 show the asymptotic range is the agreement of the observed order with the formal order

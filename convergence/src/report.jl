@@ -182,15 +182,18 @@ end
 """
     safe_filepath(path) -> String
 
-`path` when no file exists there, otherwise the first free `stem#k.ext`.
+`path` when nothing stands there, otherwise the first free `stem#k.ext`. A directory and
+a symbolic link take a name as a file does, the link also when it leads nowhere: a file
+written to its name would land where the link points.
 """
 function safe_filepath(path::AbstractString)
-    isfile(path) || return String(path)
+    taken(name) = ispath(name) || islink(name)
+    taken(path) || return String(path)
     stem, extension = splitext(basename(path))
     k = 1
     while true
         candidate = joinpath(dirname(path), "$(stem)#$(k)$(extension)")
-        isfile(candidate) || return candidate
+        taken(candidate) || return candidate
         k += 1
     end
 end

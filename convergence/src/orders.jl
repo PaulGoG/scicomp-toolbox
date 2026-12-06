@@ -49,15 +49,16 @@ relative error e_a = `relative_error`, extrapolated relative error e_ext =
 `extrapolated_relative_error`, grid convergence indices of the fine and medium grids
 `gci_fine` and `gci_medium` (fractions), `asymptotic_ratio` GCI₃₂ / (r₂₁ᵖ GCI₂₁), which
 for a monotone series equals |φ₁/φ₂| identically, since p is the order observed on these
-same grids: it measures how close the two finest values are and is no test of the
-asymptotic range, and `oscillatory`, set when the differences between successive grids
-change sign.
+same grids: it compares the magnitudes of the two finest values, whatever their signs,
+and is no test of the asymptotic range, and `oscillatory`, set when the differences
+between successive grids change sign.
 
 For an oscillatory series (s = -1) `asymptotic_ratio` equals
 |φ₁/φ₂| tanh((p/2) ln r₂₁) / tanh((p/2) ln r₃₂), which is |φ₁/φ₂| again at a constant
-refinement ratio; three levels fix the three unknowns of φ_ext + C (-1)ᵏ hₖᵖ as well, so
-it is no test there either, and its departure from |φ₁/φ₂| at unequal ratios comes from
-the formulas of the indices, which keep rᵖ - 1 where the order equation has rᵖ + 1.
+refinement ratio; three levels fix the three unknowns of φ₀ + C (-1)ᵏ hₖᵖ as well, whose
+limit φ₀ is not the φ_ext of the formulas, so it is no test there either, and its
+departure from |φ₁/φ₂| at unequal ratios comes from the formulas of the indices, which
+keep rᵖ - 1 where the order equation has rᵖ + 1.
 """
 struct GridConvergence
     h::NTuple{3, Float64}
@@ -265,15 +266,16 @@ order_threshold(r21::Float64, r32::Float64, s::Float64) = s > 0 ? log(r32) / log
     observed_order(ratio, r21, r32, s) -> Float64
 
 Order of the three-grid procedure from R = |ε₃₂/ε₂₁| = `ratio` and the sign `s` of
-ε₃₂/ε₂₁. Three values that follow φₖ = φ_ext + C (±1)ᵏ hₖᵖ satisfy
+ε₃₂/ε₂₁. Three values that follow φₖ = φ₀ + C (±1)ᵏ hₖᵖ satisfy
 
     R = r₂₁ᵖ (r₃₂ᵖ - s) / (r₂₁ᵖ - s),
 
 which is p ln r₂₁ = ln R + q(p) with q(p) = ln((r₂₁ᵖ - s) / (r₃₂ᵖ - s)), the equation of
 Celik et al. without its absolute value. The right-hand side of the first form increases
 strictly with p from [`order_threshold`](@ref) to ∞, so the order is unique; it is
-ln R / ln r for a constant ratio r and is found by bisection to 10⁻¹³ otherwise. The
-fixed-point iteration of the paper diverges on such grids once r₃₂ is well above r₂₁.
+ln R / ln r for a constant ratio r and is found by bisection otherwise, to 10⁻¹³ of its
+value, so that an order close to zero is found as closely as any other. The fixed-point
+iteration of the paper diverges on such grids once r₃₂ is well above r₂₁.
 
 Throws `ArgumentError` when R does not exceed the threshold, where no positive order
 exists (for a constant ratio, the differences between the grids do not shrink under
@@ -298,16 +300,22 @@ function observed_order(ratio::Float64, r21::Float64, r32::Float64, s::Float64)
         p <= 1024 || throw(ArgumentError("the observed order exceeds 1024"))
         return p
     end
-    # ln(1 - s e⁻ˣ), without cancellation at small x and without overflow at large x
-    tail(x) = s > 0 ? log(-expm1(-x)) : log1p(exp(-x))
-    residual(p) = b * p + tail(b * p) - tail(a * p) - log(ratio)
+    # ln((1 - s e⁻ᵇᵖ) / (1 - s e⁻ᵃᵖ)) without overflow at a large order. For s = 1 it is
+    # one logarithm of the quotient: taken apart, the two grow like ln(1/p) at a small
+    # order and their difference loses the digits the order is read from
+    tails(p) =
+        s > 0 ? log(expm1(-b * p) / expm1(-a * p)) : log1p(exp(-b * p)) - log1p(exp(-a * p))
+    residual(p) = b * p + tails(p) - log(ratio)
     low, high = 0.0, 1.0
     while residual(high) < 0
         high *= 2
         high <= 1024 || throw(ArgumentError("the observed order exceeds 1024"))
     end
-    while high - low > 1e-13 * max(1.0, high)
+    # to 10⁻¹³ of the order itself: at an absolute width an order below it would be
+    # returned many times too large and pass for one above the round-off
+    while high - low > 1e-13 * high
         middle = (low + high) / 2
+        low < middle < high || break
         residual(middle) < 0 ? (low = middle) : (high = middle)
     end
     return (low + high) / 2
@@ -336,9 +344,14 @@ Under oscillatory convergence φ_ext, e_ext and the indices are those of the pub
 formulas, which assume a monotone error; an alternating error would place the limit
 between φ₁ and φ₂. The asymptotic ratio then equals
 |φ₁/φ₂| tanh((p/2) ln r₂₁) / tanh((p/2) ln r₃₂), which is |φ₁/φ₂| again at a constant
-refinement ratio; three levels fix the three unknowns of φ_ext + C (-1)ᵏ hₖᵖ as well, so
-it is no test there either, and its departure from |φ₁/φ₂| at unequal ratios comes from
-the formulas of the indices, which keep rᵖ - 1 where the order equation has rᵖ + 1.
+refinement ratio; three levels fix the three unknowns of φ₀ + C (-1)ᵏ hₖᵖ as well, whose
+limit φ₀ is not φ_ext, so it is no test there either, and its departure from |φ₁/φ₂| at
+unequal ratios comes from the formulas of the indices, which keep rᵖ - 1 where the order
+equation has rᵖ + 1.
+
+The differences rᵖ - 1 are taken as expm1(p ln r) and φ_ext as φ₁ - ε₂₁ / (r₂₁ᵖ - 1), the
+same value without the product r₂₁ᵖ φ₁, so that a small order loses no digits and a large
+one does not overflow before r₂₁ᵖ does.
 
 References: I. B. Celik, U. Ghia, P. J. Roache, C. J. Freitas, H. Coleman and
 P. E. Raad, J. Fluids Eng. 130(7), 078001 (2008), doi:10.1115/1.2960953;
@@ -346,7 +359,7 @@ P. J. Roache, J. Fluids Eng. 116(3), 405–413 (1994), doi:10.1115/1.2910291.
 
 Returns a [`GridConvergence`](@ref). Throws `ArgumentError` unless exactly three levels
 with distinct, positive, finite h and finite values are given; for an F_s that is not
-finite or below 1; when the
+finite, below 1 or a `Bool`; when the
 quantity does not change between two grids; when φ₁ or φ₂ vanishes; when no positive
 order exists or the order is beyond 1024 ([`observed_order`](@ref)); when r₂₁ᵖ or r₃₂ᵖ
 overflows; and when the differences are so close to round-off that their rounding error
@@ -367,7 +380,7 @@ function grid_convergence(
             "the three-grid procedure takes exactly three levels, got $(length(h)) step sizes and $(length(values)) values",
         ),
     )
-    (isfinite(safety_factor) && safety_factor >= 1) || throw(
+    (!(safety_factor isa Bool) && isfinite(safety_factor) && safety_factor >= 1) || throw(
         ArgumentError("the safety factor must be finite and >= 1, got $safety_factor"),
     )
     all(hk -> isfinite(hk) && hk > 0, h) ||
@@ -400,16 +413,18 @@ function grid_convergence(
             "the round-off of the differences between the grids could change the observed order $p by up to $uncertainty, more than half of it",
         ),
     )
+    # r^p - 1, exact to rounding at a small order, where r^p is 1 but for its last digits
+    growth21, growth32 = expm1(p * log(r21)), expm1(p * log(r32))
     # the order is at most 1024, yet r^p can still leave the range of a Float64
-    (isfinite(r21^p) && isfinite(r32^p)) || throw(
+    (isfinite(growth21) && isfinite(growth32)) || throw(
         ArgumentError(
             "r21^p or r32^p overflows at the observed order $p; the results are undefined",
         ),
     )
-    extrapolated = (r21^p * φ1 - φ2) / (r21^p - 1)
+    extrapolated = φ1 - ε21 / growth21
     relative_error = abs((φ1 - φ2) / φ1)
-    gci_fine = safety_factor * relative_error / (r21^p - 1)
-    gci_medium = safety_factor * abs((φ2 - φ3) / φ2) / (r32^p - 1)
+    gci_fine = safety_factor * relative_error / growth21
+    gci_medium = safety_factor * abs((φ2 - φ3) / φ2) / growth32
     return GridConvergence(
         (h1, h2, h3),
         (φ1, φ2, φ3),
@@ -420,7 +435,7 @@ function grid_convergence(
         abs((extrapolated - φ1) / extrapolated),
         gci_fine,
         gci_medium,
-        gci_medium / (r21^p * gci_fine),
+        gci_medium / ((growth21 + 1) * gci_fine),
         s < 0,
     )
 end

@@ -345,6 +345,49 @@ end
         # be log2(99) on a ratio known to a factor 7
         @test_throws "round-off" grid_convergence(h, [1.0, 2.0, nextfloat(3.0)])
         @test_throws "round-off" grid_convergence(h, [1.0, nextfloat(1.0), 1 + 100 * eps()])
+        # the order of unequal ratios against the equation it solves, evaluated at 512
+        # bits: R(p) = r21^p (r32^p - s) / (r21^p - s) rounded to a Float64 fixes p to
+        # about 10⁻¹⁶, so an order of 10⁻¹² is found to its third digit and better
+        model_ratio(p, s) = setprecision(BigFloat, 512) do
+            two, three = BigFloat(2)^BigFloat(p), BigFloat(3)^BigFloat(p)
+            return Float64(two * (three - s) / (two - s))
+        end
+        for s in (1.0, -1.0), p in (1.0e-12, 1.0e-9, 1.0e-6, 1.0e-3, 0.5, 2.0, 7.0)
+            found = Convergence.observed_order(model_ratio(p, s), 2.0, 3.0, s)
+            @test abs(found - p) <= 2.0e-15 + 1.0e-12 * p
+        end
+        # at the threshold of unequal ratios the order is within round-off of zero and
+        # is refused, monotone and oscillatory, where an order of 3 × 10⁻¹⁴ and an
+        # index of 10¹³ were returned
+        uneven_steps = [1.0, 2.0, 6.0]
+        at_threshold = [1.0, 2.0, nextfloat(2.0 + log(3) / log(2))]
+        @test_throws "round-off" grid_convergence(uneven_steps, at_threshold)
+        @test_throws "round-off" grid_convergence(uneven_steps, [2.0, 1.0, nextfloat(2.0)])
+        # a small order above the round-off keeps the identity of the ratio, |φ₁/φ₂|
+        # for a monotone series: 0.5 here, to the digits the order is known to
+        barely = grid_convergence(
+            uneven_steps,
+            [1.0, 2.0, 2.0 + (log(3) / log(2)) * (1 + 1.0e-12)],
+        )
+        @test 1.0e-12 < barely.order < 1.3e-12
+        @test barely.asymptotic_ratio ≈ 0.5 rtol = 1.0e-9
+        @test barely.gci_medium ≈ barely.gci_fine * 2^barely.order / 2 rtol = 1.0e-9
+        # a large order on values a Float64 holds exactly: ε21 = 2⁹⁵⁰ and ε32 = 2⁹⁹⁰ at
+        # r = 2 give the order 40, and φ_ext = φ₁ - ε21 / (2⁴⁰ - 1) is φ₁ to rounding,
+        # where the product r21^p φ₁ = 2¹⁰³⁰ of the published form overflows
+        top = 2.0^990
+        steep = grid_convergence(
+            [1.0, 2.0, 4.0],
+            [top, top * (1 + 2.0^-40), top * (2 + 2.0^-40)],
+        )
+        @test steep.order ≈ 40 rtol = 1.0e-13
+        @test steep.extrapolated ≈ top rtol = 1.0e-13
+        @test steep.gci_fine ≈ 1.25 * 2.0^-40 / (2.0^40 - 1) rtol = 1.0e-12
+        @test_throws ArgumentError grid_convergence(
+            h,
+            [1.0, 1.1, 1.4];
+            safety_factor = true,
+        )
         @test_throws ArgumentError grid_convergence([0.1, 0.2], [1.0, 1.1])
         @test_throws ArgumentError grid_convergence(h, [1.0, 1.0, 1.2])
         @test_throws ArgumentError grid_convergence(h, [0.0, 1.0, 3.0])
@@ -601,6 +644,18 @@ end
             @test isfile(pdf) && filesize(pdf) > 1000
             again = Convergence.save_figure(both, joinpath(dir, "fig.pdf"), settings)
             @test again == joinpath(dir, "fig#1.pdf")
+            # a name taken by a link that leads nowhere, or by a directory, is taken:
+            # written to, the link would put the figure where it points
+            if Sys.isunix()
+                elsewhere = joinpath(dir, "elsewhere.pdf")
+                symlink(elsewhere, joinpath(dir, "linked.pdf"))
+                mkdir(joinpath(dir, "linked#1.pdf"))
+                @test Convergence.safe_filepath(joinpath(dir, "linked.pdf")) ==
+                      joinpath(dir, "linked#2.pdf")
+                @test Convergence.save_figure(fig, joinpath(dir, "linked.pdf"), settings) ==
+                      joinpath(dir, "linked#2.pdf")
+                @test !ispath(elsewhere) && islink(joinpath(dir, "linked.pdf"))
+            end
             png_settings = validate_settings(Dict("figures" => Dict("format" => "png")))
             png = Convergence.save_figure(fig, joinpath(dir, "fig.png"), png_settings)
             @test isfile(png) && filesize(png) > 1000
