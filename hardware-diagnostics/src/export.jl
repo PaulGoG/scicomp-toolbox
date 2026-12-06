@@ -145,17 +145,37 @@ end
 """
     loaded_package_versions() -> Dict{String, String}
 
-Name and version of every module in `Base.loaded_modules` whose `pkgversion` is known,
-whatever environment of the load path it came from. A GPU package loaded from the
-default environment, GPUArrays and GPUCompiler are named here although the manifest copy
-of the tool's own environment does not list them.
+Name and version of every package and package extension loaded in the session whose
+`pkgversion` is known, whatever environment of the load path it came from; an extension
+carries the version of its package. A GPU package loaded from the default environment,
+GPUArrays and GPUCompiler are named here although the manifest copy of the tool's own
+environment does not list them.
 """
 function loaded_package_versions()
-    versions = Dict{String, String}()
+    loaded = NTuple{3, String}[]
     # loaded_modules_array takes the lock under which packages are loaded
     for loaded_module in Base.loaded_modules_array()
         version = pkgversion(loaded_module)
-        version === nothing || (versions[String(nameof(loaded_module))] = string(version))
+        version === nothing && continue
+        id = Base.PkgId(loaded_module)
+        push!(loaded, (id.name, string(something(id.uuid, "")), string(version)))
+    end
+    return version_table(loaded)
+end
+
+"""
+    version_table(loaded) -> Dict{String, String}
+
+Versions by name, from entries `(name, uuid, version)`. Two packages of one name, which
+a session can hold when they differ in their identifier, are both kept, each under
+`name [uuid]`; the result does not depend on the order of the entries.
+"""
+function version_table(loaded)
+    entries = sort!(unique(loaded))
+    versions = Dict{String, String}()
+    for (name, uuid, version) in entries
+        shared = count(entry -> first(entry) == name, entries) > 1
+        versions[shared ? "$name [$uuid]" : name] = version
     end
     return versions
 end
@@ -163,15 +183,40 @@ end
 """
     versioninfo_report(; environment::Bool) -> String
 
-The `versioninfo()` report of Julia. With `environment = false` it ends before its
-`Environment:` section, which lists the `JULIA_*`, `LD_*` and `DYLD_*` variables of the
-session with their values: paths that can name the user or the site.
+The `versioninfo()` report of Julia. With `environment = false` it is given through
+[`without_environment`](@ref): its `Environment:` section lists the `JULIA_*`, `LD_*`
+and `DYLD_*` variables of the session with their values, paths that can name the user or
+the site.
 """
 function versioninfo_report(; environment::Bool)
     report = sprint(InteractiveUtils.versioninfo)
-    environment && return report
-    section = findfirst(r"^Environment:"m, report)
-    return section === nothing ? report : report[1:prevind(report, first(section))]
+    return environment ? report : without_environment(report)
+end
+
+"""
+    without_environment(report::AbstractString) -> String
+
+`report`, the `versioninfo` text of Julia or of a GPU package, without what can name the
+user or the site: the blocks headed `Environment:` and `Preferences:`, each from its
+heading to the next empty line or the end, and with the home directory written as `~`
+wherever it occurs.
+"""
+function without_environment(report::AbstractString)
+    kept = SubString{String}[]
+    withheld = false
+    for line in split(String(report), '\n')
+        if occursin(r"^(Environment|Preferences)\b.*:\s*$", line)
+            withheld = true
+            continue
+        end
+        if withheld
+            # the empty line that ends a block goes with it
+            isempty(strip(line)) && (withheld = false)
+            continue
+        end
+        push!(kept, line)
+    end
+    return replace(join(kept, '\n'), homedir() => "~")
 end
 
 """
@@ -189,7 +234,8 @@ end
     ) -> filepath
 
 Write the provenance sidecar: host fingerprint, the `versioninfo()` report of Julia
-(without its list of environment variables when `config.record_hostname` is `false`),
+(without its list of environment variables when `config.record_hostname` is `false`, as
+the report of a GPU package then is),
 package version, run configuration, accelerator inventory, file name and SHA-256 of the
 manifest copy, the table `loaded_packages` from [`loaded_package_versions`](@ref) and,
 once the verification has run, its outcome per backend, element type and engine, all
@@ -273,7 +319,9 @@ function export_metadata_to_toml(
             "max_alloc_bytes" => device.max_alloc_bytes,
             "ka_backend" => backend_label(device.backend),
             "attributes" => device.attributes,
-            "fingerprint" => device_fingerprint(device.backend),
+            "fingerprint" =>
+                config.record_hostname ? device_fingerprint(device.backend) :
+                without_environment(device_fingerprint(device.backend)),
         ) for device in devices
     ]
     payload = Dict{String, Any}(

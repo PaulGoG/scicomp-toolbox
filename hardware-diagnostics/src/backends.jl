@@ -91,18 +91,32 @@ function check_accelerator_version(
     )
 end
 
-"""
-    project_version(entry::AbstractString) -> Union{VersionNumber, Nothing}
+"Names of the project file of a package, in the order in which Julia looks for them."
+const PROJECT_FILES = ("JuliaProject.toml", "Project.toml")
 
-Version in the project file of the package whose entry file is `entry`
-(`<package>/src/<Package>.jl`, as `Base.find_package` returns it), or `nothing` when
-there is no such file or it states no version that parses.
 """
-function project_version(entry::AbstractString)
-    project = joinpath(dirname(dirname(entry)), "Project.toml")
-    isfile(project) || return nothing
-    version = get(TOML.parsefile(project), "version", nothing)
-    return version isa AbstractString ? tryparse(VersionNumber, version) : nothing
+    project_version(entry::AbstractString, package::AbstractString)
+        -> Union{VersionNumber, Nothing}
+
+Version in the project file of `package`, whose entry file is `entry`
+(`<package>/src/<Package>.jl`, as `Base.find_package` returns it): the first of
+`JuliaProject.toml` and `Project.toml` two directories above the entry file, as Julia
+reads them. `nothing` when there is no such file, when it does not parse, when it is the
+project of something else (its `name` is not `package`, as for a single source file on
+the load path) or when it states no version that parses.
+"""
+function project_version(entry::AbstractString, package::AbstractString)
+    root = dirname(dirname(entry))
+    for file in PROJECT_FILES
+        project = joinpath(root, file)
+        isfile(project) || continue
+        parsed = TOML.tryparsefile(project)
+        parsed isa TOML.ParserError && return nothing
+        get(parsed, "name", nothing) == package || return nothing
+        version = get(parsed, "version", nothing)
+        return version isa AbstractString ? tryparse(VersionNumber, version) : nothing
+    end
+    return nothing
 end
 
 """
@@ -116,7 +130,8 @@ load raises the underlying error; a package whose version lies outside
 [`ACCELERATOR_VERSIONS`](@ref) throws an `ArgumentError` naming the version and the
 directory it was found in. The version is read from the project file of the package
 before it is loaded, since a series built on another KernelAbstractions may not load at
-all and would say less; it is checked again once the package is loaded.
+all and would say less; it is checked again once the package is loaded. A package the
+session holds already is judged by the version it was loaded at.
 """
 function load_accelerator_packages(requested::Symbol)
     requested in BACKEND_NAMES || throw(
@@ -135,7 +150,14 @@ function load_accelerator_packages(requested::Symbol)
                 @warn "Requested accelerator backend '$name' but $package is not installed in the load path; install it into the default environment with `julia -e 'using Pkg; Pkg.add(\"$package\")'`."
             continue
         end
-        check_accelerator_version(name, project_version(entry), dirname(dirname(entry)))
+        # a package the session holds already is not loaded again, whatever lies ahead
+        # of it on the load path: its own version is checked below
+        id = Base.identify_package(String(package))
+        (id !== nothing && Base.root_module_exists(id)) || check_accelerator_version(
+            name,
+            project_version(entry, String(package)),
+            dirname(dirname(entry)),
+        )
         loaded_module = Base.require(Main, package)
         check_accelerator_version(
             name,

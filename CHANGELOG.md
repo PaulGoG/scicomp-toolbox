@@ -84,10 +84,13 @@ a change belongs to it.
 - `HardwareDiagnostics` 0.4.4: with `record_hostname = false` (`--no-hostname`) the
   sidecar still held the `versioninfo()` report of Julia whole, whose last section lists
   the `JULIA_*`, `LD_*` and `DYLD_*` variables with their values, paths that can name the
-  user or the site; the section is now left out with the host name. The version of a GPU
+  user or the site; the section is now left out with the host name, as are the
+  environment and preference blocks of a GPU package's report, and the home directory is
+  written as `~` there and in the paths the report prints into the log file. The version of a GPU
   package is read from its project file before the package is loaded, so that a series
   this tool does not run on is refused in one line where it could fail to load with a
   stack trace; a pre-release counts with the series it leads to, as `[compat]` reads it.
+  Two loaded packages of one name are both listed in the sidecar.
 - `test.jl` showed the output of an instantiation only when Pkg wrote "failed to
   precompile" in lower case.
 - `slurm-launch`: a word ending in a line end went into the job script unquoted, and a

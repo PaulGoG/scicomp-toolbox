@@ -620,14 +620,25 @@ end
             source = mkpath(joinpath(depot, "Stub", "src"))
             entry = joinpath(source, "Stub.jl")
             write(entry, "module Stub end\n")
-            @test HD.project_version(entry) === nothing
+            @test HD.project_version(entry, "Stub") === nothing
             project = joinpath(depot, "Stub", "Project.toml")
             write(project, "name = \"Stub\"\nversion = \"2.10.0\"\n")
-            @test HD.project_version(entry) == v"2.10.0"
+            @test HD.project_version(entry, "Stub") == v"2.10.0"
+            # the project of something else, as beside a single source file
+            @test HD.project_version(entry, "Other") === nothing
             write(project, "name = \"Stub\"\n")
-            @test HD.project_version(entry) === nothing
+            @test HD.project_version(entry, "Stub") === nothing
             write(project, "name = \"Stub\"\nversion = \"two\"\n")
-            @test HD.project_version(entry) === nothing
+            @test HD.project_version(entry, "Stub") === nothing
+            write(project, "name = \"Stub\nversion = ")
+            @test HD.project_version(entry, "Stub") === nothing
+            # JuliaProject.toml comes first, as for Julia itself
+            write(project, "name = \"Stub\"\nversion = \"7.0.0\"\n")
+            write(
+                joinpath(depot, "Stub", "JuliaProject.toml"),
+                "name = \"Stub\"\nversion = \"6.4.0\"\n",
+            )
+            @test HD.project_version(entry, "Stub") == v"6.4.0"
         end
         # a package outside its versions is refused before it is loaded: this one would
         # fail on loading and say nothing of its version
@@ -654,6 +665,36 @@ end
                     @test_throws ArgumentError load_accelerator_packages(name)
                 finally
                     filter!(!=(depot), LOAD_PATH)
+                end
+            end
+            # a package the session holds already is judged by the version it was
+            # loaded at: a stub of the first admitted version is loaded, and a copy of
+            # a series beyond, put ahead of it on the load path, changes nothing
+            mktempdir() do depot
+                low, high = HD.ACCELERATOR_VERSIONS[name]
+                stub(directory, version, body) = begin
+                    source = mkpath(joinpath(directory, package, "src"))
+                    write(
+                        joinpath(directory, package, "Project.toml"),
+                        "name = \"$package\"\nuuid = \"0f0f0f0f-0000-4000-8000-00000000c0de\"\nversion = \"$version\"\n",
+                    )
+                    write(joinpath(source, "$package.jl"), "module $package\n$body\nend\n")
+                    directory
+                end
+                admitted =
+                    stub(joinpath(depot, "admitted"), "$(low.major).$(low.minor).0", "")
+                ahead = stub(
+                    joinpath(depot, "ahead"),
+                    "$(high.major).$(high.minor).0",
+                    "error(\"loaded a second time\")",
+                )
+                push!(LOAD_PATH, admitted)
+                try
+                    @test load_accelerator_packages(name) == [name]
+                    pushfirst!(LOAD_PATH, ahead)
+                    @test load_accelerator_packages(name) == [name]
+                finally
+                    filter!(path -> path != admitted && path != ahead, LOAD_PATH)
                 end
             end
         end
@@ -978,6 +1019,36 @@ end
                 )
             end
             @test occursin("JULIA_HD_SUITE_PATH = /home/someone/depot", full)
+            # the report of a GPU package: its blocks of environment and preferences
+            # go, the rest stays, and the home directory is written as ~
+            report = """
+                CUDA runtime 12.6, artifact installation
+                Toolchain:
+                - Julia: 1.13.4
+
+                Environment:
+                - JULIA_CUDA_MEMORY_POOL: none
+                - CUDA_HOME: /opt/site/cuda
+
+                Preferences:
+                - CUDA_Runtime_jll.local: true
+
+                1 device:
+                  0: A device (cache in $(homedir())/.cache/kernels)"""
+            @test HD.without_environment(report) == """
+                CUDA runtime 12.6, artifact installation
+                Toolchain:
+                - Julia: 1.13.4
+
+                1 device:
+                  0: A device (cache in ~/.cache/kernels)"""
+            @test HD.without_environment("") == ""
+            # versions by name; two packages of one name are kept apart, in any order
+            entries = [("B", "u2", "2.0.0"), ("A", "u1", "1.0.0"), ("B", "u3", "3.0.0")]
+            table = Dict("A" => "1.0.0", "B [u2]" => "2.0.0", "B [u3]" => "3.0.0")
+            @test HD.version_table(entries) == table
+            @test HD.version_table(reverse(entries)) == table
+            @test HD.version_table(vcat(entries, entries)) == table
             @test !occursin("someone", short) && !occursin("Environment:", short)
             @test startswith(full, short) && occursin("Julia Version $VERSION", short)
             @test parsed["loaded_packages"]["HardwareDiagnostics"] ==
@@ -1170,10 +1241,23 @@ end
             raw = base_config_dict()
             raw["output"]["output_directory"] = dir
             config = validate_config(raw)
-            records, console =
-                capture_stdout(() -> run_diagnostics(config; base_dir = TOOL_DIR))
+            # the configuration withholds the host name; with the output directory as
+            # the home directory, no line of the report names it
+            records, console = withenv("HOME" => dir) do
+                return capture_stdout(() -> run_diagnostics(config; base_dir = TOOL_DIR))
+            end
             @test !isempty(records)
             @test all(r -> r.status == "ok", records)
+            if !Sys.iswindows()
+                @test !occursin(dir, console)
+                @test occursin("  Dataset               : ~/hardware_benchmark_", console)
+            end
+            named =
+                validate_config(altered(raw -> (raw["output"]["record_hostname"] = true)))
+            @test HD.shown_path(joinpath(homedir(), "runs", "a.csv"), named) ==
+                  joinpath(homedir(), "runs", "a.csv")
+            @test HD.shown_path(joinpath(homedir(), "runs", "a.csv"), config) ==
+                  joinpath("~", "runs", "a.csv")
             @test occursin("Cross-engine verification", console)
             @test occursin("CPU thread scaling", console)
             @test occursin("throughput", console)
@@ -1189,6 +1273,7 @@ end
             log_text = read(joinpath(dir, only(filter(endswith(".log"), files))), String)
             @test occursin("CPU thread scaling", log_text)
             @test !occursin("\e[", log_text)
+            Sys.iswindows() || @test !occursin(dir, log_text)
             csv_lines = readlines(joinpath(dir, only(filter(endswith(".csv"), files))))
             @test length(csv_lines) == length(records) + 1
             metadata = TOML.parsefile(joinpath(dir, only(sidecars)))

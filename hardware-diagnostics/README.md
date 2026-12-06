@@ -251,8 +251,8 @@ not against a loss of power, since nothing is synchronised to disk before the re
   effective configuration, the accelerator inventory including the GPU package's
   `versioninfo` report, the file name of the manifest copy (`manifest`) and its SHA-256
   (`manifest_sha256`), both `"unavailable"` without a manifest, and the table
-  `loaded_packages`, name and version of every package loaded in the session whatever
-  environment it came from. The table `verification` holds the outcome per backend,
+  `loaded_packages`, name and version of every package and package extension loaded in
+  the session whatever environment it came from. The table `verification` holds the outcome per backend,
   element type and engine (status, deviation as a multiple of the rounding-error bound,
   largest relative deviation, or the reason an element type could not be verified); it
   ends at the first failed engine, is empty when no kernel engine is configured, and is
@@ -261,7 +261,9 @@ not against a loss of power, since nothing is synchronised to disk before the re
   the reason. The `versioninfo()` report ends with the `JULIA_*`, `LD_*` and `DYLD_*`
   variables of the session and their values, which can be paths that name the user or
   the site; with `record_hostname = false` (`--no-hostname`) that list is left out
-  together with the host name.
+  together with the host name, as are the environment and preference blocks of the GPU
+  package's report, and the home directory is written as `~` in both and in the paths
+  the report prints, which the log file keeps.
 - `_Manifest.toml`: copy of the manifest Julia resolves for the active project, the
   tool's own environment; a GPU package loaded from another environment of the load path
   is not in it, its version is under `loaded_packages` in the sidecar.

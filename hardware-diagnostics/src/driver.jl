@@ -155,6 +155,16 @@ function run_verification(
 end
 
 """
+    shown_path(path::AbstractString, config::BenchmarkConfig) -> String
+
+`path` as the report names it: as it is, or, when the host name is withheld
+(`record_hostname = false`), with the home directory written as `~`, since the report
+goes into the log file and a home directory names its user.
+"""
+shown_path(path::AbstractString, config::BenchmarkConfig) =
+    config.record_hostname ? String(path) : replace(String(path), homedir() => "~")
+
+"""
     run_diagnostics(config::BenchmarkConfig; base_dir = pwd(), loaded_backends = Symbol[])
         -> Vector{BenchmarkRecord}
 
@@ -246,7 +256,8 @@ function run_diagnostics(
             "  Memory budget         : $(config.memory_safety_fraction) of free host memory / device memory",
         )
         emit(reporter, "  Seed                  : $(config.seed)")
-        log_io === nothing || emit(reporter, "  Log file              : $log_path")
+        log_io === nothing ||
+            emit(reporter, "  Log file              : $(shown_path(log_path, config))")
         if config.export_metadata
             commit = repository_commit(base_dir)
             manifest, manifest_sha256 = copy_manifest(output_dir, stamp)
@@ -261,12 +272,12 @@ function run_diagnostics(
                 manifest_sha256,
                 timestamp = started,
             )
-            emit(reporter, "  Provenance            : $toml_path")
+            emit(reporter, "  Provenance            : $(shown_path(toml_path, config))")
             emit(reporter, "  Manifest              : $manifest")
         end
         if config.export_csv
             writer = DatasetWriter(csv_path)
-            emit(reporter, "  Dataset               : $csv_path")
+            emit(reporter, "  Dataset               : $(shown_path(csv_path, config))")
         end
         on_record = function (record)
             writer === nothing && return nothing
@@ -310,7 +321,8 @@ function run_diagnostics(
             reporter,
             "Completed in $(format_seconds(time() - wall_start)); $measured of $(length(records)) points measured.",
         )
-        log_io === nothing || emit(reporter, "  Log                   : $log_path")
+        log_io === nothing ||
+            emit(reporter, "  Log                   : $(shown_path(log_path, config))")
     finally
         finish!(reporter)
         if writer !== nothing
