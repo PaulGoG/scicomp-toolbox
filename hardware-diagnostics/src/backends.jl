@@ -67,10 +67,12 @@ probe_accelerator(::Val) = nothing
     check_accelerator_version(name::Symbol, version, path::AbstractString) -> Nothing
 
 Throw an `ArgumentError` when the GPU package of the backend `name` was loaded at a
-`version` outside [`ACCELERATOR_VERSIONS`](@ref); `path` is where it was loaded from. A
+`version` outside [`ACCELERATOR_VERSIONS`](@ref); `path` is where it was found. A
 package loaded from an environment further down the load path is not bound by the
 `[compat]` of this one, and a later series, built on another KernelAbstractions, fails
-in the device probe without saying why. A package without a version (`nothing`) passes.
+in the device probe without saying why. A version counts by its release, as `[compat]`
+reads it: a pre-release belongs to the series it leads to. A package without a version
+(`nothing`) passes.
 """
 function check_accelerator_version(
     name::Symbol,
@@ -79,13 +81,28 @@ function check_accelerator_version(
 )
     version === nothing && return nothing
     low, high = ACCELERATOR_VERSIONS[name]
-    low <= version < high && return nothing
+    release = VersionNumber(version.major, version.minor, version.patch)
+    low <= release < high && return nothing
     package = ACCELERATOR_PACKAGES[name]
     throw(
         ArgumentError(
-            "$package $version was loaded from $path, outside the versions this tool runs on ($low up to, not including, $high: the last series on KernelAbstractions 0.9); install such a version in an environment of the load path",
+            "$package $version, found at $path, lies outside the versions this tool runs on ($low up to, not including, $high: the last series on KernelAbstractions 0.9); install such a version in an environment of the load path",
         ),
     )
+end
+
+"""
+    project_version(entry::AbstractString) -> Union{VersionNumber, Nothing}
+
+Version in the project file of the package whose entry file is `entry`
+(`<package>/src/<Package>.jl`, as `Base.find_package` returns it), or `nothing` when
+there is no such file or it states no version that parses.
+"""
+function project_version(entry::AbstractString)
+    project = joinpath(dirname(dirname(entry)), "Project.toml")
+    isfile(project) || return nothing
+    version = get(TOML.parsefile(project), "version", nothing)
+    return version isa AbstractString ? tryparse(VersionNumber, version) : nothing
 end
 
 """
@@ -97,7 +114,9 @@ extensions attach. Returns the backend names whose package was loaded. A backend
 was requested by name but is not installed produces a warning; a package that fails to
 load raises the underlying error; a package whose version lies outside
 [`ACCELERATOR_VERSIONS`](@ref) throws an `ArgumentError` naming the version and the
-directory it was loaded from.
+directory it was found in. The version is read from the project file of the package
+before it is loaded, since a series built on another KernelAbstractions may not load at
+all and would say less; it is checked again once the package is loaded.
 """
 function load_accelerator_packages(requested::Symbol)
     requested in BACKEND_NAMES || throw(
@@ -110,11 +129,13 @@ function load_accelerator_packages(requested::Symbol)
     for name in candidates
         applies_to_os(name) || continue
         package = ACCELERATOR_PACKAGES[name]
-        if Base.find_package(String(package)) === nothing
+        entry = Base.find_package(String(package))
+        if entry === nothing
             requested === name &&
                 @warn "Requested accelerator backend '$name' but $package is not installed in the load path; install it into the default environment with `julia -e 'using Pkg; Pkg.add(\"$package\")'`."
             continue
         end
+        check_accelerator_version(name, project_version(entry), dirname(dirname(entry)))
         loaded_module = Base.require(Main, package)
         check_accelerator_version(
             name,

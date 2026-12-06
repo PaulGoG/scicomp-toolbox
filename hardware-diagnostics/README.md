@@ -256,7 +256,12 @@ not against a loss of power, since nothing is synchronised to disk before the re
   element type and engine (status, deviation as a multiple of the rounding-error bound,
   largest relative deviation, or the reason an element type could not be verified); it
   ends at the first failed engine, is empty when no kernel engine is configured, and is
-  absent when the verification is switched off, interrupted or throws.
+  absent when the verification is switched off or the run ends before it has finished.
+  An element type whose comparison raises an error is recorded as `unavailable` with
+  the reason. The `versioninfo()` report ends with the `JULIA_*`, `LD_*` and `DYLD_*`
+  variables of the session and their values, which can be paths that name the user or
+  the site; with `record_hostname = false` (`--no-hostname`) that list is left out
+  together with the host name.
 - `_Manifest.toml`: copy of the manifest Julia resolves for the active project, the
   tool's own environment; a GPU package loaded from another environment of the load path
   is not in it, its version is under `loaded_packages` in the sidecar.

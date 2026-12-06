@@ -71,10 +71,10 @@ end
 Backend of the tests: the arrays of the host, the engines of the host, and a tiled kernel
 whose first entry is wrong. It reaches `run_diagnostics` through the probe of a backend
 whose package the suite never loads; the probe answers `nothing`, as the fallback does,
-unless a test switches it on.
+unless a test sets a device in `STAND_IN_DEVICE` for it to answer with.
 """
 struct FaultyBackend <: KernelAbstractions.Backend end
-const FAULTY_DEVICE_ON = Ref(false)
+const STAND_IN_DEVICE = Ref{Union{Nothing, AcceleratorDevice}}(nothing)
 HD.to_device(x::AbstractArray, ::FaultyBackend) = Array(x)
 HD.dual_gemm_blas!(::FaultyBackend, D, A, B, C) = HD.dual_gemm_blas!(CPU(), D, A, B, C)
 function HD.evaluate_engine!(engine::Symbol, ::FaultyBackend, D, A, B, C)
@@ -96,7 +96,7 @@ faulty_device() = AcceleratorDevice(
     Dict{String, String}(),
 )
 if Base.get_extension(HD, :HardwareDiagnosticsMetalExt) === nothing
-    HD.probe_accelerator(::Val{:metal}) = FAULTY_DEVICE_ON[] ? faulty_device() : nothing
+    HD.probe_accelerator(::Val{:metal}) = STAND_IN_DEVICE[]
 end
 
 @testset "HardwareDiagnostics" begin
@@ -570,18 +570,35 @@ end
             TOML.parsefile(joinpath(pkgdir(HardwareDiagnostics), "Project.toml"))["compat"]
         @test sort!(collect(keys(HD.ACCELERATOR_VERSIONS))) ==
               sort!(collect(keys(HD.ACCELERATOR_PACKAGES)))
+        # a version is admitted exactly when [compat] holds it, pre-releases included:
+        # one of the series after the last belongs to that series, one of the first
+        # version to the first
+        admitted(name, version) =
+            try
+                HD.check_accelerator_version(name, version, "/depot") === nothing
+            catch err
+                err isa ArgumentError || rethrow()
+                false
+            end
         for (name, package) in HD.ACCELERATOR_PACKAGES
             spec = Pkg.Types.semver_spec(compat[String(package)])
             low, high = HD.ACCELERATOR_VERSIONS[name]
             versions = [VersionNumber(a, b, c) for a in 0:8 for b in 0:15 for c in (0, 7)]
             @test all(v -> (low <= v < high) == (v in spec), versions)
+            early = [
+                VersionNumber(v.major, v.minor, v.patch, tag) for v in versions for
+                tag in (("rc", 1), ("DEV",))
+            ]
+            @test all(v -> admitted(name, v) == (v in spec), vcat(versions, early))
         end
+        @test !admitted(:cuda, v"6.5.0-rc.1") && !admitted(:oneapi, v"2.10.0-DEV")
+        @test admitted(:cuda, v"5.0.0-rc.1")
         # a GPU package from an environment down the load path is refused outside them:
         # oneAPI 2.10 is built on KernelAbstractions 0.10
         @test HD.check_accelerator_version(:oneapi, v"2.9.3", "/depot/oneAPI") === nothing
         @test HD.check_accelerator_version(:oneapi, v"1.0.0", "/depot/oneAPI") === nothing
         @test HD.check_accelerator_version(:cuda, nothing, "/depot/CUDA") === nothing
-        @test_throws "oneAPI 2.10.0 was loaded from /depot/oneAPI, outside the versions" HD.check_accelerator_version(
+        @test_throws "oneAPI 2.10.0, found at /depot/oneAPI, lies outside the versions" HD.check_accelerator_version(
             :oneapi,
             v"2.10.0",
             "/depot/oneAPI",
@@ -597,6 +614,48 @@ end
         if Base.find_package("CUDA") === nothing && !Sys.isapple()
             @test (@test_logs (:warn, r"not installed") load_accelerator_packages(:cuda)) ==
                   Symbol[]
+        end
+        # the version of a package is read from its project file before it is loaded
+        mktempdir() do depot
+            source = mkpath(joinpath(depot, "Stub", "src"))
+            entry = joinpath(source, "Stub.jl")
+            write(entry, "module Stub end\n")
+            @test HD.project_version(entry) === nothing
+            project = joinpath(depot, "Stub", "Project.toml")
+            write(project, "name = \"Stub\"\nversion = \"2.10.0\"\n")
+            @test HD.project_version(entry) == v"2.10.0"
+            write(project, "name = \"Stub\"\n")
+            @test HD.project_version(entry) === nothing
+            write(project, "name = \"Stub\"\nversion = \"two\"\n")
+            @test HD.project_version(entry) === nothing
+        end
+        # a package outside its versions is refused before it is loaded: this one would
+        # fail on loading and say nothing of its version
+        name = Sys.isapple() ? :metal : :cuda
+        package = String(HD.ACCELERATOR_PACKAGES[name])
+        if Base.find_package(package) === nothing
+            mktempdir() do depot
+                high = last(HD.ACCELERATOR_VERSIONS[name])
+                beyond = "$(high.major).$(high.minor).0"
+                source = mkpath(joinpath(depot, package, "src"))
+                write(
+                    joinpath(depot, package, "Project.toml"),
+                    "name = \"$package\"\nuuid = \"0f0f0f0f-0000-4000-8000-00000000c0de\"\nversion = \"$beyond\"\n",
+                )
+                write(
+                    joinpath(source, "$package.jl"),
+                    "module $package\nerror(\"loaded before its version was read\")\nend\n",
+                )
+                push!(LOAD_PATH, depot)
+                try
+                    @test_throws "$package $beyond, found at" load_accelerator_packages(
+                        name,
+                    )
+                    @test_throws ArgumentError load_accelerator_packages(name)
+                finally
+                    filter!(!=(depot), LOAD_PATH)
+                end
+            end
         end
         @test HD.backend_label(CPU()) == "CPU"
         @test occursin("(", HD.blas_library_label())
@@ -810,15 +869,15 @@ end
         @test HD.measure_point(:blas, CPU(), Float32, 32, rng, tiny).samples == 1
 
         # discovery dispatches on the backend name; the test environment never loads
-        # Metal, so its probe method can stand in for an extension
-        @eval HD.probe_accelerator(::Val{:metal}) = $ample
+        # Metal, so its probe method stands in for an extension
+        STAND_IN_DEVICE[] = ample
         try
-            discovered = Base.invokelatest(discover_accelerators, :auto)
+            discovered = discover_accelerators(:auto)
             @test count(d -> d.name === :mock, discovered) == 1
-            @test only(Base.invokelatest(discover_accelerators, :metal)).name === :mock
+            @test only(discover_accelerators(:metal)).name === :mock
             @test isempty(discover_accelerators(:none))
         finally
-            Base.delete_method(which(HD.probe_accelerator, (Val{:metal},)))
+            STAND_IN_DEVICE[] = nothing
         end
         @test HD.probe_accelerator(Val(:metal)) === nothing
     end
@@ -908,6 +967,19 @@ end
             # the report of the Julia build, and every package of the session with its
             # version, whatever environment it was loaded from
             @test occursin("Julia Version $VERSION", parsed["provenance"]["versioninfo"])
+            # the configuration withholds the host name: the report of Julia then ends
+            # before its list of environment variables, whose values can be paths
+            @test !config.record_hostname
+            @test !occursin("Environment:", parsed["provenance"]["versioninfo"])
+            full, short = withenv("JULIA_HD_SUITE_PATH" => "/home/someone/depot") do
+                (
+                    HD.versioninfo_report(; environment = true),
+                    HD.versioninfo_report(; environment = false),
+                )
+            end
+            @test occursin("JULIA_HD_SUITE_PATH = /home/someone/depot", full)
+            @test !occursin("someone", short) && !occursin("Environment:", short)
+            @test startswith(full, short) && occursin("Julia Version $VERSION", short)
             @test parsed["loaded_packages"]["HardwareDiagnostics"] ==
                   string(pkgversion(HardwareDiagnostics))
             @test parsed["loaded_packages"]["KernelAbstractions"] ==
@@ -1178,7 +1250,7 @@ end
             raw["hardware"]["run_cpu"] = false
             raw["hardware"]["gpu_backend"] = "metal"
             config = validate_config(raw)
-            FAULTY_DEVICE_ON[] = true
+            STAND_IN_DEVICE[] = faulty_device()
             failure, console = try
                 capture_stdout() do
                     try
@@ -1189,7 +1261,7 @@ end
                     end
                 end
             finally
-                FAULTY_DEVICE_ON[] = false
+                STAND_IN_DEVICE[] = nothing
             end
             @test failure isa ErrorException
             @test startswith(

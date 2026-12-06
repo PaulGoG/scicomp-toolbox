@@ -152,11 +152,26 @@ of the tool's own environment does not list them.
 """
 function loaded_package_versions()
     versions = Dict{String, String}()
-    for (id, loaded_module) in Base.loaded_modules
+    # loaded_modules_array takes the lock under which packages are loaded
+    for loaded_module in Base.loaded_modules_array()
         version = pkgversion(loaded_module)
-        version === nothing || (versions[id.name] = string(version))
+        version === nothing || (versions[String(nameof(loaded_module))] = string(version))
     end
     return versions
+end
+
+"""
+    versioninfo_report(; environment::Bool) -> String
+
+The `versioninfo()` report of Julia. With `environment = false` it ends before its
+`Environment:` section, which lists the `JULIA_*`, `LD_*` and `DYLD_*` variables of the
+session with their values: paths that can name the user or the site.
+"""
+function versioninfo_report(; environment::Bool)
+    report = sprint(InteractiveUtils.versioninfo)
+    environment && return report
+    section = findfirst(r"^Environment:"m, report)
+    return section === nothing ? report : report[1:prevind(report, first(section))]
 end
 
 """
@@ -173,7 +188,8 @@ end
         timestamp = now(),
     ) -> filepath
 
-Write the provenance sidecar: host fingerprint, the `versioninfo()` report of Julia,
+Write the provenance sidecar: host fingerprint, the `versioninfo()` report of Julia
+(without its list of environment variables when `config.record_hostname` is `false`),
 package version, run configuration, accelerator inventory, file name and SHA-256 of the
 manifest copy, the table `loaded_packages` from [`loaded_package_versions`](@ref) and,
 once the verification has run, its outcome per backend, element type and engine, all
@@ -201,7 +217,7 @@ function export_metadata_to_toml(
         "toolbox_commit" => String(toolbox_commit),
         "manifest" => String(manifest),
         "manifest_sha256" => String(manifest_sha256),
-        "versioninfo" => sprint(InteractiveUtils.versioninfo),
+        "versioninfo" => versioninfo_report(; environment = config.record_hostname),
         "hostname" => host.hostname,
         "julia_version" => host.julia_version,
         "julia_commit" => host.julia_commit,
