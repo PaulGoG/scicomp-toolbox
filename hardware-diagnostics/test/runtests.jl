@@ -1241,23 +1241,19 @@ end
             raw = base_config_dict()
             raw["output"]["output_directory"] = dir
             config = validate_config(raw)
-            # the configuration withholds the host name; with the output directory as
-            # the home directory, no line of the report names it
-            records, console = withenv("HOME" => dir) do
-                return capture_stdout(() -> run_diagnostics(config; base_dir = TOOL_DIR))
-            end
+            # the configuration withholds the host name: the report names its output
+            # files without their directory, on the console and in the log file
+            records, console =
+                capture_stdout(() -> run_diagnostics(config; base_dir = TOOL_DIR))
             @test !isempty(records)
             @test all(r -> r.status == "ok", records)
-            if !Sys.iswindows()
-                @test !occursin(dir, console)
-                @test occursin("  Dataset               : ~/hardware_benchmark_", console)
-            end
+            @test !occursin(dir, console)
+            @test occursin("  Dataset               : hardware_benchmark_", console)
             named =
                 validate_config(altered(raw -> (raw["output"]["record_hostname"] = true)))
-            @test HD.shown_path(joinpath(homedir(), "runs", "a.csv"), named) ==
-                  joinpath(homedir(), "runs", "a.csv")
-            @test HD.shown_path(joinpath(homedir(), "runs", "a.csv"), config) ==
-                  joinpath("~", "runs", "a.csv")
+            @test HD.shown_path(joinpath(dir, "runs", "a.csv"), named) ==
+                  joinpath(dir, "runs", "a.csv")
+            @test HD.shown_path(joinpath(dir, "runs", "a.csv"), config) == "a.csv"
             @test occursin("Cross-engine verification", console)
             @test occursin("CPU thread scaling", console)
             @test occursin("throughput", console)
@@ -1273,7 +1269,7 @@ end
             log_text = read(joinpath(dir, only(filter(endswith(".log"), files))), String)
             @test occursin("CPU thread scaling", log_text)
             @test !occursin("\e[", log_text)
-            Sys.iswindows() || @test !occursin(dir, log_text)
+            @test !occursin(dir, log_text)
             csv_lines = readlines(joinpath(dir, only(filter(endswith(".csv"), files))))
             @test length(csv_lines) == length(records) + 1
             metadata = TOML.parsefile(joinpath(dir, only(sidecars)))

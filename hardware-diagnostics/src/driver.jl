@@ -158,11 +158,11 @@ end
     shown_path(path::AbstractString, config::BenchmarkConfig) -> String
 
 `path` as the report names it: as it is, or, when the host name is withheld
-(`record_hostname = false`), with the home directory written as `~`, since the report
-goes into the log file and a home directory names its user.
+(`record_hostname = false`), its file name alone. The report goes into the log file, and
+a directory can name its user, in the home directory or on a shared file system alike.
 """
 shown_path(path::AbstractString, config::BenchmarkConfig) =
-    config.record_hostname ? String(path) : replace(String(path), homedir() => "~")
+    config.record_hostname ? String(path) : String(basename(path))
 
 """
     run_diagnostics(config::BenchmarkConfig; base_dir = pwd(), loaded_backends = Symbol[])

@@ -87,8 +87,9 @@ a change belongs to it.
   sidecar still held the `versioninfo()` report of Julia whole, whose last section lists
   the `JULIA_*`, `LD_*` and `DYLD_*` variables with their values, paths that can name the
   user or the site; the section is now left out with the host name, as are the
-  environment and preference blocks of a GPU package's report, and the home directory is
-  written as `~` there and in the paths the report prints into the log file. The version of a GPU
+  environment and preference blocks of a GPU package's report, the home directory is
+  written as `~` there, and the report names its output files without their directory,
+  which the log file kept. The version of a GPU
   package is read from its project file before the package is loaded, so that a series
   this tool does not run on is refused in one line where it could fail to load with a
   stack trace; a pre-release counts with the series it leads to, as `[compat]` reads it.
