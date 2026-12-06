@@ -273,9 +273,10 @@ Order of the three-grid procedure from R = |ε₃₂/ε₂₁| = `ratio` and the
 which is p ln r₂₁ = ln R + q(p) with q(p) = ln((r₂₁ᵖ - s) / (r₃₂ᵖ - s)), the equation of
 Celik et al. without its absolute value. The right-hand side of the first form increases
 strictly with p from [`order_threshold`](@ref) to ∞, so the order is unique; it is
-ln R / ln r for a constant ratio r and is found by bisection otherwise, to 10⁻¹³ of its
-value, so that an order close to zero is found as closely as any other. The fixed-point
-iteration of the paper diverges on such grids once r₃₂ is well above r₂₁.
+ln R / ln r for a constant ratio r, one whose two values agree to the rounding of their
+quotients (2 eps), and is found by bisection otherwise, to 10⁻¹³ of its value, so that an
+order close to zero is found as closely as any other. The fixed-point iteration of the
+paper diverges on such grids once r₃₂ is well above r₂₁.
 
 Throws `ArgumentError` when R does not exceed the threshold, where no positive order
 exists (for a constant ratio, the differences between the grids do not shrink under
@@ -295,7 +296,10 @@ function observed_order(ratio::Float64, r21::Float64, r32::Float64, s::Float64)
         ),
     )
     a, b = log(r21), log(r32)
-    if isapprox(r21, r32; rtol = 1e-12)
+    # one ratio: the two quotients of the step sizes agree to their rounding. Ratios
+    # further apart are two ratios, since at a small order the root moves by their
+    # difference over ln² r
+    if isapprox(r21, r32; rtol = 2 * eps())
         p = log(ratio) / a
         p <= 1024 || throw(ArgumentError("the observed order exceeds 1024"))
         return p
@@ -362,8 +366,9 @@ with distinct, positive, finite h and finite values are given; for an F_s that i
 finite, below 1 or a `Bool`; when the
 quantity does not change between two grids; when φ₁ or φ₂ vanishes; when no positive
 order exists or the order is beyond 1024 ([`observed_order`](@ref)); when r₂₁ᵖ or r₃₂ᵖ
-overflows; and when the differences are so close to round-off that their rounding error
-could change the order by more than half its value.
+overflows; and when the differences are so close to round-off that their rounding error,
+with that of the two refinement ratios, could change the order by more than half its
+value.
 
 # Example
 ```julia
@@ -408,6 +413,11 @@ function grid_convergence(
     p = observed_order(ratio, r21, r32, s)
     # d ln R / dp is at least ln(min r) / 2, which bounds the change of p under that error
     uncertainty = 2 * roundoff / log(min(r21, r32))
+    # the ratios are quotients, each known to a unit in its last place. For a monotone
+    # series ln R tends to ln(ln r32 / ln r21) + p (ln r21 + ln r32) / 2 at a small
+    # order, so that those units move the order by up to 2 eps / (ln r21 ln r32); under
+    # oscillatory convergence the threshold is 1 whatever the ratios
+    s > 0 && (uncertainty += 2 * eps() / (log(r21) * log(r32)))
     uncertainty > p / 2 && throw(
         ArgumentError(
             "the round-off of the differences between the grids could change the observed order $p by up to $uncertainty, more than half of it",

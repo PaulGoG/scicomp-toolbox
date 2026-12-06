@@ -348,13 +348,19 @@ end
         # the order of unequal ratios against the equation it solves, evaluated at 512
         # bits: R(p) = r21^p (r32^p - s) / (r21^p - s) rounded to a Float64 fixes p to
         # about 10⁻¹⁶, so an order of 10⁻¹² is found to its third digit and better
-        model_ratio(p, s) = setprecision(BigFloat, 512) do
-            two, three = BigFloat(2)^BigFloat(p), BigFloat(3)^BigFloat(p)
-            return Float64(two * (three - s) / (two - s))
+        model_ratio(p, s, r21, r32) = setprecision(BigFloat, 512) do
+            lower, upper = BigFloat(r21)^BigFloat(p), BigFloat(r32)^BigFloat(p)
+            return Float64(lower * (upper - s) / (lower - s))
         end
-        for s in (1.0, -1.0), p in (1.0e-12, 1.0e-9, 1.0e-6, 1.0e-3, 0.5, 2.0, 7.0)
-            found = Convergence.observed_order(model_ratio(p, s), 2.0, 3.0, s)
-            @test abs(found - p) <= 2.0e-15 + 1.0e-12 * p
+        # ratios apart, the larger first, both close to 1, and 10⁻¹³ from equal, which
+        # are two ratios and not one. The rounding of R moves a small order by about
+        # eps over the slope (ln r21 + ln r32) / 2 of ln R
+        for (r21, r32) in ((2.0, 3.0), (3.0, 2.0), (1.1, 1.2), (2.0, 2.0 * (1 + 1.0e-13)))
+            slope = (log(r21) + log(r32)) / 2
+            for s in (1.0, -1.0), p in (1.0e-12, 1.0e-9, 1.0e-6, 1.0e-3, 0.5, 2.0, 7.0)
+                found = Convergence.observed_order(model_ratio(p, s, r21, r32), r21, r32, s)
+                @test abs(found - p) <= 4 * eps() / slope + 1.0e-12 * p
+            end
         end
         # at the threshold of unequal ratios the order is within round-off of zero and
         # is refused, monotone and oscillatory, where an order of 3 × 10⁻¹⁴ and an
@@ -363,6 +369,25 @@ end
         at_threshold = [1.0, 2.0, nextfloat(2.0 + log(3) / log(2))]
         @test_throws "round-off" grid_convergence(uneven_steps, at_threshold)
         @test_throws "round-off" grid_convergence(uneven_steps, [2.0, 1.0, nextfloat(2.0)])
+        # ratios 4 × 10⁻¹³ apart are two ratios: the order of this triplet is 9 × 10⁻¹⁵,
+        # within round-off, where the order of one ratio, 2 × 10⁻¹³, was returned
+        @test_throws "round-off" grid_convergence(
+            [1.0, 2.0, 4.0 + 4.0e-13],
+            [1.0, 2.0, 3.0 + 1.5e-13],
+        )
+        # the rounding of the ratios counts: at r21 = 1.05 and r32 = 1.12 / 1.05 it moves
+        # a small order by up to 2 eps / (ln r21 ln r32) = 1.4 × 10⁻¹³, more than half of
+        # the order 2 × 10⁻¹³ of these values, whose own rounding moves it by 2 × 10⁻¹⁴
+        close_steps = [1.0, 1.05, 1.12]
+        threshold = log(1.12 / 1.05) / log(1.05)
+        @test_throws "round-off" grid_convergence(
+            close_steps,
+            [-1.0, 1.0, 1.0 + 2 * threshold * (1 + 1.2e-14)],
+        )
+        # ten times that order is accepted
+        tenfold =
+            grid_convergence(close_steps, [-1.0, 1.0, 1.0 + 2 * threshold * (1 + 1.2e-13)])
+        @test 1.5e-12 < tenfold.order < 2.7e-12
         # a small order above the round-off keeps the identity of the ratio, |φ₁/φ₂|
         # for a monotone series: 0.5 here, to the digits the order is known to
         barely = grid_convergence(
