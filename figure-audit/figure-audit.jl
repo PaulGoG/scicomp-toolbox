@@ -190,18 +190,27 @@ function validate_settings(raw::AbstractDict)
             "[typography].require_subset must be a boolean, got $(repr(require_subset))",
         ),
     )
-    min_dpi = get(raster, "min_dpi", 300)
-    (min_dpi isa Integer && !(min_dpi isa Bool) && 1 <= min_dpi <= 10000) || throw(
-        ArgumentError(
-            "[raster].min_dpi must be an integer in [1, 10000], got $(repr(min_dpi))",
-        ),
+    min_dpi = bounded_integer(
+        raster,
+        "min_dpi",
+        300,
+        "[raster]",
+        "in [1, 10000]",
+        x -> 1 <= x <= 10000,
     )
     ocr_enabled = get(ocr, "enabled", true)
     ocr_enabled isa Bool ||
         throw(ArgumentError("[ocr].enabled must be a boolean, got $(repr(ocr_enabled))"))
     tesseract = get(ocr, "tesseract", "tesseract")
-    (tesseract isa AbstractString && !isempty(tesseract)) || throw(
-        ArgumentError("[ocr].tesseract must be a non-empty string, got $(repr(tesseract))"),
+    # a name or a path: something to read at either end, and no control character
+    (
+        tesseract isa AbstractString &&
+        occursin(r"\A\S(?:.*\S)?\z"s, tesseract) &&
+        !any(iscntrl, tesseract)
+    ) || throw(
+        ArgumentError(
+            "[ocr].tesseract must be the name or the path of a program, without blank ends or control characters, got $(repr(tesseract))",
+        ),
     )
     ocr_render_dpi = bounded_integer(
         ocr,
@@ -997,7 +1006,17 @@ counted(n::Integer, noun::AbstractString) = n == 1 ? "1 $noun" : "$n $(noun)s"
 const HOCR_WORD = r"<(\w+)(\s[^>]*?\bclass\s*=\s*([\"'])ocrx_word\3[^>]*)>(.*?)</\1\s*>"s
 const HOCR_BBOX = r"\bbbox\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)\s+(-?\d+)"
 const HOCR_CONFIDENCE = r"\bx_wconf\s+(-?\d+)"
-const NUMERAL = r"^[-−+]?[0-9]+(?:\.[0-9]+)?$"
+# a minus sign is read as a hyphen or as one of the dashes
+const NUMERAL = r"^[-−–—+]?[0-9]+(?:\.[0-9]+)?$"
+
+# Page segmentation modes the render is read with: 11 finds sparse text, as tick labels
+# are; 6 reads the page as one block and finds single digits that 11 passes over
+const OCR_PAGE_MODES = (11, 6)
+const INK_MARGIN = 1          # widening of a word box in which its ink is sought [px]
+const INK_CONTRAST = 0.2      # smallest contrast of ink against its ground, of the range of luminance
+const DIGIT_FRACTION = 0.6    # a digit is at least this fraction of the tallest glyph of its word high
+const BASELINE_SLACK = 0.15   # and ends within this fraction of that height above the lowest digit
+const STROKE_ASPECT = 8.0     # a glyph higher than this many of its widths is a rule, not a digit
 
 """
     parse_hocr_words(hocr::AbstractString)
@@ -1040,20 +1059,152 @@ function parse_hocr_words(hocr::AbstractString)
 end
 
 """
-    numeral_heights_mm(hocr::AbstractString, render_dpi::Real, min_confidence::Integer)
-        -> Vector{Float64}
+    read_luminance(png::AbstractString) -> Union{Matrix{UInt8}, Nothing}
 
-Printed heights [mm] of the numerals in the hOCR output `hocr` of a render at
-`render_dpi` at the printed width: the words of [`parse_hocr_words`](@ref) that read as
-an integer or decimal number with an optional sign and have a confidence of at least
-`min_confidence` [%], each the height of its box. A number with a decimal comma is left
-out: the comma descends below the digits and would raise the box.
+Luminance of the pixels of the PNG file `png`, 0 for black to 255 for white, indexed
+`[column, row]` from the top left. `nothing` when Cairo cannot decode the file or holds
+it in another format than eight bits per channel.
 """
-numeral_heights_mm(hocr::AbstractString, render_dpi::Real, min_confidence::Integer) =
-    Float64[
-        (word.y1 - word.y0) / render_dpi * 25.4 for word in parse_hocr_words(hocr) if
+function read_luminance(png::AbstractString)
+    surface = Cairo.read_from_png(png)
+    width, height = round(Int, surface.width), round(Int, surface.height)
+    (Cairo.status(surface) == 0 && width > 0 && height > 0) || return nothing
+    format = ccall(
+        (:cairo_image_surface_get_format, Cairo.libcairo),
+        Cint,
+        (Ptr{Cvoid},),
+        surface.ptr,
+    )
+    format in (Cairo.FORMAT_ARGB32, Cairo.FORMAT_RGB24) || return nothing
+    stride = ccall(
+        (:cairo_image_surface_get_stride, Cairo.libcairo),
+        Cint,
+        (Ptr{Cvoid},),
+        surface.ptr,
+    )
+    Cairo.flush(surface)
+    luminance = Matrix{UInt8}(undef, width, height)
+    GC.@preserve surface begin
+        # one 32-bit word per pixel, red in bits 16 to 23, green in 8 to 15, blue in 0 to 7
+        pixels =
+            unsafe_wrap(Array, Cairo.image_surface_get_data(surface), (stride ÷ 4, height))
+        for row in 1:height, column in 1:width
+            pixel = pixels[column, row]
+            red, green, blue = (pixel >> 16) & 0xff, (pixel >> 8) & 0xff, pixel & 0xff
+            luminance[column, row] = (299 * red + 587 * green + 114 * blue) ÷ 1000
+        end
+    end
+    return luminance
+end
+
+"""
+    digit_height(luminance::Matrix{UInt8}, box::NTuple{4, Int}) -> Union{Float64, Nothing}
+
+Height [px] of the digits of a numeral whose word box in the render `luminance` is
+`box = (x0, y0, x1, y1)`, pixels counted from the top left as hOCR does. The box of a
+word is some pixels larger than its ink, and it holds a raised exponent that was read as
+a digit, so the ink itself is measured. Ink is what differs from the ground of the box,
+its median luminance, by more than half of the largest difference found there. The ink
+falls into glyphs, runs of neighbouring columns; the digits are the glyphs at least
+`DIGIT_FRACTION` of the tallest high that end within `BASELINE_SLACK` of that height
+above the lowest of them, which leaves out a minus sign, a decimal point and an
+exponent, and the height is the median of theirs. A glyph more than `STROKE_ASPECT`
+times as high as wide is a rule or a tick mark and is left out. `nothing` when the box
+shows no ink of a contrast of `INK_CONTRAST` or no such glyph.
+"""
+function digit_height(luminance::Matrix{UInt8}, box::NTuple{4, Int})
+    width, height = size(luminance)
+    columns = max(1, box[1] + 1 - INK_MARGIN):min(width, box[3] + INK_MARGIN)
+    rows = max(1, box[2] + 1 - INK_MARGIN):min(height, box[4] + INK_MARGIN)
+    (isempty(columns) || isempty(rows)) && return nothing
+    region = @view luminance[columns, rows]
+    ground = round(Int, median_value(vec(region)))
+    lo, hi = Int.(extrema(region))
+    contrast = max(ground - lo, hi - ground)
+    contrast >= INK_CONTRAST * 255 || return nothing
+    inked(value) = 2 * abs(Int(value) - ground) > contrast
+    # glyphs as (width, top row, bottom row)
+    glyphs = NTuple{3, Int}[]
+    run, top, bottom = 0, typemax(Int), 0
+    for column in axes(region, 1)
+        first_row, last_row = 0, 0
+        for row in axes(region, 2)
+            inked(region[column, row]) || continue
+            first_row == 0 && (first_row = row)
+            last_row = row
+        end
+        if first_row == 0
+            run > 0 && push!(glyphs, (run, top, bottom))
+            run, top, bottom = 0, typemax(Int), 0
+        else
+            run, top, bottom = run + 1, min(top, first_row), max(bottom, last_row)
+        end
+    end
+    run > 0 && push!(glyphs, (run, top, bottom))
+    filter!(glyph -> glyph[3] - glyph[2] + 1 <= STROKE_ASPECT * glyph[1], glyphs)
+    isempty(glyphs) && return nothing
+    heights = [glyph[3] - glyph[2] + 1 for glyph in glyphs]
+    tallest = maximum(heights)
+    digits = [n for n in eachindex(glyphs) if heights[n] >= DIGIT_FRACTION * tallest]
+    baseline = maximum(glyphs[n][3] for n in digits)
+    standing =
+        [heights[n] for n in digits if glyphs[n][3] >= baseline - BASELINE_SLACK * tallest]
+    return Float64(median_value(standing))
+end
+
+"Median of `values`, the mean of the two middle ones for an even number."
+function median_value(values::AbstractVector)
+    sorted = sort(values)
+    n = length(sorted)
+    middle = n ÷ 2
+    return isodd(n) ? Float64(sorted[middle + 1]) :
+           (Float64(sorted[middle]) + Float64(sorted[middle + 1])) / 2
+end
+
+"Whether two words stand in the same place: their boxes share more than half of the smaller."
+function same_place(a, b)
+    shared =
+        max(0, min(a.x1, b.x1) - max(a.x0, b.x0)) *
+        max(0, min(a.y1, b.y1) - max(a.y0, b.y0))
+    smaller = min((a.x1 - a.x0) * (a.y1 - a.y0), (b.x1 - b.x0) * (b.y1 - b.y0))
+    return smaller > 0 && 2 * shared > smaller
+end
+
+"""
+    numeral_heights_mm(words, luminance::Matrix{UInt8}, render_dpi::Real,
+                       min_confidence::Integer) -> Vector{Float64}
+
+Printed heights [mm] of the numerals among `words`, as [`parse_hocr_words`](@ref)
+returns them for one or several readings of the render `luminance`, made at
+`render_dpi` at the printed width. A numeral is a word that reads as an integer or
+decimal number with an optional sign and has a confidence of at least `min_confidence`
+[%]; one read in the same place twice counts once, by its more confident reading. Its
+height is that of its digits in the render ([`digit_height`](@ref)); a word in whose box
+no digit is found is left out. A number with a decimal comma is left out as well: the
+comma descends below the digits.
+"""
+function numeral_heights_mm(
+    words,
+    luminance::Matrix{UInt8},
+    render_dpi::Real,
+    min_confidence::Integer,
+)
+    numerals = [
+        word for word in words if
         word.confidence >= min_confidence && occursin(NUMERAL, word.text)
     ]
+    sort!(numerals; by = word -> word.confidence, rev = true)
+    kept = eltype(numerals)[]
+    for word in numerals
+        any(other -> same_place(word, other), kept) || push!(kept, word)
+    end
+    heights = Float64[]
+    for word in kept
+        pixels = digit_height(luminance, (word.x0, word.y0, word.x1, word.y1))
+        pixels === nothing || push!(heights, pixels / render_dpi * 25.4)
+    end
+    return heights
+end
 
 """
     render_height(figure, pixels::Int) -> Int
@@ -1103,6 +1254,8 @@ function render_png(
 end
 function render_png(figure::PngFigure, ::AuditSettings, ::Float64, pixels::Int, png::String)
     source = Cairo.read_from_png(figure.path)
+    # a file whose header reads and whose image data do not decode
+    Cairo.status(source) == 0 || return false
     surface =
         Cairo.CairoImageSurface(pixels, render_height(figure, pixels), Cairo.FORMAT_ARGB32)
     context = Cairo.CairoContext(surface)
@@ -1146,12 +1299,14 @@ end
     measure_numerals(figure, settings, target_mm) -> CheckResult
 
 The measurement of [`check_numerals`](@ref): render the figure at the printed width
-`target_mm` in a temporary directory, read it with Tesseract (`--psm 11 -l <language>
-hocr`, the language data of `ocr_language`) and judge the median printed height of the
-numerals against `min_digit_mm`. The details of a result name the Tesseract version
-read by [`tesseract_version`](@ref). Skipped when OCR is switched off, Tesseract is not
-found, the render would exceed `ocr_max_megapixels` or fails, Tesseract cannot be
-started or fails, or fewer than three numerals are read.
+`target_mm` in a temporary directory, read it with Tesseract twice (`--psm 11` and
+`--psm 6`, `-l <language> hocr`, the language data of `ocr_language`), measure the
+digits of every numeral found in the render itself ([`numeral_heights_mm`](@ref)) and
+judge the median of their printed heights against `min_digit_mm`. The details of a
+result name the Tesseract version read by [`tesseract_version`](@ref). Skipped when OCR
+is switched off, Tesseract is not found, the render would exceed `ocr_max_megapixels`
+or fails, Tesseract cannot be started or fails (its own first line of explanation is
+quoted), or fewer than three numerals are read.
 """
 function measure_numerals(figure, settings::AuditSettings, target_mm::Float64)
     settings.ocr_enabled || return CheckResult(:numerals, :skip, "OCR switched off")
@@ -1172,27 +1327,51 @@ function measure_numerals(figure, settings::AuditSettings, target_mm::Float64)
         render_png(figure, settings, target_mm, pixels, png) ||
             return CheckResult(:numerals, :skip, "render failed; numerals not measured")
         language = settings.ocr_language
-        process = try
-            run(
-                pipeline(
-                    ignorestatus(`$tesseract $png $base --psm 11 -l $language hocr`);
-                    stdout = devnull,
-                    stderr = devnull,
-                ),
-            )
-        catch exception
-            # the program cannot be started
-            exception isa Base.IOError || rethrow()
-            return CheckResult(:numerals, :skip, "tesseract failed; numerals not measured")
+        words = empty(parse_hocr_words(""))
+        for mode in OCR_PAGE_MODES
+            output = "$(base)_$mode"
+            message = IOBuffer()
+            process = try
+                run(
+                    pipeline(
+                        ignorestatus(
+                            `$tesseract $png $output --psm $mode -l $language hocr`,
+                        );
+                        stdout = devnull,
+                        stderr = message,
+                    ),
+                )
+            catch exception
+                # the program cannot be started
+                exception isa Base.IOError || rethrow()
+                return CheckResult(
+                    :numerals,
+                    :skip,
+                    "tesseract failed; numerals not measured",
+                )
+            end
+            hocr = output * ".hocr"
+            if !(success(process) && isfile(hocr))
+                # what Tesseract says of its failure, such as language data it lacks
+                said = strip(first(split(strip(String(take!(message))), '\n')))
+                reason = isempty(said) ? "" : " ($said)"
+                return CheckResult(
+                    :numerals,
+                    :skip,
+                    "tesseract failed$reason; numerals not measured",
+                )
+            end
+            append!(words, parse_hocr_words(read(hocr, String)))
         end
-        hocr = base * ".hocr"
-        (success(process) && isfile(hocr)) || return CheckResult(
+        luminance = read_luminance(png)
+        luminance === nothing && return CheckResult(
             :numerals,
             :skip,
-            "tesseract failed; numerals not measured",
+            "render not readable; numerals not measured",
         )
         return numeral_heights_mm(
-            read(hocr, String),
+            words,
+            luminance,
             settings.ocr_render_dpi,
             settings.ocr_min_confidence,
         )

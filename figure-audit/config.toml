@@ -17,7 +17,7 @@ min_dpi = 300  # smallest resolution of raster content at the printed size [dpi]
 
 [ocr]
 enabled = true  # whether figures without readable text are measured by OCR; true | false
-tesseract = "tesseract"  # executable of Tesseract OCR; the check is skipped when it is not found
+tesseract = "tesseract"  # name or path of the Tesseract program, without blank ends; the check is skipped when it is not found
 render_dpi = 600  # resolution of the render that is read, at the printed width [dpi]; integer in [150, 2400]
 min_confidence = 80  # lowest word confidence of a numeral that counts [%]; integer in [0, 100]
 language = "eng"  # language data Tesseract reads with; letters, digits, "_" and "+"

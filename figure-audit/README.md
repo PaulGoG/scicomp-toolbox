@@ -61,7 +61,7 @@ file exists.
 | `pages` | PDF | one page | warn |
 | `fonts` | PDF | every font embedded and subset, none of Type 3 | fail when a font is not embedded; warn for Type 3 or an unsubset font, fail for the latter under `require_subset` (Type 3 fonts carry no subset tag and are exempt); info for live SVG text |
 | `text_size` | PDF | smallest lettering, scaled to the target width, at least `min_font_pt`; smallest sub- or superscript at least `min_script_pt` | fail |
-| `numerals` | PNG, PDF without text | median height of the numerals read by OCR at least `min_digit_mm` | warn; skip when Tesseract is not installed, when fewer than three numerals are read, or with `--no-ocr` |
+| `numerals` | PNG, PDF without text | median height of the digits of the numerals found by OCR, measured in the render, at least `min_digit_mm` | warn; skip when Tesseract is not installed or fails, when fewer than three numerals are read, or with `--no-ocr` |
 | `raster` | PNG, PDF, SVG | PNG: pixel width over the target width at least `min_dpi`; PDF: every embedded image at least `min_dpi` once printed, along its coarser axis | fail for a PNG; warn for a PDF, and for any image embedded in an SVG |
 | `vector` | PNG | no PDF or SVG of the same name in the directory | warn |
 | `colour` | PNG, PDF | information only: colour type and bit depth, colour spaces of embedded images | info |
@@ -110,16 +110,27 @@ as a run of its own.
 
 A raster figure, or a PDF whose text was converted to outlines, gives `text_size`
 nothing to read; its numerals are measured by OCR instead. The figure is rendered at
-`render_dpi` at the printed width, a PDF within its CropBox, Tesseract reads the render
-with `--psm 11` and the language data named by `language`, and every word that reads as
-a number with a confidence of at least `min_confidence` contributes the height of its
-box. Numbers with a decimal comma are left out, since the comma descends below the
-digits and would raise the box. The median of these heights is compared with
-`min_digit_mm`. The height is that of the digits, 0.64 em in Computer Modern and
-0.73 em in DejaVu Sans, so the default of 1.6 mm is 7 pt in Computer Modern and 6.2 pt
-in DejaVu Sans. The result names the Tesseract version, since the measurement depends on
-that program and its language data. Recognition has errors of its own, so a low median
-warns and does not fail.
+`render_dpi` at the printed width, a PDF within its CropBox, and Tesseract reads the
+render twice with the language data named by `language`: with `--psm 11`, which finds
+sparse text such as tick labels, and with `--psm 6`, which finds single digits that the
+first passes over. Tesseract only says where the numbers are. Every word that reads as a
+number with a confidence of at least `min_confidence` is measured in the render itself:
+the ink inside its box falls into glyphs, and the height is that of the glyphs that
+stand on the baseline at the full height of the word, so that the margin of the box, a
+minus sign, a decimal point and a raised exponent do not count. A number read in both
+passes counts once, and numbers with a decimal comma are left out, since the comma
+descends below the digits. The median of these heights is compared with `min_digit_mm`.
+
+The height is that of the ink of the digits. In Computer Modern they are 0.67 to 0.69 em
+high, round digits reaching below the baseline and above the flat ones, and about
+0.73 em in DejaVu Sans, so the default of 1.6 mm is about 6.7 pt in Computer Modern and
+6.2 pt in DejaVu Sans. On tick labels drawn at a known size, upright, the measurement
+agrees with the outlines of the glyphs to a pixel of the render, 0.04 mm at 600 dpi.
+What it does not read: tick labels turned by 45° are not recognised by Tesseract, and
+neither are most powers of ten; a figure whose only numerals are of these kinds is
+skipped for having fewer than three numerals read, which the detail of the check states. The result names the Tesseract version, since the reading
+depends on that program and its language data. Recognition has errors of its own, so a
+low median warns and does not fail.
 Tesseract is a system program (`dnf install tesseract` or `apt install tesseract-ocr`);
 without it the check is skipped.
 
@@ -156,7 +167,10 @@ fixtures, the file collection, the report, the CSV and the command line. The par
 the `pdffonts` and `pdfimages` tables are tested on literal output, page boxes and
 rotation on PDF files written by hand. The reading of text runs is tested on literal
 `pdftohtml` output, the classification of scripts on runs set by hand at the limits of
-each rule and on labels drawn with an exponent, upright and turned. The OCR measurement
-runs through a stand-in for Tesseract that returns a fixed reading and records the size
-of the render it was given; where Tesseract is installed, numerals drawn at a known size
-are read with it and compared with the height of their ink.
+each rule and on labels drawn with an exponent, upright and turned. The measurement of
+the digits is tested on renders set by hand, with a decimal point, a minus sign, an
+exponent and a rule beside them. The OCR runs through a stand-in for Tesseract that
+returns a fixed reading and records the size of the render it was given, on figures that
+show blocks of known height where that reading has its numbers; where Tesseract is
+installed, numerals drawn at a known size are read with it and compared with the height
+of their ink.

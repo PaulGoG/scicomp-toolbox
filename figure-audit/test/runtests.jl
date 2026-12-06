@@ -206,11 +206,17 @@ end
 
 """
 A stand-in for Tesseract in `dir`: an executable that records the pixel size of the PNG it
-is given and its arguments in `dir/calls.log`, writes `hocr` as its output and ends with
-`status`; asked for its version, it answers `tesseract 9.9.9`. It is started through the
-Julia that runs the tests.
+is given and its arguments in `dir/calls.log`, writes `hocr` as its output, prints
+`message` on standard error when it is not empty and ends with `status`; asked for its
+version, it answers `tesseract 9.9.9`. It is started through the Julia that runs the
+tests.
 """
-function tesseract_stub(dir::AbstractString, hocr::AbstractString; status::Integer = 0)
+function tesseract_stub(
+    dir::AbstractString,
+    hocr::AbstractString;
+    status::Integer = 0,
+    message::AbstractString = "",
+)
     script = joinpath(dir, "stub.jl")
     write(joinpath(dir, "canned.hocr"), hocr)
     write(
@@ -229,6 +235,7 @@ function tesseract_stub(dir::AbstractString, hocr::AbstractString; status::Integ
             println(io, width, " ", height, " ", join(ARGS[3:end], " "))
         end
         $(status) == 0 && cp(joinpath(@__DIR__, "canned.hocr"), base * ".hocr")
+        isempty($(repr(message))) || println(stderr, $(repr(message)))
         exit($(status))
         """,
     )
@@ -279,6 +286,10 @@ hocr_word(
             ("ocr", "enabled", 1),
             ("ocr", "tesseract", ""),
             ("ocr", "tesseract", 3),
+            ("ocr", "tesseract", "   "),
+            ("ocr", "tesseract", "tesseract\n"),
+            ("ocr", "tesseract", " tesseract"),
+            ("ocr", "tesseract", "tesser\0act"),
             ("ocr", "render_dpi", 149),
             ("ocr", "render_dpi", 2401),
             ("ocr", "render_dpi", 600.0),
@@ -922,16 +933,100 @@ hocr_word(
                 parse_hocr_words(hocr_word("5", 0, 0, 10, "99999999999999999999", 95)),
             )
             @test tesseract_version(joinpath(dir, "no-such-program")) == "unknown"
+            # a render in which every word of the reading above has a block of ink, 20 px
+            # wide and as high as its box, 10 px from the left end of the box: a digit as
+            # high as its box says
+            blocks = [(word.x0, word.y0, word.y1) for word in words]
+            push!(blocks, (1100, 100, 147))
+            page = fill(0xff, 2400, 1200)
+            for (x0, y0, y1) in blocks
+                page[(x0 + 11):(x0 + 30), (y0 + 1):y1] .= 0x00
+            end
             # the numerals with a confidence of 80 or more are 47, 48, 46 and 50 px high;
             # at 600 dpi, 47 px are 47 / 600 × 25.4 = 1.98967 mm. The number with a decimal
-            # comma, whose box reaches below the digits, is left out
-            heights = numeral_heights_mm(hocr, 600, 80)
-            @test heights ≈ [47, 48, 46, 50] ./ 600 .* 25.4
-            @test heights[1] ≈ 1.98967 atol = 1.0e-5
-            @test length(numeral_heights_mm(hocr, 600, 79)) == 5
-            @test length(numeral_heights_mm(hocr, 600, 92)) == 1
-            @test isempty(numeral_heights_mm(hocr, 600, 97))
-            @test numeral_heights_mm(hocr, 300, 80) ≈ 2 .* heights
+            # comma, whose box reaches below the digits, is left out; the dash of "−3" is
+            # a minus sign whichever dash it was read as
+            heights = sort(numeral_heights_mm(words, page, 600, 80))
+            @test heights ≈ [46, 47, 48, 50] ./ 600 .* 25.4
+            @test heights[2] ≈ 1.98967 atol = 1.0e-5
+            @test length(numeral_heights_mm(words, page, 600, 79)) == 5
+            @test length(numeral_heights_mm(words, page, 600, 92)) == 1
+            @test isempty(numeral_heights_mm(words, page, 600, 97))
+            @test sort(numeral_heights_mm(words, page, 300, 80)) ≈ 2 .* heights
+            for dash in ("-", "–", "—", "+")
+                read = parse_hocr_words(hocr_word(dash * "3", 500, 101, 560, 147, 88))
+                @test numeral_heights_mm(read, page, 600, 80) ≈ [46 / 600 * 25.4]
+            end
+            # a numeral read twice in one place counts once, by the surer reading; where
+            # the render shows no ink in its box, it does not count
+            twice = vcat(words, words)
+            @test sort(numeral_heights_mm(twice, page, 600, 80)) ≈ heights
+            shifted = parse_hocr_words(hocr_word("12", 290, 95, 400, 155, 99))
+            @test numeral_heights_mm(vcat(words[2:2], shifted), page, 600, 80) ≈
+                  [48 / 600 * 25.4]
+            @test isempty(numeral_heights_mm(words, fill(0xff, 2400, 1200), 600, 80))
+
+            # the digits of a word in the render: three blocks of 40 px on one baseline
+            # with a decimal point, behind a minus sign and under an exponent 28 px high
+            # that ends 22 px above the baseline, in a box 3 px larger than the ink
+            glyphs!(matrix, ink) = begin
+                matrix[21:44, 31:70] .= ink      # a digit
+                matrix[50:55, 65:70] .= ink      # the decimal point
+                matrix[61:84, 31:70] .= ink      # a digit
+                matrix[91:114, 31:70] .= ink     # a digit
+                matrix[4:16, 49:51] .= ink       # the minus sign
+                matrix[121:138, 21:48] .= ink    # the exponent
+                matrix
+            end
+            word_box = (0, 17, 141, 73)
+            @test digit_height(glyphs!(fill(0xff, 150, 90), 0x00), word_box) == 40.0
+            # light on dark, and grey on white, as far as the contrast carries
+            @test digit_height(glyphs!(fill(0x10, 150, 90), 0xf0), word_box) == 40.0
+            @test digit_height(glyphs!(fill(0xff, 150, 90), 0x80), word_box) == 40.0
+            @test digit_height(glyphs!(fill(0xff, 150, 90), 0xe0), word_box) === nothing
+            # the fringe of an edge: a row covered by less than half is ground, one
+            # covered by more is ink
+            soft = glyphs!(fill(0xff, 150, 90), 0x00)
+            for columns in (21:44, 61:84, 91:114)
+                soft[columns, 30] .= 0x90
+                soft[columns, 71] .= 0x60
+            end
+            @test digit_height(soft, word_box) == 41.0
+            # a rule beside the word is no digit; a rule alone is no numeral
+            ruled = glyphs!(fill(0xff, 150, 90), 0x00)
+            ruled[146:147, 19:72] .= 0x00
+            @test digit_height(ruled, (0, 17, 149, 73)) == 40.0
+            alone = fill(0xff, 150, 90)
+            alone[70:71, 11:80] .= 0x00
+            @test digit_height(alone, (60, 5, 80, 85)) === nothing
+            # a box at the edge of the render, and one outside it
+            @test digit_height(glyphs!(fill(0xff, 150, 90), 0x00), (-5, -5, 150, 90)) ==
+                  40.0
+            @test digit_height(fill(0xff, 150, 90), (200, 10, 220, 50)) === nothing
+
+            # the pixels of a PNG as luminance, indexed by column and row from the top
+            # left: white, black, and pure red at 0.299 of 255
+            mktempdir() do scratch
+                surface = CairoRGBSurface(40, 20)
+                cr = CairoContext(surface)
+                set_source_rgb(cr, 1, 1, 1)
+                paint(cr)
+                set_source_rgb(cr, 0, 0, 0)
+                rectangle(cr, 10, 5, 4, 6)
+                fill(cr)
+                set_source_rgb(cr, 1, 0, 0)
+                rectangle(cr, 30, 15, 2, 2)
+                fill(cr)
+                png = joinpath(scratch, "pixels.png")
+                write_to_png(surface, png)
+                luminance = read_luminance(png)
+                @test size(luminance) == (40, 20)
+                @test luminance[1, 1] == 0xff && luminance[40, 20] == 0xff
+                @test all(==(0x00), luminance[11:14, 6:11])
+                @test luminance[10, 6] == 0xff && luminance[11, 5] == 0xff
+                @test all(==(0x4c), luminance[31:32, 16:17])
+                @test read_luminance(fixture("broken.png")) === nothing
+            end
 
             mktempdir() do scratch
                 stub = tesseract_stub(mkpath(joinpath(scratch, "good")), hocr)
@@ -941,45 +1036,77 @@ hocr_word(
                     report = audit_figure(fixture(name), with; target_mm = Float64(target_mm))
                     (status_of(report, :numerals), detail_of(report, :numerals))
                 end
-                # a PNG 2100 × 1200 px printed 178 mm wide is read at 600 dpi: 4205 × 2403
-                # px. The median of 46, 47, 48 and 50 px is 47.5 px, 2.01 mm; the smallest
-                # 1.95 mm
-                @test numerals("fig.png", 178) == (
+                # two figures that show the blocks of the render above where the reading
+                # has its words. A PNG of 2400 × 1200 px at 600 dpi, 101.6 mm wide, is
+                # read as it is; in a PDF of 86 mm × 60 mm a block is set in points, a
+                # pixel of the render at 600 dpi being 0.12 pt
+                digits_png = joinpath(scratch, "digits.png")
+                surface = CairoRGBSurface(2400, 1200)
+                cr = CairoContext(surface)
+                set_source_rgb(cr, 1, 1, 1)
+                paint(cr)
+                set_source_rgb(cr, 0, 0, 0)
+                for (x0, y0, y1) in blocks
+                    rectangle(cr, x0 + 10, y0, 20, y1 - y0)
+                    fill(cr)
+                end
+                write_to_png(surface, digits_png)
+                insert_phys!(digits_png, UInt32(23622))
+                digits_pdf = joinpath(scratch, "digits.pdf")
+                draw_pdf(digits_pdf, 86MM, 60MM) do cr
+                    for (x0, y0, y1) in blocks
+                        rectangle(
+                            cr,
+                            0.12 * (x0 + 10),
+                            0.12 * y0,
+                            0.12 * 20,
+                            0.12 * (y1 - y0),
+                        )
+                        fill(cr)
+                    end
+                end
+                # the median of 46, 47, 48 and 50 px is 47.5 px, 2.01 mm; the smallest
+                # 1.95 mm. The render is read twice, and what both readings hold counts once
+                @test numerals(digits_png, 101.6) == (
                     :pass,
                     "numerals 2.01 mm high, median of 4 read by OCR (tesseract 9.9.9); smallest 1.95 mm",
                 )
-                @test calls() == ["4205 2403 --psm 11 -l eng hocr"]
+                @test calls() ==
+                      ["2400 1200 --psm 11 -l eng hocr", "2400 1200 --psm 6 -l eng hocr"]
                 @test tesseract_version(stub) == "9.9.9"
-                # a PDF without text, 86 mm × 60 mm: 2031.5 px × 1417.3 px
-                @test first(numerals("notext.pdf", 86)) == :pass
+                # the PDF: 2031.5 px × 1417.3 px, the same blocks, the same heights
+                @test numerals(digits_pdf, 86) == (
+                    :pass,
+                    "numerals 2.01 mm high, median of 4 read by OCR (tesseract 9.9.9); smallest 1.95 mm",
+                )
                 width, height = parse.(Int, split(last(calls()))[1:2])
                 @test abs(width - 2031.5) <= 1 && abs(height - 1417.3) <= 1
                 # printed at half the width, half the pixels
-                numerals("notext.pdf", 43)
+                numerals(digits_pdf, 43)
                 width, height = parse.(Int, split(last(calls()))[1:2])
                 @test abs(width - 1015.7) <= 1 && abs(height - 708.7) <= 1
                 # a median below the floor warns, and the figure does not fail for it
                 strict = with_settings(ocr; min_digit_mm = 2.02)
-                @test numerals("notext.pdf", 86; with = strict) == (
+                @test numerals(digits_pdf, 86; with = strict) == (
                     :warn,
                     "numerals 2.01 mm high, median of 4 read by OCR (tesseract 9.9.9; minimum 2.02 mm); smallest 1.95 mm",
                 )
-                report = audit_figure(fixture("notext.pdf"), strict; target_mm = 86.0)
+                report = audit_figure(digits_pdf, strict; target_mm = 86.0)
                 @test worst_status(report) == :warn
                 # at the floor itself it passes: compared at the two decimals reported
                 at_floor = with_settings(ocr; min_digit_mm = 2.01)
-                @test first(numerals("notext.pdf", 86; with = at_floor)) == :pass
-                # the same boxes in a render at 300 dpi are twice as high in print
+                @test first(numerals(digits_pdf, 86; with = at_floor)) == :pass
+                # the render follows the resolution asked: 1200 × 600 px at 300 dpi
                 coarse = with_settings(ocr; ocr_render_dpi = 300)
-                @test numerals("fig.png", 178; with = coarse) == (
-                    :pass,
-                    "numerals 4.02 mm high, median of 4 read by OCR (tesseract 9.9.9); smallest 3.89 mm",
-                )
-                @test last(calls()) == "2102 1201 --psm 11 -l eng hocr"
+                numerals(digits_png, 101.6; with = coarse)
+                @test last(calls()) == "1200 600 --psm 6 -l eng hocr"
                 # two numerals with a confidence of 90 or more are too few
                 picky = with_settings(ocr; ocr_min_confidence = 90)
-                @test numerals("fig.png", 178; with = picky) ==
+                @test numerals(digits_png, 101.6; with = picky) ==
                       (:skip, "fewer than three numerals read")
+                # a figure that shows nothing where the reading has its numerals
+                @test numerals("fig.png", 178) == (:skip, "fewer than three numerals read")
+                @test last(calls()) == "4205 2403 --psm 6 -l eng hocr"
                 # a render beyond 200 megapixels is not made: 400 mm at 2400 dpi
                 huge = with_settings(ocr; ocr_render_dpi = 2400)
                 count = length(calls())
@@ -993,7 +1120,8 @@ hocr_word(
                 # the language data are a setting
                 german = with_settings(ocr; ocr_language = "deu")
                 numerals("fig.png", 178; with = german)
-                @test last(calls()) == "4205 2403 --psm 11 -l deu hocr"
+                @test calls()[(end - 1):end] ==
+                      ["4205 2403 --psm 11 -l deu hocr", "4205 2403 --psm 6 -l deu hocr"]
                 # a page is rendered within its CropBox, the box whose width the audit
                 # reads: 86 mm × 60 mm here, inside a MediaBox twice as large
                 boxed = joinpath(scratch, "boxed.pdf")
@@ -1026,6 +1154,21 @@ hocr_word(
                     178;
                     with = with_settings(ocr; tesseract = failing),
                 ) == (:skip, "tesseract failed; numerals not measured")
+                # what the program says of its failure is passed on, its first line
+                speaking = tesseract_stub(
+                    mkpath(joinpath(scratch, "said")),
+                    hocr;
+                    status = 1,
+                    message = "Error opening data file zzz.traineddata\nPlease make sure",
+                )
+                @test numerals(
+                    "fig.png",
+                    178;
+                    with = with_settings(ocr; tesseract = speaking),
+                ) == (
+                    :skip,
+                    "tesseract failed (Error opening data file zzz.traineddata); numerals not measured",
+                )
                 # a program that cannot be started is a failure of the same kind
                 broken = joinpath(scratch, "unstartable")
                 write(broken, "#!/nonexistent/interpreter\n")
