@@ -169,6 +169,12 @@ added on one side.
 """
 const MARGIN_GAIN = 2.0
 
+"""
+Share of its width and of its height that every axis keeps under [`fit_margins!`](@ref)
+unless the call says otherwise: a widening that would leave an axis less is not made.
+"""
+const MARGIN_PANEL_SHARE = 0.5
+
 # tight_*ticklabel_spacing!, the ticklabelspace of a colour bar, the padding of the layout
 # as GridLayoutBase.Outside and GridLayoutBase.update! are not public API of Makie; its
 # version is bounded in [compat], and the tests of align_labels! and fit_margins! pin the
@@ -239,6 +245,9 @@ function frame_within(inner::Axis, outer::Axis)
            a[4] <= b[4] + EDGE_TOLERANCE
 end
 
+"Whether the frame of `outer` holds that of `inner` and is not the same frame."
+holds(outer::Axis, inner::Axis) = frame_within(inner, outer) && !frame_within(outer, inner)
+
 """
     align_labels!(fig::Figure) -> Figure
 
@@ -248,14 +257,17 @@ width of their tick labels, and return `fig`. The edge is the left one for y-axe
 left, the right one for y-axes on the right, the bottom one for x-axes at the bottom and
 the top one for x-axes at the top; edges within one canvas unit of each other are shared.
 An axis whose tick labels or axis label on that side are hidden, or whose label is empty,
-is left out, and a group of one is left alone. Of two axes over the same frame that
+is left out, and a group of one is left alone. Above an x-axis at the top a title or a
+subtitle counts like the label, since it stands above the tick labels as well: the
+titles of such panels come to stand on one line. Of two axes over the same frame that
 stand on the same side neither is touched, since their labels would be set on one
-another. An axis whose frame lies inside that of another axis standing on that side, an
-inset, is aligned with the other insets of the same axes only, so that its label is
-not set away from its ticks onto the line of its parent. A tick-label space that a member of a group has been given before counts with the
-measured ones, so that no space is reduced. Colour bars that share the edge on which
-their ticks stand are treated the same way through their `ticklabelspace`. Since a layout
-that changes can change the ticks, the alignment is repeated, three passes at most.
+another. An axis whose frame lies inside that of another axis, an inset, is aligned with
+the other insets of the same axes only, whatever those axes carry on that side, so that
+its label is not set away from its ticks onto the line of a panel outside. A tick-label
+space that a member of a group has been given before counts with the measured ones, so
+that no space is reduced. Colour bars that share the edge on which their ticks stand are
+treated the same way through their `ticklabelspace`. Since a layout that changes can
+change the ticks, the alignment is repeated, three passes at most.
 
 What then stands on one line is the side of the labels towards their frames, to within
 the unit by which shared edges may differ. Labels longer than their panels are high or
@@ -289,8 +301,7 @@ function align_labels!(fig::Figure)
             1,
             ax -> ax.yaxisposition[],
             ax -> ax.yticklabelsvisible[],
-            ax -> ax.ylabelvisible[],
-            ax -> ax.ylabel[],
+            ax -> ax.ylabelvisible[] && has_text(ax.ylabel[]),
             ax -> ax.yticklabelspace,
             Makie.tight_yticklabel_spacing!,
         ),
@@ -299,8 +310,7 @@ function align_labels!(fig::Figure)
             3,
             ax -> ax.yaxisposition[],
             ax -> ax.yticklabelsvisible[],
-            ax -> ax.ylabelvisible[],
-            ax -> ax.ylabel[],
+            ax -> ax.ylabelvisible[] && has_text(ax.ylabel[]),
             ax -> ax.yticklabelspace,
             Makie.tight_yticklabel_spacing!,
         ),
@@ -309,8 +319,7 @@ function align_labels!(fig::Figure)
             2,
             ax -> ax.xaxisposition[],
             ax -> ax.xticklabelsvisible[],
-            ax -> ax.xlabelvisible[],
-            ax -> ax.xlabel[],
+            ax -> ax.xlabelvisible[] && has_text(ax.xlabel[]),
             ax -> ax.xticklabelspace,
             Makie.tight_xticklabel_spacing!,
         ),
@@ -319,8 +328,11 @@ function align_labels!(fig::Figure)
             4,
             ax -> ax.xaxisposition[],
             ax -> ax.xticklabelsvisible[],
-            ax -> ax.xlabelvisible[],
-            ax -> ax.xlabel[],
+            # the title stands above the tick labels of an x-axis at the top as well
+            ax ->
+                (ax.xlabelvisible[] && has_text(ax.xlabel[])) ||
+                (ax.titlevisible[] && has_text(ax.title[])) ||
+                (ax.subtitlevisible[] && has_text(ax.subtitle[])),
             ax -> ax.xticklabelspace,
             Makie.tight_xticklabel_spacing!,
         ),
@@ -329,25 +341,22 @@ function align_labels!(fig::Figure)
         Makie.update_state_before_display!(fig)
         changed = false
         axis_blocks = [block for block in fig.content if block isa Axis]
-        for (side, corner, position, ticklabels, labelled, label, space, measure!) in sides
+        for (side, corner, position, ticklabels, lettered, space, measure!) in sides
             candidates = filter(axis_blocks) do ax
-                return position(ax) == side &&
-                       ticklabels(ax) &&
-                       labelled(ax) &&
-                       has_text(label(ax))
+                return position(ax) == side && ticklabels(ax) && lettered(ax)
             end
             edge = ax -> viewport_corners(ax.scene)[corner]
             # of two axes over the same frame the labels would be set on one another:
-            # neither is a panel. An inset is one among the insets of its parents only
+            # neither is a panel
             twin(ax) = any(candidates) do other
                 return other !== ax && frame_within(ax, other) && frame_within(other, ax)
             end
             panels = filter(!twin, candidates)
+            # an inset is one among the insets of the same axes only, whether or not
+            # those axes carry a label on this side
             parents = [
-                Set(
-                    objectid(other) for
-                    other in candidates if other !== ax && frame_within(ax, other)
-                ) for ax in panels
+                Set(objectid(other) for other in axis_blocks if holds(other, ax)) for
+                ax in panels
             ]
             for held in unique(parents)
                 members = panels[findall(==(held), parents)]
@@ -385,9 +394,9 @@ end
 By how much the ink of the strings outside the axes of `fig` comes closer to the left,
 right, bottom and top edge of the canvas than `margin` [canvas units]; 0 for a side that
 keeps the margin. A string longer than the canvas is wide less the two margins does not
-count for left and right, nor one longer than the canvas is high for bottom and top: no
-padding gives it room, and moving it between the edges would only take room from the
-panels. The limits are settled first.
+count for left and right, nor one longer than the canvas is high less the two margins
+for bottom and top: no padding gives it room, and moving it between the edges would only
+take room from the panels. The limits are settled first.
 """
 function margin_excess(fig::Figure, margin)
     Makie.update_state_before_display!(fig)
@@ -457,7 +466,20 @@ function restore_padding!(fig::Figure, padding, canvas)
 end
 
 """
-    widen_side!(fig::Figure, margin, side, least_height) -> Figure
+    panel_sizes(fig::Figure) -> Vector{NTuple{2, Float64}}
+
+Width and height [canvas units] of the frame of every axis of `fig`, of whatever kind,
+in the order of its blocks.
+"""
+function panel_sizes(fig::Figure)
+    return NTuple{2, Float64}[
+        Tuple(Float64.(block.scene.viewport[].widths)) for
+        block in fig.content if block isa Makie.AbstractAxis
+    ]
+end
+
+"""
+    widen_side!(fig::Figure, margin, side, least_height, floors) -> Bool
 
 The work of [`fit_margins!`](@ref) for one side, 1 to 4 for left, right, bottom and top.
 Each pass widens the padding of the side by its excess times a gain and measures again.
@@ -469,8 +491,12 @@ that falls short is taken back exactly and tried once more at that largest gain,
 room the canvas still has can take up a first widening without moving anything; if that
 falls short as well, padding cannot give the string room and the side is left as it was
 before the pass.
+
+`floors` holds the width and the height below which no axis may come, in the order of
+[`panel_sizes`](@ref). A pass that takes an axis below them is taken back and ends the
+work: the return value is `false` then, and `true` in every other case.
 """
-function widen_side!(fig::Figure, margin, side, least_height)
+function widen_side!(fig::Figure, margin, side, least_height, floors)
     opposite = (2, 1, 4, 3)[side]
     gain, retried = 1.0, false
     excess = margin_excess(fig, margin)
@@ -480,6 +506,11 @@ function widen_side!(fig::Figure, margin, side, least_height)
         by = zeros(4)
         by[side] = gain * excess[side]
         set_padding!(fig, padding .+ by, least_height)
+        # room for the text is not bought with the panels
+        if any(any(left .< floor) for (left, floor) in zip(panel_sizes(fig), floors))
+            restore_padding!(fig, padding, canvas)
+            return false
+        end
         after = margin_excess(fig, margin)
         gained = excess[side] + excess[opposite] - after[side] - after[opposite]
         if gained >= MARGIN_PROGRESS * by[side]
@@ -493,18 +524,22 @@ function widen_side!(fig::Figure, margin, side, least_height)
             excess = margin_excess(fig, margin)
         end
     end
-    return fig
+    return true
 end
 
 """
-    fit_margins!(fig::Figure; margin::Real =
-                 standard_sizes(; fontsize = figure_fontsize(fig)).padding / 2) -> Figure
+    fit_margins!(fig::Figure;
+                 margin::Real =
+                     standard_sizes(; fontsize = figure_fontsize(fig)).padding / 2,
+                 least_panel::Real = MARGIN_PANEL_SHARE) -> Figure
 
 Widen the padding of `fig` until the ink of no string outside the axes (tick label, axis
 label, legend entry, label) comes closer to the edge of the canvas than `margin` canvas
 units, and return `fig`. The padding is never reduced. The default `margin` is half the
-padding of the theme, 5 units at the base size, which the standard layout always leaves,
-so a figure of the standard is not changed. A canvas whose rows have fixed heights, after
+padding of the theme, 5 units at the base size. The standard layout leaves it everywhere
+but above a tick label that stands at the upper end of a y-axis, which reaches to about
+2 units from the edge and is given the margin; a long last tick label of an x-axis or a
+turned one is given room in the same way. A canvas whose rows have fixed heights, after
 [`size_to_panels!`](@ref), grows in height by what is added above and below once the
 room it has is used; its width is kept, and it never becomes lower than it was. One that
 is lower than its rows need takes their height first.
@@ -516,14 +551,26 @@ last one achieved. A pass that does not bring the strings of its side and of the
 opposite in, taken together and by a quarter of what it added at least, is taken back,
 padding and size of the canvas exactly as they were: a string beside a column of fixed
 width cannot be given room by padding, and [`layout_findings`](@ref) reports it. A
-string longer than the canvas is wide or high is not looked at, and is reported as
-well. A side that could be helped keeps its widening
-whatever becomes of the others. Markers, lines and annotations are
-not looked at: the frame of the axis cuts them, and `layout_findings` reports them as
-well. The limits are settled first, as an export does.
+string longer than the canvas is wide or high, less the two margins, is not looked at,
+and is reported as well. A side that could be helped keeps its widening whatever becomes
+of the sides across.
 
-Throws `ArgumentError` when `margin` is negative or not finite, and when the padding is
-to be widened and the layout of `fig` does not carry it as `Outside` padding.
+Room for the text is not bought with the panels: no axis is left with less than the
+share `least_panel` of the width and of the height it had at the call, half by default.
+A title too long for where its panel can stand, or the titles of two panels side by side
+that are longer than their panels, could be brought inside the canvas only by pressing
+the panels to nothing. Where a widening would take an axis below its share, what the
+call has added on that side and on the one opposite is taken back and the two are left
+alone; the figure needs shorter text or another layout, and `layout_findings` reports
+what leaves the canvas.
+
+Markers, lines and annotations are not looked at: the frame of the axis cuts them, and
+`layout_findings` reports them as well. The limits are settled first, as an export does,
+and are left settled.
+
+Throws `ArgumentError` when `margin` is negative, not finite or a `Bool`, when
+`least_panel` is not a number from 0 to 1 or is a `Bool`, and when the padding is to be
+widened and the layout of `fig` does not carry it as `Outside` padding.
 
 # Example
 ```julia
@@ -536,22 +583,40 @@ fit_margins!(fig)
 function fit_margins!(
     fig::Figure;
     margin::Real = standard_sizes(; fontsize = figure_fontsize(fig)).padding / 2,
+    least_panel::Real = MARGIN_PANEL_SHARE,
 )
     (!(margin isa Bool) && isfinite(margin) && margin >= 0) ||
         throw(ArgumentError("margin must be non-negative and finite, got $margin"))
+    (!(least_panel isa Bool) && 0 <= least_panel <= 1) ||
+        throw(ArgumentError("least_panel must be a number from 0 to 1, got $least_panel"))
     least_height = size(fig.scene)[2]
     # a canvas lower than its fixed rows need takes their height first: what is cut off
     # there is no matter of padding
-    fig.layout.alignmode[] isa Makie.GridLayoutBase.Outside &&
-        set_padding!(fig, layout_padding(fig), least_height)
+    outside = fig.layout.alignmode[] isa Makie.GridLayoutBase.Outside
+    outside && set_padding!(fig, layout_padding(fig), least_height)
+    Makie.update_state_before_display!(fig)
+    floors = [least_panel .* panel for panel in panel_sizes(fig)]
+    # the padding the call began with. Under any other padding no side is widened, the
+    # first attempt throws, and the value is not read
+    start = outside ? layout_padding(fig) : zeros(4)
+    # left with right, bottom with top: a pair that cannot be helped is given up
+    helped = trues(2)
     # further rounds for what the widening of one side has moved towards its opposite,
     # and for ticks that changed with the room: until a round changes nothing
     for _ in 1:MARGIN_ROUNDS
         before = (fig.layout.alignmode[], size(fig.scene))
         for side in 1:4
-            widen_side!(fig, margin, side, least_height)
+            pair = (side + 1) ÷ 2
+            helped[pair] || continue
+            widen_side!(fig, margin, side, least_height, floors) && continue
+            # only at the cost of the panels: the pair gets back the padding it had
+            helped[pair] = false
+            padding = layout_padding(fig)
+            padding[(2 * pair - 1):(2 * pair)] = start[(2 * pair - 1):(2 * pair)]
+            set_padding!(fig, padding, least_height)
         end
         (fig.layout.alignmode[], size(fig.scene)) == before && break
     end
+    Makie.update_state_before_display!(fig)
     return fig
 end

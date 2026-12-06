@@ -235,13 +235,36 @@ function glyph_collections(plot)
 end
 
 """
-    inked(collection, i) -> Bool
+    outlined(plot) -> Bool
+
+Whether the text plot `plot` draws an outline about its glyphs: a stroke of some width
+in a colour that is seen.
+"""
+function outlined(plot)
+    any(>(0), Makie.to_value(plot.strokewidth)) || return false
+    return !unseen(Makie.to_value(plot.strokecolor))
+end
+
+"The colour of glyph `i` of `collection`, or `nothing` where the collection holds none."
+function glyph_colour(collection, i)
+    colours = collection.colors
+    hasproperty(colours, :sv) && (colours = colours.sv)
+    colours isa AbstractVector || return colours
+    return checkbounds(Bool, colours, i) ? colours[i] : nothing
+end
+
+"""
+    inked(collection, i, outline::Bool) -> Bool
 
 Whether glyph `i` of `collection` is drawn and leaves ink: CairoMakie skips the glyph 0,
-a glyph of size 0 covers nothing, and a space has an outline without area.
+a glyph of size 0 covers nothing, a space has an outline without area, and a glyph in a
+fully transparent colour, which the `alpha` of the plot gives every glyph and rich text
+or a colour per string gives some, shows only where the plot draws an outline about its
+glyphs (`outline`, see [`outlined`](@ref)).
 """
-function inked(collection, i)
+function inked(collection, i, outline::Bool)
     collection.glyphs[i] == 0 && return false
+    (outline || !unseen(glyph_colour(collection, i))) || return false
     scale = per_glyph(collection.scales, i)
     (scale[1] > 0 && scale[2] > 0) || return false
     ink = collection.extents[i].ink_bounding_box
@@ -259,10 +282,11 @@ not where they are placed.
 """
 function string_sizes(plot)
     sizes = Float64[]
+    outline = outlined(plot)
     for collection in glyph_collections(plot)
         largest = NaN
         for i in eachindex(collection.glyphs)
-            inked(collection, i) || continue
+            inked(collection, i, outline) || continue
             size_i = Float64(maximum(per_glyph(collection.scales, i)))
             largest = isnan(largest) ? size_i : max(largest, size_i)
         end
@@ -291,10 +315,12 @@ function ink_rectangles(plot)
     placed = Makie.glyph_boundingboxes(plot)
     relative = Makie.fast_glyph_boundingboxes(plot)
     offsets = Makie.to_value(plot.offset)
+    outline = outlined(plot)
     k = 0
     for (j, collection) in enumerate(collections)
         offset = offsets isa AbstractVector{<:Number} ? offsets : offsets[min(j, end)]
-        first_inked = findfirst(i -> inked(collection, i), eachindex(collection.glyphs))
+        first_inked =
+            findfirst(i -> inked(collection, i, outline), eachindex(collection.glyphs))
         angle =
             first_inked === nothing ? 0.0 :
             turn_angle(per_glyph(collection.rotations, first_inked))
@@ -302,7 +328,7 @@ function ink_rectangles(plot)
         u1 = v1 = -Inf
         for i in eachindex(collection.glyphs)
             k += 1
-            inked(collection, i) || continue
+            inked(collection, i, outline) || continue
             # the placed and the relative box carry the offset of the text alike: their
             # difference is the anchor of the string without it
             anchor = minimum(placed[k]) .- minimum(relative[k])
@@ -386,7 +412,8 @@ end
 
 Every visible string of `fig` with ink whose ink can be measured
 ([`measurable`](@ref)), as a [`DrawnText`](@ref) in canvas units. Text drawn fully
-transparent ([`transparent`](@ref)) is left out.
+transparent is left out, a whole plot ([`transparent`](@ref)) as well as single strings
+and glyphs ([`inked`](@ref)).
 """
 function drawn_texts(fig::Figure)
     axis_of_scene =
@@ -451,10 +478,11 @@ function lettering(plot)
     collections = glyph_collections(plot)
     raw = raw_strings(plot)
     given = Makie.to_value(plot.fontsize)
+    outline = outlined(plot)
     for (j, collection) in enumerate(collections)
         scales = Float64[
             maximum(per_glyph(collection.scales, i)) for
-            i in eachindex(collection.glyphs) if inked(collection, i)
+            i in eachindex(collection.glyphs) if inked(collection, i, outline)
         ]
         isempty(scales) && continue
         largest = maximum(scales)
@@ -590,8 +618,8 @@ unseen(colors::AbstractVector) = !isempty(colors) && all(unseen, colors)
 
 Whether the plot `plot` leaves nothing on the canvas: its `alpha` is 0 or its colour, one
 or one per element, is fully transparent, and, for markers and text, which can carry an
-outline, that outline has no width or a fully transparent colour. `alpha` does not reach the outline: markers
-drawn hollow, a transparent face inside a stroke, are drawn.
+outline, that outline has no width or a fully transparent colour. `alpha` does not reach
+the outline: markers drawn hollow, a transparent face inside a stroke, are drawn.
 """
 function transparent(plot)
     (Makie.to_value(plot.alpha) == 0 || unseen(Makie.to_value(plot.color))) || return false
@@ -802,10 +830,10 @@ markers placed in another space than that of the data, and text inside other kin
 axes than `Axis` are not looked at, nor are the turn and the offset of markers; a legend
 that is hidden does not count. Strings inside two axes are not compared: axes side by
 side cut their own, and an inset is judged on its own, since what lies under it may be
-covered by it. An axis and its twin over the same frame are judged together. Of an annotation that
-leaves its frame only what is inside it counts against other strings and the data, by
-the box around it when it is turned; one that lies wholly outside its frame is not
-drawn and counts against nothing. `clearance` is the distance [canvas units] asked
+covered by it. An axis and its twin over the same frame are judged together. Of an
+annotation that leaves its frame only what is inside it counts against other strings and
+the data, by the box around it when it is turned; one that lies wholly outside its frame
+is not drawn and counts against nothing. `clearance` is the distance [canvas units] asked
 between the ink of two strings and between ink and a line or a marker; at 0 only an
 overlap counts.
 

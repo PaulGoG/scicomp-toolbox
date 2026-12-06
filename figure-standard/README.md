@@ -309,8 +309,10 @@ stand on one line whatever the width of their tick labels; colour bars that shar
 edge on which their ticks stand are treated alike. An axis whose tick labels or axis
 label are hidden on that side, or whose label is empty, is left out, and so are two axes
 over the same frame that stand on the same side, whose labels would be set on one
-another. An inset is aligned with the other insets of its axis only. Edges count as one
-when they follow each other within a canvas unit.
+another. An inset is aligned with the other insets of its axis only, whatever that axis
+carries on the side. Above an x-axis at the top, a title counts like the label: the
+titles of panels in a row then stand on one line although their tick labels differ in
+height. Edges count as one when they follow each other within a canvas unit.
 A space given to an axis before is never reduced. What then stands on one line is the
 side of the labels towards their frames; labels longer than their panels then lie on one
 another, which the check below reports. The tick-label space is what differs between
@@ -321,8 +323,9 @@ follows the ticks, so it is called once limits and ticks are final.
 `fit_margins!(fig)` widens the padding of the figure until the ink of no string outside
 the axes, a tick label, an axis label, a legend entry or a label, comes closer to the
 edge of the canvas than `margin`. The default is half the padding of the theme, 5 units
-at the base size, which the standard layout always leaves, so a figure of the standard
-is not changed; a long last tick label of the x-axis or a rotated one is given room. The
+at the base size. The standard layout leaves it everywhere but above a tick label at the
+upper end of a y-axis, which reaches to about 2 units from the edge and is given the
+margin; a long last tick label of the x-axis or a rotated one is given room likewise. The
 sides are taken one after the other. A string attached to its panel moves by what is
 added on its side, one centred on the panel, such as a title wider than it, by half of
 that, and the function scales its next step by what the last one achieved. A canvas
@@ -331,7 +334,12 @@ above and below once the room it has is used, keeps its width and never becomes 
 Padding is never reduced, and a widening that does not bring its string in is taken
 back, padding and canvas as they were: a label wider than the canvas, or one beside a
 column of fixed width, cannot be given room by padding and is left to the check below,
-while the sides that could be helped keep their room.
+while the sides that could be helped keep their room. Room is not bought with the
+panels either: no axis is left with less than the share `least_panel` of its width and
+height, half by default. A title too long for where its panel can stand, or the titles
+of two panels side by side that are longer than their panels, would come inside the
+canvas only with the panels pressed to nothing; the function then takes back what it
+added on those two sides and leaves the figure to the check below.
 
 `layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
 `LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the
@@ -387,7 +395,8 @@ markers of scatter plots, by their outline in each direction and half their stro
 far as the frame leaves them. Markers drawn hollow, a transparent face inside a stroke,
 count like filled ones. A legend inside an axis counts by its box, the gaps between its
 entries included. Not looked at are filled areas, heat maps, images, the grid, what is
-hidden or drawn fully transparent, face and outline, text and markers sized in data
+hidden or drawn fully transparent, face and outline, down to the single string of a text
+plot and the part of a rich text set in a transparent colour, text and markers sized in data
 units, the turn and the offset of markers, lines and markers placed in another space
 than that of the data, and text inside other kinds of axes than `Axis`: an annotation
 over a band or a heat map is not reported. An inset is judged on its own, since what

@@ -21,8 +21,8 @@ column, such as two subfigures side by side, are drawn as panels of one canvas i
 
 Throws `ArgumentError` when `panels < 1`, when `strips < 0`, when either is a `Bool`,
 when more than one of `wide`, `column` and `width_mm` is given, when `width_mm` is a
-`Bool` or is not positive and finite, and when `UNITS_PER_MM * width_mm` lies outside 1 to 10⁵ canvas units, a
-width outside about 0.15 mm to 14 m.
+`Bool` or is not positive and finite, and when `UNITS_PER_MM * width_mm` lies outside 1
+to 10⁵ canvas units, a width outside about 0.15 mm to 14 m.
 
 # Example
 ```julia
