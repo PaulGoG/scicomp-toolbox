@@ -170,10 +170,12 @@ figure) and the exponents of the tick labels, drawn at two thirds of them, at 5.
 more, the floor [`figure-audit`](../figure-audit/) holds sub- and superscripts to. The
 exponents set the narrow end, where the tick labels are at 8.3 pt: 120 to 147 mm for the
 canvas of 900 units, 160 to 195 mm for 1200 and 80 to 98 mm for 600, which is the room
-for adjusting the width in the manuscript. For a figure the sizes are read from its axes,
-colour bars and legends and from the text drawn inside its axes, the largest of them in
-place of the base text and the smallest in place of the tick labels, so the band is right
-for a figure drawn outside the theme as well. Annotations at the 21 units of the theme
+for adjusting the width in the manuscript. For a figure the sizes are those of the strings
+it shows, whatever they belong to: tick labels, axis labels, titles, legend entries and
+titles, the labels of colour bars, `Label` blocks and the text drawn inside its axes, the
+largest of them in place of the base text and the smallest in place of the tick labels.
+What is hidden or empty does not count, and the band is right for a figure drawn outside
+the theme as well. Annotations at the 21 units of the theme
 move the narrow end to 126 mm on 900 units, 168 mm on 1200 and 84 mm on 600. Stricter
 rules narrow it further: APS asks for numerals at least 2 mm high, which Computer Modern
 reaches at 8.8 pt (127 mm on 900 units), and Elsevier for sub- and
@@ -303,20 +305,28 @@ Three functions finish a figure once its plots, legend and panel heights are in 
 the tick-label space of the widest among them, so that the axis labels of stacked panels
 stand on one line whatever the width of their tick labels; colour bars that share the
 edge on which their ticks stand are treated alike. An axis whose tick labels or axis
-label are hidden on that side, or whose label is empty, is left out, and a space given to
-an axis before is never reduced. The tick-label space is what differs between panels
-drawn under one theme; an axis whose label padding, tick size or spine width was changed
-by hand stands off by that difference. The space the function sets no longer follows the
-ticks, so it is called once limits and ticks are final. `fit_margins!(fig)` widens the padding of the figure on each side by as
-much as the ink of a string outside the axes, a tick label, an axis label, a legend entry
-or a label, comes closer to the edge of the canvas than `margin`. The default is half the
-padding of the theme, 5 units at the base size, which the standard layout always leaves,
-so a figure of the standard is not changed; a long last tick label of the x-axis or a
-rotated one is given room. A canvas whose rows have fixed heights, after
-`size_to_panels!`, grows in height by what is added above and below, keeps its width and
-never becomes lower. Padding is never reduced, and a widening that does not bring its
-string in is taken back: a label wider than the canvas, or one beside a column of fixed
-width, cannot be given room by padding and is left to the check below.
+label are hidden on that side, or whose label is empty, is left out, and so is an inset
+or one of two axes over the same frame that stand on the same side: neither is a panel.
+A space given to an axis before is never reduced. What then stands on one line is the
+side of the labels towards their frames. The tick-label space is what differs between
+panels drawn under one theme; an axis whose label padding, tick size or spine width was
+changed by hand stands off by that difference. The space the function sets no longer
+follows the ticks, so it is called once limits and ticks are final.
+
+`fit_margins!(fig)` widens the padding of the figure until the ink of no string outside
+the axes, a tick label, an axis label, a legend entry or a label, comes closer to the
+edge of the canvas than `margin`. The default is half the padding of the theme, 5 units
+at the base size, which the standard layout always leaves, so a figure of the standard
+is not changed; a long last tick label of the x-axis or a rotated one is given room. The
+sides are taken one after the other. A string attached to its panel moves by what is
+added on its side, one centred on the panel, such as a title wider than it, by half of
+that, and the function scales its next step by what the last one achieved. A canvas
+whose rows have fixed heights, after `size_to_panels!`, grows in height by what is added
+above and below once the room it has is used, keeps its width and never becomes lower.
+Padding is never reduced, and a widening that does not bring its string in is taken
+back, padding and canvas as they were: a label wider than the canvas, or one beside a
+column of fixed width, cannot be given room by padding and is left to the check below,
+while the sides that could be helped keep their room.
 
 `layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
 `LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the
@@ -327,14 +337,16 @@ units:
 | :--- | :--- |
 | `:canvas` | the ink of a string outside the axes reaches beyond the canvas |
 | `:frame` | the ink of a string drawn inside an axis reaches beyond its frame, where it is cut |
-| `:marker` | markers whose centres lie inside the frame are cut by it, counted per axis |
-| `:text` | the ink of two strings overlaps; strings inside two axes apart are not compared |
-| `:data` | a string inside an axis, or a legend that reaches into the frame, is on a line or on markers of that axis or of a twin over the same frame |
+| `:marker` | markers whose centres lie inside the frame or on it are cut by it, counted per axis |
+| `:text` | the ink of two strings overlaps; strings inside two axes are not compared unless the two share a frame |
+| `:data` | a string inside an axis, or a legend that reaches into the frame, is on a line or on markers of that axis or of a twin over the same frame, one finding per axis |
 
 `clearance` is the distance in canvas units asked between two ink boxes and between ink
-and a line or a marker; at 0 only an overlap counts. `save_figure` runs the check before
-it writes and reports what is left in one warning that quotes the first five messages;
-`check = false` leaves it out. In a figure the calls come in this order:
+and a line or a marker; at 0 only an overlap counts. An overlap counts from half a unit
+of depth, so a dash or a minus sign set on a word is found however thin its ink.
+`save_figure` runs the check before it writes and reports what is left in one warning
+that quotes the first five messages; `check = false` leaves it out. In a figure the calls
+come in this order:
 
 ```julia
 using CairoMakie, FigureStandard
@@ -365,16 +377,21 @@ The check measures each string by the rectangle of its ink, turned as the string
 outlines of its glyphs and the strokes of fractions and roots, exact to about a canvas
 unit, so that tick labels turned by 45° are judged by their own rectangles and not by
 the boxes around them. Data are the lines and line segments of positive width, widened
-by half their width and cut at the frame of their axis, and the markers of scatter
-plots, by their outline in each direction and half their stroke. A legend inside an axis
-counts by its box, the gaps between its entries included. Not looked at are filled areas,
-heat maps, images, the grid, plots drawn fully transparent, text and markers sized in
-data units, lines and markers placed in another space than that of the data, and text
-inside other kinds of axes than `Axis`: an annotation over a band or a heat map is not
-reported. An inset is a frame of its own, an axis and its twin are judged together. Of
-an annotation that leaves its frame only the part inside it is compared with the rest,
-and several lines under one annotation are one finding. The check costs about a second
-on a figure of a million points.
+by half their width and cut where their stroke ends at the frame of their axis, and the
+markers of scatter plots, by their outline in each direction and half their stroke, as
+far as the frame leaves them. Markers drawn hollow, a transparent face inside a stroke,
+count like filled ones. A legend inside an axis counts by its box, the gaps between its
+entries included. Not looked at are filled areas, heat maps, images, the grid, what is
+hidden or drawn fully transparent, face and outline, text and markers sized in data
+units, the turn and the offset of markers, lines and markers placed in another space
+than that of the data, and text inside other kinds of axes than `Axis`: an annotation
+over a band or a heat map is not reported. An inset is judged on its own, since what
+lies under it may be covered by it; an axis and its twin are judged together. Of an
+annotation that leaves its frame only the part inside it is compared with the rest, by
+the box around it when it is turned, and one wholly outside its frame counts against
+nothing. Several lines under one annotation are one finding. The check costs about a
+second on a figure of a million points. Should it fail on a figure, `save_figure` says
+so in a warning and exports all the same.
 The functions read parts of Makie that are not public API
 (glyph collections and their boxes, the projection of a scene, the padding of the
 layout); the version of Makie is bounded in `[compat]`, and the tests pin what they rely
@@ -506,8 +523,9 @@ warning of `save_figure` against its wording, and `fit_legend!` on canvases on w
 legend does and does not fit. The ink boxes of strings, upright, turned and offset, are
 compared with the pixels CairoMakie draws; the layout findings are provoked one kind at
 a time on figures whose defect is known by construction, the clearance against a gap
-worked out by hand; `align_labels!` and `fit_margins!` are judged by where the ink of the
-labels then lies. The gallery is part of the suite: its configuration and command line,
+worked out by hand, the rules for markers and turned strings on boxes set by hand, and
+the positions of data against what limits and frame give; `align_labels!` and
+`fit_margins!` are judged by where the ink of the labels then lies. The gallery is part of the suite: its configuration and command line,
 every figure drawn at the standard layout with its legend inside the canvas, without a
 layout finding and with the labels of stacked panels on one line, the spectrum redrawn on
 the column canvas, the equal scales of the two fitted

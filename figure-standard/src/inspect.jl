@@ -33,8 +33,8 @@ among the `Axis` blocks of the figure, counted from 1. The kinds are
   - `:text`: the ink of two strings overlaps, or comes closer than the clearance asked;
     `box` is where their boxes meet;
   - `:data`: a string drawn inside an axis, or a legend that reaches into the frame of
-    an axis, lies on a line or on markers of that axis or of a twin over the same frame,
-    one finding for the lines and one for the markers.
+    an axis, lies on a line or on markers of that axis or of a twin over the same frame;
+    per axis whose data it lies on, one finding for the lines and one for the markers.
 """
 struct LayoutFinding
     kind::Symbol
@@ -65,13 +65,15 @@ end
     each_plot(f, scene::Scene)
 
 Call `f(plot, scene)` for every visible plot of `scene` and of its child scenes, with the
-scene that holds the plot, through [`each_plot_in`](@ref). A scene that is not visible is
-not drawn, nor are its children: they are passed over.
+scene that holds the plot, through [`each_plot_in`](@ref). The plots of a scene that is not
+visible are not drawn and are passed over. Its child scenes are walked all the same: each
+scene decides for the plots it holds, and a visible scene below a hidden one is drawn.
 """
 function each_plot(f, scene::Scene)
-    scene.visible[] || return nothing
-    for plot in scene.plots
-        each_plot_in(f, plot, scene)
+    if scene.visible[]
+        for plot in scene.plots
+            each_plot_in(f, plot, scene)
+        end
     end
     for child in scene.children
         each_plot(f, child)
@@ -112,10 +114,15 @@ viewport_corners(scene) = corners(Rect2f(scene.viewport[]))
 "Intersection of the boxes `a` and `b`; empty when a corner exceeds its opposite."
 overlap(a, b) = (max(a[1], b[1]), max(a[2], b[2]), min(a[3], b[3]), min(a[4], b[4]))
 
-"Whether the boxes `a` and `b` overlap by more than `tol` in both directions."
+"""
+    overlaps(a, b; tol = LAYOUT_TOLERANCE) -> Bool
+
+Whether the boxes `a` and `b` reach into each other by more than `tol` in both
+directions. The depth counts, not the length of what they share: a box thinner than
+`tol` that lies inside the other overlaps it.
+"""
 function overlaps(a, b; tol = LAYOUT_TOLERANCE)
-    o = overlap(a, b)
-    return o[3] - o[1] > tol && o[4] - o[2] > tol
+    return min(a[3] - b[1], b[3] - a[1]) > tol && min(a[4] - b[2], b[4] - a[2]) > tol
 end
 
 "The box `a` widened by `d` on every side."
@@ -152,18 +159,22 @@ end
 """
     rectangles_meet(a, angle_a, b, angle_b; tol = LAYOUT_TOLERANCE) -> Bool
 
-Whether two rectangles, each given in a frame turned by its angle, overlap by more than
-`tol` along every direction that could separate them: the sides of the one and of the
-other (separating-axis test). For equal angles this is the overlap of two boxes.
+Whether two rectangles, each given in a frame turned by its angle, reach into each other
+by more than `tol` along every direction that could separate them: the sides of the one
+and of the other (separating-axis test). The depth counts, not the length of what they
+share, so a rectangle thinner than `tol` that lies inside the other meets it. For equal
+angles this is [`overlaps`](@ref) of two boxes.
 """
 function rectangles_meet(a, angle_a, b, angle_b; tol = LAYOUT_TOLERANCE)
     points_a, points_b = rectangle_corners(a, angle_a), rectangle_corners(b, angle_b)
-    for angle in (angle_a, angle_a + pi / 2, angle_b, angle_b + pi / 2)
+    for angle in (angle_a, angle_b)
         s, c = sincos(angle)
-        along(p) = c * p[1] + s * p[2]
-        lo_a, hi_a = extrema(along, points_a)
-        lo_b, hi_b = extrema(along, points_b)
-        min(hi_a, hi_b) - max(lo_a, lo_b) > tol || return false
+        # the two side directions of a rectangle turned by this angle
+        for (ux, uy) in ((c, s), (-s, c))
+            lo_a, hi_a = extrema(p -> ux * p[1] + uy * p[2], points_a)
+            lo_b, hi_b = extrema(p -> ux * p[1] + uy * p[2], points_b)
+            min(hi_a - lo_b, hi_b - lo_a) > tol || return false
+        end
     end
     return true
 end
@@ -199,9 +210,10 @@ plain_string(s) = sprint(print, s)
     per_glyph(values, i)
 
 Entry `i` of an attribute of a glyph collection, which holds one value per glyph or one
-for all of them, possibly wrapped in a container with the field `sv`.
+for all of them, possibly wrapped in a container with the field `sv`. A fixed-size vector
+is one value.
 """
-per_glyph(values::AbstractVector, i) = values[i]
+per_glyph(values::AbstractVector, i) = values isa Makie.VecTypes ? values : values[i]
 per_glyph(values, i) = hasproperty(values, :sv) ? per_glyph(values.sv, i) : values
 
 "Entry `k` of an attribute given once or per element; a fixed-size vector is one value."
@@ -209,7 +221,7 @@ per_element(values, k) =
     values isa AbstractVector && !(values isa Makie.VecTypes) ? values[min(k, end)] : values
 
 "Angle [rad] of a turn in the plane: a number, or a quaternion about the z-axis."
-turn_angle(q) = q isa Number ? Float64(q) : 2 * atan(q[3], q[4])
+turn_angle(q) = q isa Number ? Float64(q) : 2 * atan(Float64(q[3]), Float64(q[4]))
 
 "Whether the turn `q` lies in the plane of the canvas: a number, or a quaternion about z."
 planar(q) = q isa Number || (abs(q[1]) <= 1.0e-6 && abs(q[2]) <= 1.0e-6)
@@ -220,9 +232,16 @@ function glyph_collections(plot)
     return collections isa AbstractVector ? collections : [collections]
 end
 
-"Whether glyph `i` of `collection` is drawn and leaves ink: CairoMakie skips the glyph 0."
+"""
+    inked(collection, i) -> Bool
+
+Whether glyph `i` of `collection` is drawn and leaves ink: CairoMakie skips the glyph 0,
+a glyph of size 0 covers nothing, and a space has an outline without area.
+"""
 function inked(collection, i)
     collection.glyphs[i] == 0 && return false
+    scale = per_glyph(collection.scales, i)
+    (scale[1] > 0 && scale[2] > 0) || return false
     ink = collection.extents[i].ink_bounding_box
     lo, hi = minimum(ink), maximum(ink)
     return hi[1] > lo[1] && hi[2] > lo[2]
@@ -257,8 +276,9 @@ Turn [rad] and rectangle of the ink of each string of the text plot `plot`, the 
 `(u0, v0, u1, v1)` in the frame of the string: the coordinates in which the plot sizes its
 glyphs, turned back by the turn. The rectangle is the union of the outlines of the glyphs
 and of the strokes the plot draws with them (fraction bars, radicals), where Makie's own
-boxes are those of the line. A string without ink has a rectangle of infinite corners;
-a plot without a glyph has none.
+boxes are those of the line. A stroke belongs to the string whose glyphs it lies nearest
+to. A string without ink has a rectangle of infinite corners; a plot without a glyph has
+none.
 """
 function ink_rectangles(plot)
     collections = glyph_collections(plot)
@@ -300,7 +320,9 @@ function ink_rectangles(plot)
         end
         push!(rectangles, (angle, (u0, v0, u1, v1)))
     end
-    # the strokes of the plot: each joins the string it lies nearest to
+    # the strokes of the plot: each joins the string whose glyphs it lies nearest to, so
+    # that the order of the strokes does not matter
+    glyph_rectangles = copy(rectangles)
     for child in plot.plots
         child isa Makie.LineSegments || continue
         Makie.to_value(child.visible) || continue
@@ -311,7 +333,7 @@ function ink_rectangles(plot)
             p, q = points[n], points[n + 1]
             (all(isfinite, p) && all(isfinite, q)) || continue
             best, distance = 0, Inf
-            for (j, (angle, ink)) in enumerate(rectangles)
+            for (j, (angle, ink)) in enumerate(glyph_rectangles)
                 all(isfinite, ink) || continue
                 m = turned(((p[1] + q[1]) / 2, (p[2] + q[2]) / 2), -angle)
                 d = hypot(
@@ -323,10 +345,10 @@ function ink_rectangles(plot)
             best == 0 && continue
             angle, ink = rectangles[best]
             a, b = turned((p[1], p[2]), -angle), turned((q[1], q[2]), -angle)
-            length = hypot(b[1] - a[1], b[2] - a[2])
-            length > 0 || continue
+            span = hypot(b[1] - a[1], b[2] - a[2])
+            span > 0 || continue
             # a stroke ends at its end points and is half its width wide on either side
-            across = (-(b[2] - a[2]) / length * half, (b[1] - a[1]) / length * half)
+            across = (-(b[2] - a[2]) / span * half, (b[1] - a[1]) / span * half)
             for end_point in (a, b), side in (-1, 1)
                 u, v = end_point[1] + side * across[1], end_point[2] + side * across[2]
                 ink = (min(ink[1], u), min(ink[2], v), max(ink[3], u), max(ink[4], v))
@@ -361,7 +383,8 @@ end
     drawn_texts(fig::Figure) -> Vector{DrawnText}
 
 Every visible string of `fig` with ink whose ink can be measured
-([`measurable`](@ref)), as a [`DrawnText`](@ref) in canvas units.
+([`measurable`](@ref)), as a [`DrawnText`](@ref) in canvas units. Text drawn fully
+transparent ([`transparent`](@ref)) is left out.
 """
 function drawn_texts(fig::Figure)
     axis_of_scene =
@@ -371,6 +394,7 @@ function drawn_texts(fig::Figure)
         plot isa Makie.Text || return
         axis = get(axis_of_scene, scene, nothing)
         measurable(plot, scene, axis) || return
+        transparent(plot) && return
         rectangles = ink_rectangles(plot)
         strings = text_strings(plot)
         length(strings) == length(rectangles) || (strings = fill("", length(rectangles)))
@@ -390,22 +414,25 @@ function drawn_texts(fig::Figure)
 end
 
 """
-    annotation_sizes(fig::Figure) -> Vector{Float64}
+    lettering_sizes(fig::Figure) -> Vector{Float64}
 
-Sizes [canvas units] of the visible strings with ink drawn inside the axes of `fig`
-([`string_sizes`](@ref)): text plots in the scene of an `Axis` that
-[`measurable`](@ref) admits. Only the glyphs of a plot are read, not where they are
-placed, so the result holds before the limits of the axes are settled.
+Sizes [canvas units] of the visible strings of `fig` with ink ([`string_sizes`](@ref)),
+outside the axes and inside them: tick labels, axis labels, titles, legend entries and
+titles, the labels of colour bars, `Label` blocks, annotations. They are those of the
+text plots that [`measurable`](@ref) admits and that are not drawn fully transparent
+([`transparent`](@ref)); a label that is hidden or empty leaves no string. Only the
+glyphs of a plot are read, not where they are placed, so the result holds before the
+limits of the axes are settled.
 """
-function annotation_sizes(fig::Figure)
+function lettering_sizes(fig::Figure)
+    axis_of_scene =
+        Dict{Scene, Axis}(block.scene => block for block in fig.content if block isa Axis)
     sizes = Float64[]
-    for block in fig.content
-        block isa Axis || continue
-        each_plot(block.scene) do plot, scene
-            plot isa Makie.Text || return
-            measurable(plot, scene, block) || return
-            append!(sizes, filter(!isnan, string_sizes(plot)))
-        end
+    each_plot(fig.scene) do plot, scene
+        plot isa Makie.Text || return
+        measurable(plot, scene, get(axis_of_scene, scene, nothing)) || return
+        transparent(plot) && return
+        append!(sizes, filter(!isnan, string_sizes(plot)))
     end
     return sizes
 end
@@ -443,42 +470,62 @@ segment_meets(p, q, box) = clipped_segment(p, q, box) !== nothing
 Positions of the line or scatter plot `plot` of the scene of an axis, in canvas units.
 The scene of an `Axis` maps the transformed positions to the canvas by one affine map,
 which is taken from three projected points and applied to all of them: projecting a
-million points one by one costs seconds.
+million points one by one costs seconds. The arithmetic is done in `Float64` whatever the
+positions are held in, since a view far into the data multiplies their rounding. A
+position with a component that is not finite, its depth included, is not drawn and is
+`(NaN, NaN)`.
 """
 function canvas_positions(plot, scene)
     transformed = Makie.to_value(plot.positions_transformed)
-    positions = Vector{NTuple{2, Float64}}(undef, length(transformed))
-    first_finite = findfirst(p -> isfinite(p[1]) && isfinite(p[2]), transformed)
-    if first_finite === nothing
-        fill!(positions, (NaN, NaN))
-        return positions
-    end
+    positions = fill((NaN, NaN), length(transformed))
+    finite(p) = all(isfinite, p)
+    first_finite = findfirst(finite, transformed)
+    first_finite === nothing && return positions
     origin = scene.viewport[].origin
-    base = transformed[first_finite]
+    base = Float64.(Tuple(transformed[first_finite]))
     # steps of the size of the data, so that the three points are well apart
-    xs = extrema(p[1] for p in transformed if isfinite(p[1]))
-    ys = extrema(p[2] for p in transformed if isfinite(p[2]))
+    xs = extrema(Float64(p[1]) for p in transformed if finite(p))
+    ys = extrema(Float64(p[2]) for p in transformed if finite(p))
     dx = xs[2] > xs[1] ? xs[2] - xs[1] : 1.0
     dy = ys[2] > ys[1] ? ys[2] - ys[1] : 1.0
-    at(x, y) = Makie.project(scene, typeof(base)(x, y, base[3:end]...))
+    at(x, y) =
+        Makie.project(scene, Makie.Point{length(base), Float64}(x, y, base[3:end]...))
     p0 = at(base[1], base[2])
     px = at(base[1] + dx, base[2])
     py = at(base[1], base[2] + dy)
+    return affine_positions!(positions, transformed, base, (dx, dy), origin, p0, px, py)
+end
+
+"The loop of [`canvas_positions`](@ref), a function of its own so that it compiles for the types at hand."
+function affine_positions!(positions, transformed, base, steps, origin, p0, px, py)
+    ox, oy = Float64(origin[1]) + Float64(p0[1]), Float64(origin[2]) + Float64(p0[2])
+    ax, ay = Float64(px[1]) - Float64(p0[1]), Float64(px[2]) - Float64(p0[2])
+    bx, by = Float64(py[1]) - Float64(p0[1]), Float64(py[2]) - Float64(p0[2])
     for (k, point) in enumerate(transformed)
-        u, v = (point[1] - base[1]) / dx, (point[2] - base[2]) / dy
-        positions[k] = (
-            origin[1] + p0[1] + u * (px[1] - p0[1]) + v * (py[1] - p0[1]),
-            origin[2] + p0[2] + u * (px[2] - p0[2]) + v * (py[2] - p0[2]),
-        )
+        all(isfinite, point) || continue
+        u = (Float64(point[1]) - base[1]) / steps[1]
+        v = (Float64(point[2]) - base[2]) / steps[2]
+        positions[k] = (ox + u * ax + v * bx, oy + u * ay + v * by)
     end
     return positions
 end
 
-"Whether the plot `plot` is drawn in one colour that is fully transparent."
+"Whether `color` is one colour that is fully transparent."
+unseen(color) = color isa Makie.Colorant && Makie.Colors.alpha(color) == 0
+
+"""
+    transparent(plot) -> Bool
+
+Whether the plot `plot` leaves nothing on the canvas: its `alpha` is 0 or its one colour is
+fully transparent, and, for markers and text, which can carry an outline, that outline
+has no width or one fully transparent colour. `alpha` does not reach the outline: markers
+drawn hollow, a transparent face inside a stroke, are drawn.
+"""
 function transparent(plot)
-    Makie.to_value(plot.alpha) == 0 && return true
-    color = Makie.to_value(plot.color)
-    return color isa Makie.Colorant && Makie.Colors.alpha(color) == 0
+    (Makie.to_value(plot.alpha) == 0 || unseen(Makie.to_value(plot.color))) || return false
+    plot isa Union{Makie.Scatter, Makie.Text} || return true
+    all(<=(0), Makie.to_value(plot.strokewidth)) && return true
+    return unseen(Makie.to_value(plot.strokecolor))
 end
 
 """
@@ -486,7 +533,9 @@ end
 
 A function of the index of a marker of the scatter plot `plot` that returns half its
 extent across and along the canvas [canvas units], half its stroke included: a
-`BezierPath` marker by its outline, any other by its full size. The attributes of the
+`BezierPath` marker, as the markers given by name are held, by the box of its outline,
+on the farther side where the outline is not centred on its point; any other by its full
+size. The turn and the offset of the markers are not looked at. The attributes of the
 plot are read once.
 """
 function marker_reaches(plot)
@@ -498,13 +547,21 @@ function marker_reaches(plot)
         width, height = size isa Number ? (size, size) : (size[1], size[2])
         fraction = get!(fractions, marker) do
             marker isa Makie.BezierPath || return (1.0, 1.0)
-            extent = Makie.widths(Makie.bbox(marker))
-            return (Float64(extent[1]), Float64(extent[2]))
+            box = Makie.bbox(marker)
+            lo, hi = minimum(box), maximum(box)
+            # twice the farther side: a path need not be centred on its point
+            return (
+                2.0 * max(abs(Float64(lo[1])), abs(Float64(hi[1]))),
+                2.0 * max(abs(Float64(lo[2])), abs(Float64(hi[2]))),
+            )
         end
         half = 0.5 * Float64(stroke)
         return (0.5 * fraction[1] * width + half, 0.5 * fraction[2] * height + half)
     end
     per_marker(values) = values isa AbstractVector && !(values isa Makie.VecTypes)
+    # an attribute given per marker and empty: Makie draws no marker
+    any(values -> per_marker(values) && isempty(values), (sizes, markers, strokes)) &&
+        return _ -> (0.0, 0.0)
     if !per_marker(sizes) && !per_marker(markers) && !per_marker(strokes)
         # one size, one marker, one stroke: one reach for all
         constant = reach(sizes, markers, strokes)
@@ -559,7 +616,10 @@ end
 
 Count in `on_markers` the markers at `points`, of the half extents `reaches(k)`, that
 lie on each of the `covers` or within `clearance` of it, and return the number of
-markers inside `frame` that it cuts with the box around them.
+markers centred inside `frame` that it cuts with the box around them. A centre within
+the tolerance of the edge of the frame is inside it. A marker counts against the covers
+by what the frame leaves of its box, wherever its centre lies; against a turned string,
+by the box that holds that part in the frame of the string.
 """
 function markers_on_covers!(
     on_markers::Vector{Int},
@@ -571,13 +631,29 @@ function markers_on_covers!(
 )
     cut = 0
     cutbox = (Inf, Inf, -Inf, -Inf)
+    # a centre on the edge of the frame is inside it: the projection rounds
+    inside = inflate(frame, LAYOUT_TOLERANCE)
+    turns = NTuple{2, Float64}[abs.(sincos(angle)) for (_, _, angle, _) in covers]
     for (k, p) in enumerate(points)
         (isfinite(p[1]) && isfinite(p[2])) || continue
-        (frame[1] <= p[1] <= frame[3] && frame[2] <= p[2] <= frame[4]) || continue
         across, along = reaches(k)::NTuple{2, Float64}
+        # a marker of no extent is not drawn
+        (across > 0 && along > 0) || continue
         marker = (p[1] - across, p[2] - along, p[1] + across, p[2] + along)
-        if min(p[1] - frame[1], frame[3] - p[1]) < across - LAYOUT_TOLERANCE ||
-           min(p[2] - frame[2], frame[4] - p[2]) < along - LAYOUT_TOLERANCE
+        # what the frame leaves of the marker; a sliver of a marker centred outside it
+        # does not count
+        drawn = overlap(marker, frame)
+        wide, high = drawn[3] - drawn[1], drawn[4] - drawn[2]
+        (
+            (wide > LAYOUT_TOLERANCE || wide >= 2 * across) &&
+            (high > LAYOUT_TOLERANCE || high >= 2 * along)
+        ) || continue
+        if inside[1] <= p[1] <= inside[3] &&
+           inside[2] <= p[2] <= inside[4] &&
+           (
+               min(p[1] - frame[1], frame[3] - p[1]) < across - LAYOUT_TOLERANCE ||
+               min(p[2] - frame[2], frame[4] - p[2]) < along - LAYOUT_TOLERANCE
+           )
             cut += 1
             cutbox = (
                 min(cutbox[1], marker[1]),
@@ -587,14 +663,18 @@ function markers_on_covers!(
             )
         end
         for (c, (place, ink, angle, _)) in enumerate(covers)
-            overlaps(inflate(place, clearance), marker) || continue
-            # in the frame of a turned string the marker counts by a square of its
-            # larger half extent
-            centre = turned(p, -angle)
-            wide, high =
-                angle == 0 ? (across, along) : (max(across, along), max(across, along))
-            turned_marker =
-                (centre[1] - wide, centre[2] - high, centre[1] + wide, centre[2] + high)
+            overlaps(inflate(place, clearance), drawn) || continue
+            # the box, in the frame of the string, of the part that is drawn
+            centre = turned(((drawn[1] + drawn[3]) / 2, (drawn[2] + drawn[4]) / 2), -angle)
+            sine, cosine = turns[c]
+            half_wide = (cosine * wide + sine * high) / 2
+            half_high = (sine * wide + cosine * high) / 2
+            turned_marker = (
+                centre[1] - half_wide,
+                centre[2] - half_high,
+                centre[1] + half_wide,
+                centre[2] + half_high,
+            )
             overlaps(inflate(ink, clearance), turned_marker) && (on_markers[c] += 1)
         end
     end
@@ -633,10 +713,13 @@ outline, any other by its full size. A legend counts by its box, the gaps betwee
 entries included, as far as it reaches into the frame. Filled areas, heat maps, images,
 the grid, plots drawn fully transparent, text and markers sized in data units, lines and
 markers placed in another space than that of the data, and text inside other kinds of
-axes than `Axis` are not looked at. Strings inside two axes apart are not compared, since
-each axis cuts its own; an axis and its twin over the same frame are judged together,
-an inset on its own. Of an annotation that leaves its frame only what is inside it counts
-against other strings and the data. `clearance` is the distance [canvas units] asked
+axes than `Axis` are not looked at, nor are the turn and the offset of markers; a legend
+that is hidden does not count. Strings inside two axes are not compared: axes side by
+side cut their own, and an inset is judged on its own, since what lies under it may be
+covered by it. An axis and its twin over the same frame are judged together. Of an annotation that
+leaves its frame only what is inside it counts against other strings and the data, by
+the box around it when it is turned; one that lies wholly outside its frame is not
+drawn and counts against nothing. `clearance` is the distance [canvas units] asked
 between the ink of two strings and between ink and a line or a marker; at 0 only an
 overlap counts.
 
@@ -686,12 +769,18 @@ function layout_findings(fig::Figure; clearance::Real = 0)
             end
         end
     end
-    # what is drawn of a string: the frame of its axis cuts an annotation
+    # what is drawn of a string: the frame of its axis cuts an annotation, and one whose
+    # rectangle does not reach into the frame is not drawn at all
     seen(t) = t.axis === nothing ? t.box : overlap(t.box, frame_of(t))
+    is_drawn = Bool[
+        t.axis === nothing ||
+            rectangles_meet(t.ink, t.angle, frame_of(t), 0.0; tol = 0.0) for t in texts
+    ]
     # text on text
     for i in eachindex(texts), j in (i + 1):length(texts)
         a, b = texts[i], texts[j]
-        # text in two axes apart is cut apart by their frames
+        (is_drawn[i] && is_drawn[j]) || continue
+        # text of two axes is not compared, unless the two share a frame
         (a.axis !== nothing && b.axis !== nothing && !same_frame(a.axis, b.axis)) &&
             continue
         rectangles_meet(
@@ -710,7 +799,8 @@ function layout_findings(fig::Figure; clearance::Real = 0)
         push!(findings, LayoutFinding(:text, message, place))
     end
     # lines and markers under annotations and legends, markers cut by the frame
-    legends = [block for block in fig.content if block isa Legend]
+    legends =
+        [block for block in fig.content if block isa Legend && block.blockscene.visible[]]
     for axis in fig.content
         axis isa Axis || continue
         axis.scene.visible[] || continue
@@ -720,12 +810,14 @@ function layout_findings(fig::Figure; clearance::Real = 0)
         # its ink with its turn, and its name
         covers = Cover[
             (seen(t), t.ink, t.angle, "annotation \"$(abbreviated(t.string))\"") for
-            t in texts if
-            t.axis !== nothing && same_frame(t.axis, axis) && has_area(seen(t))
+            (t, shown) in zip(texts, is_drawn) if
+            shown && t.axis !== nothing && same_frame(t.axis, axis) && has_area(seen(t))
         ]
         for legend in legends
             box = overlap(corners(legend.layoutobservables.computedbbox[]), frame)
-            has_area(box) && push!(covers, (box, box, 0.0, "legend"))
+            # a legend beside the axis that touches the frame by a hair is not on it
+            (box[3] - box[1] > LAYOUT_TOLERANCE && box[4] - box[2] > LAYOUT_TOLERANCE) &&
+                push!(covers, (box, box, 0.0, "legend"))
         end
         on_line = falses(length(covers))
         on_markers = zeros(Int, length(covers))
@@ -738,13 +830,17 @@ function layout_findings(fig::Figure; clearance::Real = 0)
             transparent(primitive) && return
             if primitive isa Union{Makie.Lines, Makie.LineSegments}
                 all(on_line) && return
-                thickest = maximum(Makie.to_value(primitive.linewidth); init = 0.0)
+                widths = Makie.to_value(primitive.linewidth)
+                # a width that is not finite belongs to a gap of the line
+                thickest = maximum(Float64(w) for w in widths if isfinite(w); init = 0.0)
                 # a line of width 0 is not drawn
                 thickest > 0 || return
                 points = canvas_positions(primitive, scene)
-                reach = 0.5 * Float64(thickest) + clearance
+                reach = 0.5 * thickest + clearance
                 step = primitive isa Makie.LineSegments ? 2 : 1
-                lines_on_covers!(on_line, points, step, frame, covers, reach)
+                # a line is drawn as far as its stroke reaches into the frame
+                stroke_frame = inflate(frame, 0.5 * thickest)
+                lines_on_covers!(on_line, points, step, stroke_frame, covers, reach)
             else
                 # markers sized in the units of the data have no extent in canvas units
                 Makie.to_value(primitive.markerspace) === :pixel || return

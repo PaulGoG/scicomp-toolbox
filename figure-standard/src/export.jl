@@ -19,9 +19,9 @@ and 600 units beyond; every further stacked main panel (`panels`) adds 350 and e
 auxiliary strip (`strips`: ratio, residual, counters) 180. Panels narrower than a
 column, such as two subfigures side by side, are drawn as panels of one canvas instead.
 
-Throws `ArgumentError` when `panels < 1`, when `strips < 0`, when more than one of
-`wide`, `column` and `width_mm` is given, when `width_mm` is a `Bool` or is not positive
-and finite, and when `UNITS_PER_MM * width_mm` lies outside 1 to 10⁵ canvas units, a
+Throws `ArgumentError` when `panels < 1`, when `strips < 0`, when either is a `Bool`,
+when more than one of `wide`, `column` and `width_mm` is given, when `width_mm` is a
+`Bool` or is not positive and finite, and when `UNITS_PER_MM * width_mm` lies outside 1 to 10⁵ canvas units, a
 width outside about 0.15 mm to 14 m.
 
 # Example
@@ -38,6 +38,9 @@ function canvas_size(;
     column::Bool = false,
     width_mm::Union{Real, Nothing} = nothing,
 )
+    (panels isa Bool || strips isa Bool) && throw(
+        ArgumentError("panels and strips are numbers of panels, got $panels and $strips"),
+    )
     panels >= 1 || throw(ArgumentError("panels must be at least 1, got $panels"))
     strips >= 0 || throw(ArgumentError("strips must be non-negative, got $strips"))
     width_mm isa Bool &&
@@ -215,49 +218,17 @@ end
 """
     figure_type_sizes(fig::Figure) -> Tuple{Float64, Float64}
 
-Smallest and largest size of the lettering of `fig`, in canvas units: the smallest of the
-tick labels and of the text drawn inside the axes, and the largest of the labels and of
-that text. Tick labels are those of every `Axis` whose tick labels are visible, per axis
-direction, and of every `Colorbar`; labels are the axis labels of every `Axis` and the
-labels of every `Legend` and `Colorbar`; the text inside the axes is that of
-[`annotation_sizes`](@ref). Its sizes join both lists, as do those of the titles of the
-axes and of the `Label` blocks that show a text. Without a tick label or such text the
-first is `22 / 26` of the font size of the theme `fig` was created under, without a label
-or such text the second is that font size.
+Smallest and largest size of the lettering of `fig`, in canvas units: of every string the
+figure shows ([`lettering_sizes`](@ref)), tick labels, axis labels, titles, legend entries
+and titles, labels of colour bars, `Label` blocks and the text drawn inside the axes
+alike. A string counts by its largest glyph, so an exponent does not lower the size of
+its tick label; what is hidden or empty does not count. A figure that shows no string
+gives `22 / 26` of the font size of the theme it was created under, and that font size.
 """
 function figure_type_sizes(fig::Figure)
-    size_of(attribute) = Float64(Makie.to_value(attribute))
-    ticklabels = Float64[]
-    labels = Float64[]
-    for block in fig.content
-        if block isa Axis
-            block.xticklabelsvisible[] && push!(ticklabels, size_of(block.xticklabelsize))
-            block.yticklabelsvisible[] && push!(ticklabels, size_of(block.yticklabelsize))
-            push!(labels, size_of(block.xlabelsize), size_of(block.ylabelsize))
-            if block.titlevisible[] && has_text(block.title[])
-                push!(ticklabels, size_of(block.titlesize))
-                push!(labels, size_of(block.titlesize))
-            end
-        elseif block isa Label
-            if block.visible[] && has_text(block.text[])
-                push!(ticklabels, size_of(block.fontsize))
-                push!(labels, size_of(block.fontsize))
-            end
-        elseif block isa Colorbar
-            push!(ticklabels, size_of(block.ticklabelsize))
-            push!(labels, size_of(block.labelsize))
-        elseif block isa Legend
-            push!(labels, size_of(block.labelsize))
-        end
-    end
-    # text drawn inside the axes is a candidate for the smallest and the largest lettering
-    annotations = annotation_sizes(fig)
-    append!(ticklabels, annotations)
-    append!(labels, annotations)
-    ticklabel =
-        isempty(ticklabels) ? TICKLABEL_SCALE * figure_fontsize(fig) : minimum(ticklabels)
-    base = isempty(labels) ? figure_fontsize(fig) : maximum(labels)
-    return (Float64(ticklabel), Float64(base))
+    sizes = lettering_sizes(fig)
+    isempty(sizes) && return (TICKLABEL_SCALE * figure_fontsize(fig), figure_fontsize(fig))
+    return extrema(sizes)
 end
 
 """
@@ -410,8 +381,10 @@ With `check = true` the layout of `fig` is checked before anything is written, a
 defects that [`layout_findings`](@ref)`(fig)` finds, strings beyond the canvas or cut by
 the frame of their axis, markers cut by the frame, strings on strings and annotations or
 a legend on the data, draw one warning that counts them and quotes the first five
-messages; the export goes ahead. `layout_findings(fig)` gives the full list, and
-`check = false` leaves the check out.
+messages; the export goes ahead. A check that fails on a figure, since it reads parts of
+Makie that are not public API, is reported in a warning and the export goes ahead as
+well. `layout_findings(fig)` gives the full list, and `check = false` leaves the check
+out.
 
 Throws `ArgumentError`, before anything is written, for an extension other than the four
 above or none, when `width_mm` or `dpi` is not positive and finite, when `path` exists
@@ -448,7 +421,7 @@ function save_figure(
         per_metre = (pixels + 1) / (Float64(width_mm) / 1000)
         per_metre <= typemax(UInt32) || throw(
             ArgumentError(
-                "cannot export $path: $(round(Int, pixels)) pixels across $width_mm mm " *
+                "cannot export $path: $(@sprintf("%.0f", pixels)) pixels across $width_mm mm " *
                 "are more pixels per metre than a PNG can state",
             ),
         )
@@ -458,7 +431,16 @@ function save_figure(
     (ispath(target) && !isfile(target)) &&
         throw(ArgumentError("cannot export to $path: it exists and is not a file"))
     if check
-        findings = layout_findings(fig)
+        # the check reads parts of Makie that are not public API: should it throw on a
+        # figure Makie draws, the export still goes ahead and the failure is reported
+        findings = try
+            layout_findings(fig)
+        catch err
+            err isa InterruptException && rethrow()
+            reason = first(split(sprint(showerror, err), '\n'))
+            @warn "$(basename(path)): the layout could not be checked ($reason)"
+            LayoutFinding[]
+        end
         if !isempty(findings)
             n = length(findings)
             quoted = join(

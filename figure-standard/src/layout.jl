@@ -65,11 +65,21 @@ end
 # layoutobservables and entrygroups are not public API of Makie; its version is bounded in
 # [compat], and the tests of fit_legend! pin the behaviour relied on
 
-"Whether `legend` reaches into the figure padding of `fig` on the left or the right."
+"""
+    legend_overflows(fig::Figure, legend::Legend) -> Bool
+
+Whether `legend` is too wide: its box comes closer to the left or the right edge of the
+canvas of `fig` than the padding of the standard, or its entries are wider than its box,
+as those of a legend given a width of its own can be.
+"""
 function legend_overflows(fig::Figure, legend::Legend)
     box = legend.layoutobservables.computedbbox[]
     margin = standard_sizes(; fontsize = figure_fontsize(fig)).padding
-    return box.origin[1] < margin - 0.5 ||
+    # a legend that takes its width from its cell keeps its box and lets its entries run
+    # beyond it
+    content = legend.layoutobservables.autosize[][1]
+    return (content !== nothing && content > box.widths[1] + 0.5) ||
+           box.origin[1] < margin - 0.5 ||
            box.origin[1] + box.widths[1] > size(fig.scene)[1] - margin + 0.5
 end
 
@@ -78,12 +88,20 @@ end
 
 Makes a horizontal legend that is wider than the canvas of `fig` fit, and returns it. A
 legend of several groups is set as one row per group, the entries of a group side by
-side and the group titles in a column on the left; a legend of one group has its entries
-wrapped into rows; a legend that fits is left as it is. Only the attributes
-`orientation`, `nbanks`, `groupgap`, `tellheight` and `tellwidth` of the legend are
-changed. A legend still too wide with one entry per row is left that way. The limits of
-the axes are settled first, as an export does, and only a legend set horizontally is
-changed.
+side and the group titles in a column on the left; where a row per group is still too
+wide, the entries of every group alike are set in fewer columns, as many as fit. A legend
+of one group has its entries wrapped into rows; a legend that fits is left as it is. Only
+the attributes `orientation`, `nbanks`, `groupgap`, `tellheight` and `tellwidth` of the
+legend are changed. A legend still too wide with one entry per row is left that way. The
+limits of the axes are settled first, as an export does, and only a legend set
+horizontally is changed.
+
+A legend is too wide when it comes closer to the left or the right edge of the canvas
+than the padding of the standard, 10 units at the base size, where it stands: over its
+cell, which need not be the middle of the canvas. A legend given a width of its own is
+too wide when its entries are wider than that. The legend is not judged against the
+columns of the layout: one that reaches over its neighbours inside the canvas is left as
+it is.
 
 Called once the legend and the axes are in place, before [`size_to_panels!`](@ref).
 
@@ -132,14 +150,21 @@ const ALIGN_PASSES = 3
 "Distance [canvas units] within which two edges of frames or colour bars count as one."
 const EDGE_TOLERANCE = 1.0
 
-"Passes of [`fit_margins!`](@ref) at most."
-const MARGIN_PASSES = 4
+"Passes of [`fit_margins!`](@ref) at most, for each side."
+const MARGIN_PASSES = 6
 
 """
 Part of a widening of the padding by which the text it was made for has to come in, for
 [`fit_margins!`](@ref) to keep the widening.
 """
 const MARGIN_PROGRESS = 0.25
+
+"""
+Largest factor by which [`fit_margins!`](@ref) widens the padding beyond the excess it
+answers: 2, what a string centred on its panel takes, which moves by half of what is
+added on one side.
+"""
+const MARGIN_GAIN = 2.0
 
 # tight_*ticklabel_spacing!, the ticklabelspace of a colour bar, the padding of the layout
 # as GridLayoutBase.Outside and GridLayoutBase.update! are not public API of Makie; its
@@ -155,37 +180,56 @@ has_text(text) = !all(isspace, plain_string(text))
 Give the `members` whose `edge(member)` agree to within `EDGE_TOLERANCE` one tick-label
 space: the largest of the spaces `measure!(member)` finds, which it also sets, and of
 those the attribute `space(member)` held before. A member that measures no finite
-space, having no tick label, keeps what it had and does not count; a group of fewer than
-two is left as it was. Returns whether a space changed by more than the tolerance.
+space, having no tick label, does not count. The groups are taken along the sorted
+edges, each from its smallest edge, so that they do not depend on the order of the
+members. Whoever ends in no group of two or more keeps what it had. Returns whether a
+space changed by more than the tolerance.
 """
 function common_space!(members, edge, space, measure!)
+    given = [space(member)[] for member in members]
+    # the edges as they are before measuring, which sets the spaces
+    edges = Float64[edge(member) for member in members]
+    measured = Float64[measure!(member) for member in members]
+    counted =
+        sort!(filter(n -> isfinite(measured[n]), eachindex(members)); by = n -> edges[n])
+    grouped = falses(length(members))
     changed = false
-    done = falses(length(members))
-    for i in eachindex(members)
-        done[i] && continue
-        group = [
-            j for j in eachindex(members) if
-            !done[j] && abs(edge(members[j]) - edge(members[i])) <= EDGE_TOLERANCE
-        ]
-        done[group] .= true
+    start = 1
+    while start <= length(counted)
+        stop = start
+        while stop < length(counted) &&
+              edges[counted[stop + 1]] - edges[counted[start]] <= EDGE_TOLERANCE
+            stop += 1
+        end
+        group = counted[start:stop]
+        start = stop + 1
         length(group) > 1 || continue
-        given = [space(members[j])[] for j in group]
-        measured = Float64[measure!(members[j]) for j in group]
-        kept = [n for n in eachindex(group) if isfinite(measured[n])]
-        if length(kept) < 2
-            # measuring has set the spaces: they go back to what they were
-            foreach(n -> space(members[group[n]])[] = given[n], eachindex(group))
-            continue
-        end
         # a space given before counts with the measured ones: none is reduced
-        before = [given[n] isa Real ? Float64(given[n]) : measured[n] for n in kept]
-        common = max(maximum(measured[kept]), maximum(before))
-        for n in eachindex(group)
-            space(members[group[n]])[] = n in kept ? common : given[n]
-        end
+        before = [given[n] isa Real ? Float64(given[n]) : measured[n] for n in group]
+        common = max(maximum(measured[group]), maximum(before))
+        foreach(n -> space(members[n])[] = common, group)
+        grouped[group] .= true
         changed |= any(value -> abs(value - common) > LAYOUT_TOLERANCE, before)
     end
+    # measuring has set the spaces of the others: they go back to what they were
+    for n in eachindex(members)
+        grouped[n] || (space(members[n])[] = given[n])
+    end
     return changed
+end
+
+"""
+    frame_within(inner::Axis, outer::Axis) -> Bool
+
+Whether the frame of `inner` lies inside that of `outer`, to within `EDGE_TOLERANCE`: an
+inset in its parent, or one of two axes over the same frame.
+"""
+function frame_within(inner::Axis, outer::Axis)
+    a, b = viewport_corners(inner.scene), viewport_corners(outer.scene)
+    return a[1] >= b[1] - EDGE_TOLERANCE &&
+           a[2] >= b[2] - EDGE_TOLERANCE &&
+           a[3] <= b[3] + EDGE_TOLERANCE &&
+           a[4] <= b[4] + EDGE_TOLERANCE
 end
 
 """
@@ -197,16 +241,21 @@ width of their tick labels, and return `fig`. The edge is the left one for y-axe
 left, the right one for y-axes on the right, the bottom one for x-axes at the bottom and
 the top one for x-axes at the top; edges within one canvas unit of each other are shared.
 An axis whose tick labels or axis label on that side are hidden, or whose label is empty,
-is left out, and a group of one is left alone. A tick-label space that a member of a
-group has been given before counts with the measured ones, so that no space is reduced.
-Colour bars that share the edge on which their ticks stand are treated the same way
-through their `ticklabelspace`. Since a layout that changes can change the ticks, the
-alignment is repeated, three passes at most.
+is left out, and a group of one is left alone. So is an axis whose frame lies inside that
+of another axis standing on the same side, an inset or one of two axes over the same
+frame: it is no panel, and its label would be set away from its ticks or onto the other
+one. A tick-label space that a member of a group has been given before counts with the
+measured ones, so that no space is reduced. Colour bars that share the edge on which
+their ticks stand are treated the same way through their `ticklabelspace`. Since a layout
+that changes can change the ticks, the alignment is repeated, three passes at most.
 
-The tick-label space is what differs between the panels of a figure drawn under one
-theme. The other lengths between a frame and its label, the width of the spine, the size
-and alignment of the ticks and the pads of tick labels and label, are left as they are:
-an axis that changes one of them stands off by the difference.
+What then stands on one line is the side of the labels towards their frames, to within
+the unit by which shared edges may differ. Labels of different size or of several lines
+differ on their far side, and the ink of two labels differs by what their glyphs differ
+in depth. The tick-label space is what differs between the panels of a figure drawn under
+one theme. The other lengths between a frame and its label, the width of the spine, the
+size and alignment of the ticks and the pads of tick labels and label, are left as they
+are: an axis that changes one of them stands off by the difference.
 
 The tick-label space of the axes and colour bars concerned is fixed from then on and no
 longer follows their ticks, so the function is called once limits and ticks are final.
@@ -269,11 +318,15 @@ function align_labels!(fig::Figure)
         changed = false
         axis_blocks = [block for block in fig.content if block isa Axis]
         for (side, corner, position, ticklabels, labelled, label, space, measure!) in sides
-            members = filter(axis_blocks) do ax
+            candidates = filter(axis_blocks) do ax
                 return position(ax) == side &&
                        ticklabels(ax) &&
                        labelled(ax) &&
                        has_text(label(ax))
+            end
+            # an inset, or one of two axes over the same frame, is no panel of its own
+            members = filter(candidates) do ax
+                return !any(other -> other !== ax && frame_within(ax, other), candidates)
             end
             edge = ax -> viewport_corners(ax.scene)[corner]
             changed |= common_space!(members, edge, space, measure!)
@@ -307,8 +360,8 @@ end
     margin_excess(fig::Figure, margin) -> Vector{Float64}
 
 By how much the ink of the strings outside the axes of `fig` comes closer to the left,
-right, bottom and top edge of the canvas than `margin` [canvas units], an excess below
-the tolerance counted as none. The limits are settled first.
+right, bottom and top edge of the canvas than `margin` [canvas units]; 0 for a side that
+keeps the margin. The limits are settled first.
 """
 function margin_excess(fig::Figure, margin)
     Makie.update_state_before_display!(fig)
@@ -321,7 +374,7 @@ function margin_excess(fig::Figure, margin)
         excess[3] = max(excess[3], margin - drawn.box[2])
         excess[4] = max(excess[4], drawn.box[4] - (height - margin))
     end
-    return [value > LAYOUT_TOLERANCE ? value : 0.0 for value in excess]
+    return excess
 end
 
 """
@@ -361,24 +414,82 @@ function set_padding!(fig::Figure, padding, least_height)
 end
 
 """
+    restore_padding!(fig::Figure, padding, canvas) -> Figure
+
+Give `fig` back the `padding` and the size `canvas` it had before a widening, exactly:
+the size is set, not measured again from the layout.
+"""
+function restore_padding!(fig::Figure, padding, canvas)
+    fig.layout.alignmode = Makie.GridLayoutBase.Outside(padding...)
+    Makie.GridLayoutBase.update!(fig.layout)
+    size(fig.scene) == canvas || resize!(fig, canvas...)
+    return fig
+end
+
+"""
+    widen_side!(fig::Figure, margin, side, least_height) -> Figure
+
+The work of [`fit_margins!`](@ref) for one side, 1 to 4 for left, right, bottom and top.
+Each pass widens the padding of the side by its excess times a gain and measures again.
+What counts is the excess of the side and of the one opposite together, since a string
+centred on its panel is moved towards the other side by half of what is added. A pass
+after which that sum has gone down by a quarter of what was added is kept, and the
+padding one unit of excess took sets the gain of the next, at most `MARGIN_GAIN`. A pass
+that falls short is taken back exactly and tried once more at that largest gain, since
+room the canvas still has can take up a first widening without moving anything; if that
+falls short as well, padding cannot give the string room and the side is left as it was
+before the pass.
+"""
+function widen_side!(fig::Figure, margin, side, least_height)
+    opposite = (2, 1, 4, 3)[side]
+    gain, retried = 1.0, false
+    excess = margin_excess(fig, margin)
+    for _ in 1:MARGIN_PASSES
+        excess[side] > LAYOUT_TOLERANCE || break
+        padding, canvas = layout_padding(fig), size(fig.scene)
+        by = zeros(4)
+        by[side] = gain * excess[side]
+        set_padding!(fig, padding .+ by, least_height)
+        after = margin_excess(fig, margin)
+        gained = excess[side] + excess[opposite] - after[side] - after[opposite]
+        if gained >= MARGIN_PROGRESS * by[side]
+            gain = clamp(by[side] / gained, 1.0, MARGIN_GAIN)
+            retried = false
+            excess = after
+        else
+            restore_padding!(fig, padding, canvas)
+            (retried || gain >= MARGIN_GAIN) && break
+            gain, retried = MARGIN_GAIN, true
+            excess = margin_excess(fig, margin)
+        end
+    end
+    return fig
+end
+
+"""
     fit_margins!(fig::Figure; margin::Real =
                  standard_sizes(; fontsize = figure_fontsize(fig)).padding / 2) -> Figure
 
-Widen the padding of `fig` on each side by as much as the ink of a string outside the
-axes (tick label, axis label, legend entry, label) comes closer to the edge of the
-canvas than `margin` canvas units, and return `fig`. The padding is never reduced; the
-widening is repeated, four passes at most, since the layout changes with it. The default
-`margin` is half the padding of the theme, 5 units at the base size, which the standard
-layout always leaves, so a figure of the standard is not changed. A canvas whose rows
-have fixed heights, after [`size_to_panels!`](@ref), grows in height by what is added
-above and below; its width is kept, and it never becomes lower than it was.
+Widen the padding of `fig` until the ink of no string outside the axes (tick label, axis
+label, legend entry, label) comes closer to the edge of the canvas than `margin` canvas
+units, and return `fig`. The padding is never reduced. The default `margin` is half the
+padding of the theme, 5 units at the base size, which the standard layout always leaves,
+so a figure of the standard is not changed. A canvas whose rows have fixed heights, after
+[`size_to_panels!`](@ref), grows in height by what is added above and below once the
+room it has is used; its width is kept, and it never becomes lower than it was. One that
+is lower than its rows need takes their height first.
 
-A widening that does not bring its string in, by a quarter of its amount at least, is
-taken back and not tried again: a string wider than the canvas, or one beside a column
-of fixed width, cannot be given room by padding, and [`layout_findings`](@ref) reports
-it. Markers, lines and annotations are not looked at: the frame of the axis cuts them,
-and `layout_findings` reports them as well. The limits are settled first, as an export
-does.
+The sides are widened one after the other, each in six passes at most, since the layout
+changes with the padding: a string attached to its panel moves by what is added on its
+side, one centred on the panel by half of it, and the next pass is scaled by what the
+last one achieved. A pass that does not bring the strings of its side and of the one
+opposite in, taken together and by a quarter of what it added at least, is taken back,
+padding and size of the canvas exactly as they were: a string wider than the canvas, or
+one beside a column of fixed width, cannot be given room by padding, and
+[`layout_findings`](@ref) reports it. A side that could be helped keeps its widening
+whatever becomes of the others. Markers, lines and annotations are
+not looked at: the frame of the axis cuts them, and `layout_findings` reports them as
+well. The limits are settled first, as an export does.
 
 Throws `ArgumentError` when `margin` is negative or not finite, and when the padding is
 to be widened and the layout of `fig` does not carry it as `Outside` padding.
@@ -397,29 +508,14 @@ function fit_margins!(
 )
     (isfinite(margin) && margin >= 0) ||
         throw(ArgumentError("margin must be non-negative and finite, got $margin"))
-    excess = margin_excess(fig, margin)
     least_height = size(fig.scene)[2]
-    given_up = falses(4)
-    for _ in 1:MARGIN_PASSES
-        by = [given_up[side] ? 0.0 : excess[side] for side in 1:4]
-        any(>(0), by) || break
-        before = layout_padding(fig)
-        set_padding!(fig, before .+ by, least_height)
-        after = margin_excess(fig, margin)
-        # a widening that did not bring its string in is taken back for good; one that
-        # only moved the excess to another side is taken back as a whole
-        back = [
-            by[side] > 0 && after[side] > excess[side] - MARGIN_PROGRESS * by[side] for
-            side in 1:4
-        ]
-        sum(after) > sum(excess) - MARGIN_PROGRESS * sum(by) && (back = by .> 0)
-        if any(back)
-            kept = [back[side] ? before[side] : before[side] + by[side] for side in 1:4]
-            set_padding!(fig, kept, least_height)
-            given_up .|= back
-            after = margin_excess(fig, margin)
-        end
-        excess = after
+    # a canvas lower than its fixed rows need takes their height first: what is cut off
+    # there is no matter of padding
+    fig.layout.alignmode[] isa Makie.GridLayoutBase.Outside &&
+        set_padding!(fig, layout_padding(fig), least_height)
+    # a second round for what the widening of one side has moved towards its opposite
+    for _ in 1:2, side in 1:4
+        widen_side!(fig, margin, side, least_height)
     end
     return fig
 end

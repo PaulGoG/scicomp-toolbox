@@ -131,8 +131,15 @@ function log_ticks(low::Real, high::Real; style::Symbol = :auto)
     style in (:auto, :plain, :power) || throw(
         ArgumentError("style must be one of :auto, :plain, :power, got $(repr(style))"),
     )
-    # the tolerance carries the upper end of the range to infinity near `floatmax()`
-    inside(v) = isfinite(v) && lo * (1 - TICK_TOLERANCE) <= v <= hi * (1 + TICK_TOLERANCE)
+    # the tolerance carries the upper end of the range to infinity near `floatmax()`; a
+    # thousandth of the range bounds it, so that the ticks of a range a few units in the
+    # last place wide are held to that range
+    slack = NOISE_SPAN_FRACTION * (hi - lo)
+    inside(v) =
+        isfinite(v) &&
+        max(lo * (1 - TICK_TOLERANCE), lo - slack) <=
+        v <=
+        min(hi * (1 + TICK_TOLERANCE), hi + slack)
     in_plain_window(v) = 1.0e-3 * (1 - TICK_TOLERANCE) <= v <= 1.0e4 * (1 + TICK_TOLERANCE)
     function plain_style(positions)
         style == :plain && return true
@@ -162,12 +169,12 @@ function log_ticks(low::Real, high::Real; style::Symbol = :auto)
             linear = Makie.get_tickvalues(locator, lo, hi)
             # binary noise of the linear ticks, such as 1.2000000000000002, is dropped:
             # a tick moves to its rounding to 12 digits only within 16 units in the last
-            # place, so the ticks of a very narrow range keep their positions, and not at
-            # all where two ticks of a range a few such units wide would meet
+            # place and a thousandth of the range, so the ticks of a range a few such
+            # units wide keep their positions and their spacing
             function denoised(v)
                 rounded = round(Float64(v); sigdigits = 12)
-                return abs(rounded - v) <= NOISE_ULPS * eps(Float64(v)) ? rounded :
-                       Float64(v)
+                within = min(NOISE_ULPS * eps(Float64(v)), NOISE_SPAN_FRACTION * (hi - lo))
+                return abs(rounded - v) <= within ? rounded : Float64(v)
             end
             positions = Float64[denoised(v) for v in linear]
             allunique(positions) || (positions = Float64[Float64(v) for v in linear])
@@ -296,45 +303,57 @@ smallest distance between two ticks.
 const LABEL_ACCURACY = 0.1
 
 """
-    label_decimals(values::Vector{Float64}) -> Int
+    label_decimals(values::Vector{Float64}, exponent::Integer = 0) -> Int
 
-Decimals of the labels of `values`. The values are read at `LABEL_DIGITS` significant
-digits of the largest magnitude, printed as decimals, and the labels take the fewest
-decimals that keep every digit read; binary noise such as 0.30000000000000004 lies beyond
-those digits. The digits are taken as printed, so that no tolerance on the values
-themselves decides a label. Ticks that agree in the digits read and are not the same tick,
-or whose labels would misstate them by more than a tenth (`LABEL_ACCURACY`) of the
-distance to the next tick, the smallest distance between two ticks, get more decimals
-until they print apart and close enough, at most `MAX_DECIMALS_APART`. Two values are
-the same tick, written with binary noise, when they lie within `NOISE_ULPS` units in the
-last place of the largest magnitude and within `NOISE_SPAN_FRACTION` of the range the
-values span; the second condition keeps the ticks of a range a few such units wide apart.
+Decimals of the labels of `values` as multiples of 10^`exponent`. The multiples are read
+at `LABEL_DIGITS` significant digits of the largest magnitude, printed as decimals, and
+the labels take the fewest decimals that keep every digit read; binary noise such as
+0.30000000000000004 lies beyond those digits. The digits are taken as printed, so that no
+tolerance on the values themselves decides a label. Ticks that agree in the digits read
+and are not the same tick, or whose labels would misstate them by more than a tenth
+(`LABEL_ACCURACY`) of the distance to the next tick, the smallest distance between two
+ticks, get more decimals until they print apart and close enough, at most
+`MAX_DECIMALS_APART`. Two values are the same tick, written with binary noise, when they
+lie within `NOISE_ULPS` units in the last place of the largest magnitude and within
+`NOISE_SPAN_FRACTION` of the range the values span; the second condition keeps the ticks
+of a range a few such units wide apart.
+
+The multiples and what a label states are held in extended precision
+([`scaled_values`](@ref)), so the rule holds down to ticks that are neighbouring floats:
+the division by the power of ten does not round two of them into one, and a label is
+judged against the value itself, not against the float nearest to what it prints.
 """
-function label_decimals(values::Vector{Float64})
+function label_decimals(values::Vector{Float64}, exponent::Integer = 0)
     isempty(values) && return 0
-    largest = maximum(abs, values)
+    scaled = scaled_values(values, exponent)
+    # a value that is not finite prints as NaN or Inf and takes no part in the rule
+    finite = filter(isfinite, values)
+    largest = isempty(finite) ? 0.0 : maximum(abs, finite)
     # decimals that hold the significant digits of the largest magnitude
-    read = if largest > 0 && isfinite(largest)
-        clamp(LABEL_DIGITS - 1 - floor(Int, log10(largest)), 0, MAX_DECIMALS_APART)
+    read = if largest > 0
+        top = maximum(abs, filter(isfinite, scaled))
+        clamp(LABEL_DIGITS - 1 - floor(Int, log10(top)), 0, MAX_DECIMALS_APART)
     else
         LABEL_DIGITS
     end
-    span = maximum(values) - minimum(values)
+    span = isempty(finite) ? 0.0 : maximum(finite) - minimum(finite)
     noise = min(NOISE_ULPS * eps(largest), NOISE_SPAN_FRACTION * span)
     pairs = [
-        (i, j) for i in eachindex(values) for
-        j in eachindex(values) if i < j && abs(values[i] - values[j]) > noise
+        (i, j) for i in eachindex(values) for j in eachindex(values) if i < j &&
+            isfinite(values[i]) &&
+            isfinite(values[j]) &&
+            abs(values[i] - values[j]) > noise
     ]
-    printed(d) = [signed_label(@sprintf("%.*f", d, c)) for c in values]
+    printed(d) = [signed_label(@sprintf("%.*f", d, c)) for c in scaled]
     apart(labels) = all(((i, j),) -> labels[i] != labels[j], pairs)
-    gap = isempty(pairs) ? Inf : minimum(((i, j),) -> abs(values[i] - values[j]), pairs)
-    # a label states its tick to within a fraction of the distance to the next; a value
-    # that is not finite prints as NaN or Inf and is taken as stated
+    gap =
+        isempty(pairs) ? BigFloat(Inf) :
+        minimum(((i, j),) -> abs(scaled[i] - scaled[j]), pairs)
+    # a label states its tick to within a fraction of the distance to the next
     function accurate(d)
-        raw = [@sprintf("%.*f", d, c) for c in values]
-        return all(eachindex(values)) do i
-            isfinite(values[i]) || return true
-            return abs(parse(Float64, raw[i]) - values[i]) <= LABEL_ACCURACY * gap
+        return all(scaled) do c
+            isfinite(c) || return true
+            return abs(parse(BigFloat, @sprintf("%.*f", d, c)) - c) <= LABEL_ACCURACY * gap
         end
     end
     faithful(d) = apart(printed(d)) && accurate(d)
@@ -362,24 +381,28 @@ function signed_label(text::String)
 end
 
 """
-    scaled_values(values, exponent::Integer) -> Vector{Float64}
+    scaled_values(values, exponent::Integer) -> Vector{BigFloat}
 
-`values` divided by 10^`exponent`, in two steps where 10^`exponent` is not a normal
-float (below `floatmin(Float64)` or beyond `floatmax(Float64)`), so that the quotient
-keeps full precision.
+`values` divided by 10^`exponent` in extended precision. A quotient rounded to a
+`Float64` would merge neighbouring floats, whose spacing the division does not keep, and
+shift a value by a unit in the last place or more; held at 256 bits it is that of the
+values themselves, and a power of ten that is no normal float, below `floatmin(Float64)`
+or beyond `floatmax(Float64)`, is no special case.
 """
-function scaled_values(values, exponent::Integer)
-    scale = 10.0^exponent
-    floatmin(Float64) <= scale <= floatmax(Float64) &&
-        return Float64[Float64(v) / scale for v in values]
-    half = exponent ÷ 2
-    return Float64[Float64(v) / 10.0^half / 10.0^(exponent - half) for v in values]
-end
+scaled_values(values, exponent::Integer) =
+    BigFloat[BigFloat(Float64(v)) / BigFloat(10)^exponent for v in values]
 
-"Labels of `values`, all with the decimals [`label_decimals`](@ref) finds for them."
-function decimal_labels(values::Vector{Float64})
-    d = label_decimals(values)
-    return String[signed_label(@sprintf("%.*f", d, c)) for c in values]
+"""
+    decimal_labels(values::Vector{Float64}, exponent::Integer = 0) -> Vector{String}
+
+Labels of `values` as multiples of 10^`exponent`, all with the decimals
+[`label_decimals`](@ref) finds for them.
+"""
+function decimal_labels(values::Vector{Float64}, exponent::Integer = 0)
+    d = label_decimals(values, exponent)
+    return String[
+        signed_label(@sprintf("%.*f", d, c)) for c in scaled_values(values, exponent)
+    ]
 end
 
 """
@@ -442,7 +465,7 @@ function linear_labels(positions::Vector{Float64}, plain::Bool)
     isempty(positions) && return Any[]
     largest = maximum(positions)
     k = floor(Int, log10(largest))
-    mantissas = decimal_labels(scaled_values(positions, k))
+    mantissas = decimal_labels(positions, k)
     top = mantissas[findlast(==(largest), positions)]
     if top == "10" || startswith(top, "10.")
         # read as its labels state it, the largest tick lies in the next decade: the same
@@ -493,5 +516,5 @@ function multiplier_format(exponent::Integer)
             "exponent must lie within -324 and 308, the decades of Float64, got $exponent",
         ),
     )
-    return values -> decimal_labels(scaled_values(values, exponent))
+    return values -> decimal_labels(Float64[Float64(v) for v in values], exponent)
 end

@@ -45,7 +45,6 @@ using Makie:
     Cycle,
     Figure,
     Fixed,
-    Label,
     Legend,
     Rect2f,
     Scene,
@@ -110,9 +109,12 @@ const MM_PER_INCH = 25.4
 "Points per inch."
 const PT_PER_INCH = 72.0
 
-"Throw an `ArgumentError` naming `name` unless `value` is positive and finite."
+"""
+Throw an `ArgumentError` naming `name` unless `value` is positive and finite. A `Bool` is
+no number here: `true` given for a length is a mistake.
+"""
 function check_positive_finite(name::AbstractString, value::Real)
-    (isfinite(value) && value > 0) ||
+    (!(value isa Bool) && isfinite(value) && value > 0) ||
         throw(ArgumentError("$name must be positive and finite, got $value"))
     return nothing
 end
