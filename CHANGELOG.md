@@ -11,7 +11,8 @@ a change belongs to it.
 - `FigureStandard` 0.3.0: `align_labels!` gives the axes whose frames share an edge one
   tick-label space, so that the axis labels of stacked or adjacent panels stand on one
   line whatever the width of their tick labels; colour bars are treated alike.
-  An inset and one of two axes over the same frame are left out. `fit_margins!` widens
+  Two axes over the same frame are left out, and an inset is aligned with the other
+  insets of its axis only. `fit_margins!` widens
   the padding where the ink of a tick label, an axis label or a legend entry would come
   within half the padding of the theme of the edge of the canvas, side by side: a string
   centred on its panel, which moves by half of what is added, is followed up; what
@@ -39,8 +40,8 @@ a change belongs to it.
   labels and the largest among the labels, so that an axis label or legend entries
   smaller than the tick labels passed unseen, tick labels larger than the labels gave a
   smallest size above the largest, hidden and empty labels counted, and subtitles and
-  the titles of legends did not. A part of rich text set smaller on its line counts by
-  its own size. The warning of `save_figure` names the largest and the
+  the titles of legends did not. A part of rich text set smaller, on the line or as a
+  line of its own, counts by its own size. The warning of `save_figure` names the largest and the
   smallest lettering where it named base text and tick labels, and says when no width
   keeps both.
 - The gallery figures end with `align_labels!` and `fit_margins!`: the y labels of the

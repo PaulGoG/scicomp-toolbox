@@ -416,45 +416,56 @@ function drawn_texts(fig::Figure)
 end
 
 """
-Largest distance of a glyph from the line of its string, as a fraction of the largest
-glyph size of the string, at which it still stands on that line.
+    rich_sizes!(sizes, text, size) -> sizes
+
+Add to `sizes` the font sizes [canvas units] at which the rich text `text` sets what
+stands on the lines of its string: every piece of text with something to show, at the
+size the nearest part around it gives or else at `size`. A subscript, a superscript and
+any other part that is not a plain span is a script and is left out with all it holds.
 """
-const ON_LINE = 0.05
+function rich_sizes!(sizes, text::Makie.RichText, size)
+    text.type === :span || return sizes
+    given = get(text.attributes, :fontsize, size)
+    own = given isa Number || given isa Makie.VecTypes ? Float64(maximum(given)) : size
+    foreach(child -> rich_sizes!(sizes, child, own), text.children)
+    return sizes
+end
+function rich_sizes!(sizes, text::AbstractString, size)
+    all(isspace, text) || push!(sizes, size)
+    return sizes
+end
 
 """
     lettering(plot) -> Vector{Float64}
 
 Sizes [canvas units] of the lettering of the text plot `plot`: for each string with ink
 the size of its largest glyph, so that an exponent does not lower the size of its
-string, and, for rich text, also that of its smallest glyph that stands on the line of
-a largest one. A part of rich text set smaller on the line, such as a note after a
-title, is lettering of its own size; a subscript or a superscript stands off the line
-and is not. In a LaTeX string only the largest glyph counts: a fraction sets full-size
-glyphs on several levels, among which an exponent can stand. Only the glyphs are read,
-not where the strings are placed.
+string, and, for rich text, also the smallest size at which it sets text on a line of
+the string ([`rich_sizes!`](@ref)), where that size is among those of its glyphs. A part
+of rich text set smaller, a note after a title or a second line, is lettering of its own
+size; a subscript or a superscript is not. In a LaTeX string only the largest glyph
+counts. Only the strings and their glyphs are read, not where they are placed.
 """
 function lettering(plot)
     sizes = Float64[]
     collections = glyph_collections(plot)
     raw = raw_strings(plot)
+    given = Makie.to_value(plot.fontsize)
     for (j, collection) in enumerate(collections)
-        drawn = [i for i in eachindex(collection.glyphs) if inked(collection, i)]
-        isempty(drawn) && continue
-        scales = Float64[maximum(per_glyph(collection.scales, i)) for i in drawn]
+        scales = Float64[
+            maximum(per_glyph(collection.scales, i)) for
+            i in eachindex(collection.glyphs) if inked(collection, i)
+        ]
+        isempty(scales) && continue
         largest = maximum(scales)
         push!(sizes, largest)
         (length(raw) == length(collections) && raw[j] isa Makie.RichText) || continue
-        # height of each glyph above the anchor of the string, in the frame of the string
-        angle = turn_angle(per_glyph(collection.rotations, first(drawn)))
-        levels = Float64[
-            turned((collection.origins[i][1], collection.origins[i][2]), -angle)[2] for
-            i in drawn
-        ]
-        lines = [levels[n] for n in eachindex(drawn) if scales[n] >= largest]
-        smallest = minimum(
-            scales[n] for n in eachindex(drawn) if
-            any(line -> abs(levels[n] - line) <= ON_LINE * largest, lines)
-        )
+        base = Float64(maximum(per_element(given, j)))
+        # what the parts say is checked against what the glyphs show
+        shown = filter(rich_sizes!(Float64[], raw[j], base)) do size
+            return any(scale -> isapprox(scale, size; rtol = 1.0e-3), scales)
+        end
+        smallest = minimum(shown; init = largest)
         smallest < largest && push!(sizes, smallest)
     end
     return sizes

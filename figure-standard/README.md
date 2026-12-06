@@ -175,8 +175,8 @@ it shows, whatever they belong to: tick labels, axis labels, titles, legend entr
 titles, the labels of colour bars, `Label` blocks and the text drawn inside its axes, the
 largest of them in place of the base text and the smallest in place of the tick labels.
 A string counts by its largest glyph, so that an exponent or a subscript does not lower
-its size; a part of rich text set smaller on the line of its string counts by its own
-size. What is hidden or empty does not count, and the band is right for a figure drawn
+its size; a part of rich text set smaller, after a title or as a line of its own, counts
+by its own size. What is hidden or empty does not count, and the band is right for a figure drawn
 outside the theme as well. Annotations at the 21 units of the theme
 move the narrow end to 126 mm on 900 units, 168 mm on 1200 and 84 mm on 600. Stricter
 rules narrow it further: APS asks for numerals at least 2 mm high, which Computer Modern
@@ -307,8 +307,10 @@ Three functions finish a figure once its plots, legend and panel heights are in 
 the tick-label space of the widest among them, so that the axis labels of stacked panels
 stand on one line whatever the width of their tick labels; colour bars that share the
 edge on which their ticks stand are treated alike. An axis whose tick labels or axis
-label are hidden on that side, or whose label is empty, is left out, and so is an inset
-or one of two axes over the same frame that stand on the same side: neither is a panel.
+label are hidden on that side, or whose label is empty, is left out, and so are two axes
+over the same frame that stand on the same side, whose labels would be set on one
+another. An inset is aligned with the other insets of its axis only. Edges count as one
+when they follow each other within a canvas unit.
 A space given to an axis before is never reduced. What then stands on one line is the
 side of the labels towards their frames. The tick-label space is what differs between
 panels drawn under one theme; an axis whose label padding, tick size or spine width was

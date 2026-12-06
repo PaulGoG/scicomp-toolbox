@@ -180,10 +180,11 @@ has_text(text) = !all(isspace, plain_string(text))
 Give the `members` whose `edge(member)` agree to within `EDGE_TOLERANCE` one tick-label
 space: the largest of the spaces `measure!(member)` finds, which it also sets, and of
 those the attribute `space(member)` held before. A member that measures no finite
-space, having no tick label, does not count. The groups are taken along the sorted
-edges, each from its smallest edge, so that they do not depend on the order of the
-members. Whoever ends in no group of two or more keeps what it had. Returns whether a
-space changed by more than the tolerance.
+space, having no tick label, does not count. A group is a run of the sorted edges in
+which each follows the one before within the tolerance, so that the groups depend
+neither on the order of the members nor on the side from which the edges are counted.
+Whoever ends in no group of two or more keeps what it had. Returns whether a space
+changed by more than the tolerance.
 """
 function common_space!(members, edge, space, measure!)
     given = [space(member)[] for member in members]
@@ -198,14 +199,17 @@ function common_space!(members, edge, space, measure!)
     while start <= length(counted)
         stop = start
         while stop < length(counted) &&
-              edges[counted[stop + 1]] - edges[counted[start]] <= EDGE_TOLERANCE
+              edges[counted[stop + 1]] - edges[counted[stop]] <= EDGE_TOLERANCE
             stop += 1
         end
         group = counted[start:stop]
         start = stop + 1
         length(group) > 1 || continue
         # a space given before counts with the measured ones: none is reduced
-        before = [given[n] isa Real ? Float64(given[n]) : measured[n] for n in group]
+        before = [
+            given[n] isa Real && isfinite(given[n]) ? Float64(given[n]) : measured[n]
+            for n in group
+        ]
         common = max(maximum(measured[group]), maximum(before))
         foreach(n -> space(members[n])[] = common, group)
         grouped[group] .= true
@@ -241,10 +245,11 @@ width of their tick labels, and return `fig`. The edge is the left one for y-axe
 left, the right one for y-axes on the right, the bottom one for x-axes at the bottom and
 the top one for x-axes at the top; edges within one canvas unit of each other are shared.
 An axis whose tick labels or axis label on that side are hidden, or whose label is empty,
-is left out, and a group of one is left alone. So is an axis whose frame lies inside that
-of another axis standing on the same side, an inset or one of two axes over the same
-frame: it is no panel, and its label would be set away from its ticks or onto the other
-one. A tick-label space that a member of a group has been given before counts with the
+is left out, and a group of one is left alone. Of two axes over the same frame that
+stand on the same side neither is touched, since their labels would be set on one
+another. An axis whose frame lies inside that of another axis standing on that side, an
+inset, is aligned with the other insets of the same axes only, so that its label is
+not set away from its ticks onto the line of its parent. A tick-label space that a member of a group has been given before counts with the
 measured ones, so that no space is reduced. Colour bars that share the edge on which
 their ticks stand are treated the same way through their `ticklabelspace`. Since a layout
 that changes can change the ticks, the alignment is repeated, three passes at most.
@@ -324,12 +329,23 @@ function align_labels!(fig::Figure)
                        labelled(ax) &&
                        has_text(label(ax))
             end
-            # an inset, or one of two axes over the same frame, is no panel of its own
-            members = filter(candidates) do ax
-                return !any(other -> other !== ax && frame_within(ax, other), candidates)
-            end
             edge = ax -> viewport_corners(ax.scene)[corner]
-            changed |= common_space!(members, edge, space, measure!)
+            # of two axes over the same frame the labels would be set on one another:
+            # neither is a panel. An inset is one among the insets of its parents only
+            twin(ax) = any(candidates) do other
+                return other !== ax && frame_within(ax, other) && frame_within(other, ax)
+            end
+            panels = filter(!twin, candidates)
+            parents = [
+                Set(
+                    objectid(other) for
+                    other in candidates if other !== ax && frame_within(ax, other)
+                ) for ax in panels
+            ]
+            for held in unique(parents)
+                members = panels[findall(==(held), parents)]
+                changed |= common_space!(members, edge, space, measure!)
+            end
         end
         # colour bars: the edge is the one their ticks stand on
         bars = [

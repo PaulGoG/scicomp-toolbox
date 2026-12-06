@@ -2346,31 +2346,39 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test a.yticklabelspace[] == Makie.automatic
                 @test b.yticklabelspace[] == Makie.automatic
                 @test "Without ticks" in [t.string for t in FS.drawn_texts(fig)]
-                # the groups do not depend on the order of the members: edges 100.0,
-                # 100.9 and 101.8 give the pair that lies within a unit of the smallest
-                # edge, in either order; a member that measures nothing is left out
-                # before the groups are made and does not part the two others
+                # a group is a run of edges that follow each other within a unit: 100.0,
+                # 100.9 and 101.8 are one group, in any order and from either side; an
+                # edge two units further is another; a member that measures nothing is
+                # left out before the groups are made and does not part the others
                 member(edge, measure) = (; edge, measure, space = Ref{Any}(Makie.automatic))
                 measure!(m) = (isfinite(m.measure) && (m.space[] = m.measure); m.measure)
                 spaces(members) = begin
                     FS.common_space!(members, m -> m.edge, m -> m.space, measure!)
                     [m.space[] for m in members]
                 end
-                @test spaces([
+                run = [member(100.0, 10.0), member(100.9, 20.0), member(101.8, 30.0)]
+                @test spaces(run) == [30.0, 30.0, 30.0]
+                @test spaces(reverse(run)) == [30.0, 30.0, 30.0]
+                @test spaces([member(400 - m.edge, m.measure) for m in run]) == [30.0, 30.0, 30.0]
+                apart = [
                     member(100.0, 10.0),
-                    member(100.9, 20.0),
-                    member(101.8, 30.0),
-                ]) == [20.0, 20.0, Makie.automatic]
-                @test spaces([
-                    member(100.9, 20.0),
-                    member(100.0, 10.0),
-                    member(101.8, 30.0),
-                ]) == [20.0, 20.0, Makie.automatic]
+                    member(100.2, 20.0),
+                    member(103.8, 5.0),
+                    member(104.0, 30.0),
+                ]
+                @test spaces(apart) == [20.0, 20.0, 30.0, 30.0]
+                @test spaces(apart[[3, 1, 4, 2]]) == [30.0, 20.0, 30.0, 20.0]
+                @test spaces([member(100.0, 10.0), member(102.0, 20.0)]) ==
+                      [Makie.automatic, Makie.automatic]
                 @test spaces([
                     member(100.0, -Inf),
                     member(100.9, 20.0),
                     member(101.8, 30.0),
                 ]) == [Makie.automatic, 30.0, 30.0]
+                # a space held before that is no finite number does not enter
+                held = [member(100.0, 10.0), member(100.0, 20.0)]
+                held[1].space[] = NaN
+                @test spaces(held) == [20.0, 20.0]
                 @test spaces([member(100.0, 25.0)]) == [Makie.automatic]
                 @test spaces(typeof(member(0.0, 0.0))[]) == []
                 # an inset is no panel: flush with the left edge of its parent, it keeps
@@ -2393,6 +2401,34 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test ink(fig, "In") == before
                 @test inset.yticklabelspace[] == Makie.automatic
                 @test parent_axis.yticklabelspace[] == Makie.automatic
+                # two insets of one axis are panels to each other: their labels in line,
+                # the axis around them left as it was
+                fig = Figure(; size = canvas_size())
+                around = Axis(fig[1, 1]; ylabel = "Around", limits = (0, 1, 0, 1))
+                upper = Axis(
+                    fig[1, 1];
+                    width = Relative(0.4),
+                    height = Relative(0.3),
+                    halign = 0.8,
+                    valign = 0.9,
+                    ylabel = "Upper [m]",
+                )
+                lower = Axis(
+                    fig[1, 1];
+                    width = Relative(0.4),
+                    height = Relative(0.3),
+                    halign = 0.8,
+                    valign = 0.2,
+                    ylabel = "Lower [m]",
+                )
+                lines!(upper, 0:10, x -> 1.0e4 * x)
+                lines!(lower, 0:10, x -> 0.1 * x)
+                Makie.update_state_before_display!(fig)
+                @test abs(ink(fig, "Upper [m]")[1] - ink(fig, "Lower [m]")[1]) > 5
+                align_labels!(fig)
+                @test ink(fig, "Upper [m]")[1] ≈ ink(fig, "Lower [m]")[1] atol = 0.5
+                @test upper.yticklabelspace[] == lower.yticklabelspace[]
+                @test around.yticklabelspace[] == Makie.automatic
                 # nor are two axes over one frame on the same side, whose labels would
                 # be set on one another; the panel below, then alone, is left as well
                 fig = Figure(; size = canvas_size(; panels = 2))
@@ -2692,6 +2728,26 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 Label(scripted[2, 1], L"\frac{a}{b} x^2")
                 Label(scripted[3, 1], rich("10", superscript("−3")); rotation = pi / 2)
                 @test collect(FS.figure_type_sizes(scripted)) == [26.0, 26.0]
+                # a second line set smaller is lettering of its size; the subscript of a
+                # small part is none, however large the part beside it
+                lined = Figure(; size = canvas_size())
+                Label(lined[1, 1], rich("Title\n", rich("subtitle"; fontsize = 12)))
+                @test collect(FS.figure_type_sizes(lined)) == [12.0, 26.0]
+                mixed = Figure(; size = canvas_size())
+                Label(
+                    mixed[1, 1],
+                    rich(
+                        rich("x", subscript("i"); fontsize = 12),
+                        " ",
+                        rich("BIG"; fontsize = 65),
+                    ),
+                )
+                @test collect(FS.figure_type_sizes(mixed)) == [12.0, 65.0]
+                # scripts alone: the size of the largest glyph
+                lone = Figure(; size = canvas_size())
+                Label(lone[1, 1], rich(superscript("only a script")))
+                @test collect(FS.figure_type_sizes(lone)) ≈ [0.66 * 26, 0.66 * 26] atol =
+                    0.1
                 # the text of other kinds of axes is lettering as well
                 spatial = Figure(; size = canvas_size())
                 Axis3(spatial[1, 1]; xlabel = "Abscissa", xlabelsize = 40, title = "")
