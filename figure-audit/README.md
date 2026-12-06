@@ -117,15 +117,19 @@ first passes over. Tesseract only says where the numbers are. Every word that re
 number with a confidence of at least `min_confidence` is measured in the render itself:
 the ink inside its box falls into glyphs, and the height is that of the glyphs that
 stand on the baseline at the full height of the word, so that the margin of the box, a
-minus sign, a decimal point and a raised exponent do not count. A number read in both
-passes counts once, and numbers with a decimal comma are left out, since the comma
-descends below the digits. The median of these heights is compared with `min_digit_mm`.
+minus sign, a decimal point and a raised exponent do not count. A glyph that fills its
+box is a tick mark or a rule, which Tesseract reads as a 1, and is left out; so is a
+number that stands raised or lowered beside another word holding a digit, the exponent
+of a power of ten read as a number of its own. A number read in both passes counts
+once, and numbers with a decimal comma are left out, since the comma descends below the
+digits. The median of these heights is compared with `min_digit_mm`.
 
 The height is that of the ink of the digits. In Computer Modern they are 0.67 to 0.69 em
 high, round digits reaching below the baseline and above the flat ones, and about
 0.73 em in DejaVu Sans, so the default of 1.6 mm is about 6.7 pt in Computer Modern and
 6.2 pt in DejaVu Sans. On tick labels drawn at a known size, upright, the measurement
-agrees with the outlines of the glyphs to a pixel of the render, 0.04 mm at 600 dpi.
+agrees with the outlines of the glyphs to a pixel of the render, 0.04 mm at 600 dpi and
+0.17 mm at 150 dpi, where it reads about a pixel low.
 What it does not read: tick labels turned by 45° are not recognised by Tesseract, and
 neither are most powers of ten; a figure whose only numerals are of these kinds is
 skipped for having fewer than three numerals read, which the detail of the check states. The result names the Tesseract version, since the reading

@@ -933,14 +933,15 @@ hocr_word(
                 parse_hocr_words(hocr_word("5", 0, 0, 10, "99999999999999999999", 95)),
             )
             @test tesseract_version(joinpath(dir, "no-such-program")) == "unknown"
-            # a render in which every word of the reading above has a block of ink, 20 px
-            # wide and as high as its box, 10 px from the left end of the box: a digit as
-            # high as its box says
+            # a render in which every word of the reading above has a ring of ink, a
+            # nought 20 px wide with a stroke of 5 px and as high as its box, 10 px from
+            # the left end of the box: a digit as high as its box says
             blocks = [(word.x0, word.y0, word.y1) for word in words]
             push!(blocks, (1100, 100, 147))
             page = fill(0xff, 2400, 1200)
             for (x0, y0, y1) in blocks
                 page[(x0 + 11):(x0 + 30), (y0 + 1):y1] .= 0x00
+                page[(x0 + 16):(x0 + 25), (y0 + 6):(y1 - 5)] .= 0xff
             end
             # the numerals with a confidence of 80 or more are 47, 48, 46 and 50 px high;
             # at 600 dpi, 47 px are 47 / 600 × 25.4 = 1.98967 mm. The number with a decimal
@@ -966,16 +967,19 @@ hocr_word(
                   [48 / 600 * 25.4]
             @test isempty(numeral_heights_mm(words, fill(0xff, 2400, 1200), 600, 80))
 
-            # the digits of a word in the render: three blocks of 40 px on one baseline
+            # the digits of a word in the render: three noughts of 40 px on one baseline
             # with a decimal point, behind a minus sign and under an exponent 28 px high
             # that ends 22 px above the baseline, in a box 3 px larger than the ink
             glyphs!(matrix, ink) = begin
-                matrix[21:44, 31:70] .= ink      # a digit
-                matrix[50:55, 65:70] .= ink      # the decimal point
-                matrix[61:84, 31:70] .= ink      # a digit
-                matrix[91:114, 31:70] .= ink     # a digit
-                matrix[4:16, 49:51] .= ink       # the minus sign
-                matrix[121:138, 21:48] .= ink    # the exponent
+                ground = matrix[1, 1]
+                for columns in (21:44, 61:84, 91:114)       # the digits
+                    matrix[columns, 31:70] .= ink
+                    matrix[(first(columns) + 6):(last(columns) - 6), 37:64] .= ground
+                end
+                matrix[50:55, 65:70] .= ink                 # the decimal point
+                matrix[4:16, 49:51] .= ink                  # the minus sign
+                matrix[121:138, 21:48] .= ink               # the exponent
+                matrix[126:133, 26:43] .= ground
                 matrix
             end
             word_box = (0, 17, 141, 73)
@@ -999,6 +1003,38 @@ hocr_word(
             alone = fill(0xff, 150, 90)
             alone[70:71, 11:80] .= 0x00
             @test digit_height(alone, (60, 5, 80, 85)) === nothing
+            # nor is a tick mark, which Tesseract reads as a 1: a block that fills its
+            # box, 3 px wide and 16 px high, alone, and on the spine it stands on, of
+            # which the columns of its box hold only its own foot
+            tick = fill(0xff, 150, 90)
+            tick[70:72, 31:46] .= 0x00
+            @test digit_height(tick, (69, 30, 72, 46)) === nothing
+            tick[1:150, 47:49] .= 0x00
+            @test digit_height(tick, (69, 30, 72, 46)) === nothing
+            # the extent of the digits in the rows of the render
+            extent = digit_extent(glyphs!(fill(0xff, 150, 90), 0x00), word_box)
+            @test (extent.height, extent.top, extent.bottom) == (40.0, 31, 70)
+            # an exponent read as a number of its own is no numeral: a nought of 30 px
+            # that begins 5 px after a "10" of 50 px and ends 35 px above its end. Beside
+            # a word without a digit, or one read with less confidence than a numeral
+            # needs, the same nought counts
+            power = fill(0xff, 400, 300)
+            nought!(columns, rows, stroke) = begin
+                power[columns, rows] .= 0x00
+                inner_columns = (first(columns) + stroke):(last(columns) - stroke)
+                inner_rows = (first(rows) + stroke):(last(rows) - stroke)
+                power[inner_columns, inner_rows] .= 0xff
+            end
+            nought!(101:125, 101:150, 5)
+            nought!(131:155, 101:150, 5)
+            nought!(166:181, 86:115, 4)
+            reading(text, confidence) = parse_hocr_words(
+                hocr_word(text, 100, 100, 156, 150, confidence) *
+                hocr_word("5", 165, 85, 182, 115, 90),
+            )
+            @test numeral_heights_mm(reading("10", 95), power, 600, 80) ≈ [50 / 600 * 25.4]
+            @test numeral_heights_mm(reading("ab", 95), power, 600, 80) ≈ [30 / 600 * 25.4]
+            @test numeral_heights_mm(reading("10", 50), power, 600, 80) ≈ [30 / 600 * 25.4]
             # a box at the edge of the render, and one outside it
             @test digit_height(glyphs!(fill(0xff, 150, 90), 0x00), (-5, -5, 150, 90)) ==
                   40.0
@@ -1036,9 +1072,9 @@ hocr_word(
                     report = audit_figure(fixture(name), with; target_mm = Float64(target_mm))
                     (status_of(report, :numerals), detail_of(report, :numerals))
                 end
-                # two figures that show the blocks of the render above where the reading
+                # two figures that show the noughts of the render above where the reading
                 # has its words. A PNG of 2400 × 1200 px at 600 dpi, 101.6 mm wide, is
-                # read as it is; in a PDF of 86 mm × 60 mm a block is set in points, a
+                # read as it is; in a PDF of 86 mm × 60 mm a nought is set in points, a
                 # pixel of the render at 600 dpi being 0.12 pt
                 digits_png = joinpath(scratch, "digits.png")
                 surface = CairoRGBSurface(2400, 1200)
@@ -1047,7 +1083,11 @@ hocr_word(
                 paint(cr)
                 set_source_rgb(cr, 0, 0, 0)
                 for (x0, y0, y1) in blocks
+                    set_source_rgb(cr, 0, 0, 0)
                     rectangle(cr, x0 + 10, y0, 20, y1 - y0)
+                    fill(cr)
+                    set_source_rgb(cr, 1, 1, 1)
+                    rectangle(cr, x0 + 15, y0 + 5, 10, y1 - y0 - 10)
                     fill(cr)
                 end
                 write_to_png(surface, digits_png)
@@ -1055,12 +1095,22 @@ hocr_word(
                 digits_pdf = joinpath(scratch, "digits.pdf")
                 draw_pdf(digits_pdf, 86MM, 60MM) do cr
                     for (x0, y0, y1) in blocks
+                        set_source_rgb(cr, 0, 0, 0)
                         rectangle(
                             cr,
                             0.12 * (x0 + 10),
                             0.12 * y0,
                             0.12 * 20,
                             0.12 * (y1 - y0),
+                        )
+                        fill(cr)
+                        set_source_rgb(cr, 1, 1, 1)
+                        rectangle(
+                            cr,
+                            0.12 * (x0 + 15),
+                            0.12 * (y0 + 5),
+                            0.12 * 10,
+                            0.12 * (y1 - y0 - 10),
                         )
                         fill(cr)
                     end

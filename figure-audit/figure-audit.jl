@@ -1012,11 +1012,16 @@ const NUMERAL = r"^[-−–—+]?[0-9]+(?:\.[0-9]+)?$"
 # Page segmentation modes the render is read with: 11 finds sparse text, as tick labels
 # are; 6 reads the page as one block and finds single digits that 11 passes over
 const OCR_PAGE_MODES = (11, 6)
-const INK_MARGIN = 1          # widening of a word box in which its ink is sought [px]
+const INK_MARGIN = 1          # rows above and below a word box in which its ink is sought [px]
 const INK_CONTRAST = 0.2      # smallest contrast of ink against its ground, of the range of luminance
 const DIGIT_FRACTION = 0.6    # a digit is at least this fraction of the tallest glyph of its word high
 const BASELINE_SLACK = 0.15   # and ends within this fraction of that height above the lowest digit
 const STROKE_ASPECT = 8.0     # a glyph higher than this many of its widths is a rule, not a digit
+const RULE_FILL = 0.75        # nor is one that fills this much of its box: a tick mark, a rule
+const GROUND_REACH = 0.5      # the ground of a word is read this far around its box, in box heights
+const EXPONENT_HEIGHT = 0.85  # a number read beside a word is its script when at most this fraction of it high,
+const EXPONENT_SHIFT = 0.25   # ending this fraction of that word's height above or below its end,
+const EXPONENT_REACH = 0.5    # and beginning within this many of that height of its right end
 
 """
     parse_hocr_words(hocr::AbstractString)
@@ -1098,58 +1103,100 @@ function read_luminance(png::AbstractString)
 end
 
 """
-    digit_height(luminance::Matrix{UInt8}, box::NTuple{4, Int}) -> Union{Float64, Nothing}
+    ground_of(luminance::Matrix{UInt8}, columns, rows) -> Int
 
-Height [px] of the digits of a numeral whose word box in the render `luminance` is
-`box = (x0, y0, x1, y1)`, pixels counted from the top left as hOCR does. The box of a
-word is some pixels larger than its ink, and it holds a raised exponent that was read as
-a digit, so the ink itself is measured. Ink is what differs from the ground of the box,
-its median luminance, by more than half of the largest difference found there. The ink
-falls into glyphs, runs of neighbouring columns; the digits are the glyphs at least
-`DIGIT_FRACTION` of the tallest high that end within `BASELINE_SLACK` of that height
-above the lowest of them, which leaves out a minus sign, a decimal point and an
-exponent, and the height is the median of theirs. A glyph more than `STROKE_ASPECT`
-times as high as wide is a rule or a tick mark and is left out. `nothing` when the box
-shows no ink of a contrast of `INK_CONTRAST` or no such glyph.
+Luminance of the ground on which the word in `luminance[columns, rows]` stands: the
+median of the pixels around that region, as far as `GROUND_REACH` of its height on
+every side and at least 4 px, without the region itself. The region alone will not do:
+a tick mark read as a 1 fills its box, and its ink would pass for the ground. Where the
+region leaves nothing around it, its own median is taken.
 """
-function digit_height(luminance::Matrix{UInt8}, box::NTuple{4, Int})
+function ground_of(luminance::Matrix{UInt8}, columns, rows)
     width, height = size(luminance)
-    columns = max(1, box[1] + 1 - INK_MARGIN):min(width, box[3] + INK_MARGIN)
+    reach = max(4, round(Int, GROUND_REACH * length(rows)))
+    around_columns = max(1, first(columns) - reach):min(width, last(columns) + reach)
+    around_rows = max(1, first(rows) - reach):min(height, last(rows) + reach)
+    around = UInt8[
+        luminance[column, row] for row in around_rows for
+        column in around_columns if !(column in columns && row in rows)
+    ]
+    isempty(around) && return round(Int, median_value(vec(luminance[columns, rows])))
+    return round(Int, median_value(around))
+end
+
+"""
+    digit_extent(luminance::Matrix{UInt8}, box::NTuple{4, Int})
+        -> Union{NamedTuple{(:height, :top, :bottom), Tuple{Float64, Int, Int}}, Nothing}
+
+The digits of a numeral whose word box in the render `luminance` is
+`box = (x0, y0, x1, y1)`, pixels counted from the top left as hOCR does: their height
+[px] and the first and last row of the render they reach. The box of a word is some
+pixels larger than its ink, and it holds a raised exponent that was read as a digit, so
+the ink itself is measured, in the columns of the box and `INK_MARGIN` rows beyond it.
+Ink is what differs from the ground of the word ([`ground_of`](@ref)) by more than half
+of the largest difference found in the box. The ink falls into
+glyphs, runs of neighbouring columns. A glyph more than `STROKE_ASPECT` times as high as
+wide, or one that fills `RULE_FILL` of its box, is a rule or a tick mark, which Tesseract
+reads as a 1, and is left out. The digits are the glyphs at least `DIGIT_FRACTION` of the
+tallest high that end within `BASELINE_SLACK` of that height above the lowest of them,
+which leaves out a minus sign, a decimal point and an exponent; the height is the median
+of theirs. `nothing` when the box shows no ink of a contrast of `INK_CONTRAST` or no
+such glyph.
+"""
+function digit_extent(luminance::Matrix{UInt8}, box::NTuple{4, Int})
+    width, height = size(luminance)
+    # the columns of the box and no more: beside a tick mark read as a 1, a column
+    # further would hold the spine it stands on and give the mark a foot
+    columns = max(1, box[1] + 1):min(width, box[3])
     rows = max(1, box[2] + 1 - INK_MARGIN):min(height, box[4] + INK_MARGIN)
     (isempty(columns) || isempty(rows)) && return nothing
     region = @view luminance[columns, rows]
-    ground = round(Int, median_value(vec(region)))
+    ground = ground_of(luminance, columns, rows)
     lo, hi = Int.(extrema(region))
     contrast = max(ground - lo, hi - ground)
     contrast >= INK_CONTRAST * 255 || return nothing
     inked(value) = 2 * abs(Int(value) - ground) > contrast
-    # glyphs as (width, top row, bottom row)
-    glyphs = NTuple{3, Int}[]
-    run, top, bottom = 0, typemax(Int), 0
+    # glyphs as (width, top row, bottom row, inked pixels)
+    glyphs = NTuple{4, Int}[]
+    run, top, bottom, filled = 0, typemax(Int), 0, 0
     for column in axes(region, 1)
-        first_row, last_row = 0, 0
+        first_row, last_row, count = 0, 0, 0
         for row in axes(region, 2)
             inked(region[column, row]) || continue
             first_row == 0 && (first_row = row)
             last_row = row
+            count += 1
         end
         if first_row == 0
-            run > 0 && push!(glyphs, (run, top, bottom))
-            run, top, bottom = 0, typemax(Int), 0
+            run > 0 && push!(glyphs, (run, top, bottom, filled))
+            run, top, bottom, filled = 0, typemax(Int), 0, 0
         else
-            run, top, bottom = run + 1, min(top, first_row), max(bottom, last_row)
+            run, top, bottom, filled =
+                run + 1, min(top, first_row), max(bottom, last_row), filled + count
         end
     end
-    run > 0 && push!(glyphs, (run, top, bottom))
-    filter!(glyph -> glyph[3] - glyph[2] + 1 <= STROKE_ASPECT * glyph[1], glyphs)
+    run > 0 && push!(glyphs, (run, top, bottom, filled))
+    filter!(glyphs) do (wide, top, bottom, filled)
+        high = bottom - top + 1
+        return high <= STROKE_ASPECT * wide && filled < RULE_FILL * wide * high
+    end
     isempty(glyphs) && return nothing
     heights = [glyph[3] - glyph[2] + 1 for glyph in glyphs]
     tallest = maximum(heights)
     digits = [n for n in eachindex(glyphs) if heights[n] >= DIGIT_FRACTION * tallest]
     baseline = maximum(glyphs[n][3] for n in digits)
-    standing =
-        [heights[n] for n in digits if glyphs[n][3] >= baseline - BASELINE_SLACK * tallest]
-    return Float64(median_value(standing))
+    standing = [n for n in digits if glyphs[n][3] >= baseline - BASELINE_SLACK * tallest]
+    return (;
+        height = median_value(heights[standing]),
+        top = first(rows) - 1 + minimum(glyphs[n][2] for n in standing),
+        bottom = first(rows) - 1 + maximum(glyphs[n][3] for n in standing),
+    )
+end
+
+"Height [px] of the digits of a numeral ([`digit_extent`](@ref)), or `nothing`."
+function digit_height(luminance::Matrix{UInt8}, box::NTuple{4, Int})
+    extent = digit_extent(luminance, box)
+    return extent === nothing ? nothing : extent.height
 end
 
 "Median of `values`, the mean of the two middle ones for an even number."
@@ -1171,6 +1218,26 @@ function same_place(a, b)
 end
 
 """
+    script_of(extent, word, neighbour, beside) -> Bool
+
+Whether the numeral `word`, with the `extent` of its digits, is a script of the word
+`beside`, whose digits have the extent `neighbour`: that word holds a digit, the numeral
+begins within `EXPONENT_REACH` of that word's height of its right end, is at most
+`EXPONENT_HEIGHT` of it high, and ends between `EXPONENT_SHIFT` of that height and the
+whole of it above the end of that word (an exponent), or as far below it (an index).
+Tesseract reads the exponent of a power of ten as a number of its own, which is no
+numeral of the figure.
+"""
+function script_of(extent, word, neighbour, beside)
+    occursin(r"[0-9]", beside.text) || return false
+    gap = word.x0 - beside.x1
+    (-0.2 * neighbour.height <= gap <= EXPONENT_REACH * neighbour.height) || return false
+    extent.height <= EXPONENT_HEIGHT * neighbour.height || return false
+    shift = abs(neighbour.bottom - extent.bottom)
+    return EXPONENT_SHIFT * neighbour.height <= shift <= neighbour.height
+end
+
+"""
     numeral_heights_mm(words, luminance::Matrix{UInt8}, render_dpi::Real,
                        min_confidence::Integer) -> Vector{Float64}
 
@@ -1179,9 +1246,10 @@ returns them for one or several readings of the render `luminance`, made at
 `render_dpi` at the printed width. A numeral is a word that reads as an integer or
 decimal number with an optional sign and has a confidence of at least `min_confidence`
 [%]; one read in the same place twice counts once, by its more confident reading. Its
-height is that of its digits in the render ([`digit_height`](@ref)); a word in whose box
-no digit is found is left out. A number with a decimal comma is left out as well: the
-comma descends below the digits.
+height is that of its digits in the render ([`digit_extent`](@ref)); a word in whose
+box no digit is found is left out, and so is one that stands as a script beside another
+word of the readings that holds a digit and has that confidence ([`script_of`](@ref)). A number with
+a decimal comma is left out as well: the comma descends below the digits.
 """
 function numeral_heights_mm(
     words,
@@ -1198,10 +1266,20 @@ function numeral_heights_mm(
     for word in numerals
         any(other -> same_place(word, other), kept) || push!(kept, word)
     end
+    extent_of(word) = digit_extent(luminance, (word.x0, word.y0, word.x1, word.y1))
+    extents = [extent_of(word) for word in words]
     heights = Float64[]
     for word in kept
-        pixels = digit_height(luminance, (word.x0, word.y0, word.x1, word.y1))
-        pixels === nothing || push!(heights, pixels / render_dpi * 25.4)
+        extent = extent_of(word)
+        extent === nothing && continue
+        # beside a word read as surely as a numeral has to be
+        script = any(zip(words, extents)) do (beside, neighbour)
+            return neighbour !== nothing &&
+                   beside.confidence >= min_confidence &&
+                   !same_place(word, beside) &&
+                   script_of(extent, word, neighbour, beside)
+        end
+        script || push!(heights, extent.height / render_dpi * 25.4)
     end
     return heights
 end

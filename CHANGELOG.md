@@ -73,7 +73,8 @@ a change belongs to it.
 - `figure-audit`: the numerals of a figure without readable text are measured in the
   render itself, by the ink of the digits that stand on the baseline of each number
   Tesseract finds, where the height of the word box was taken: a power of ten read as a
-  plain number no longer carries its exponent. The render is read a second time with
+  plain number no longer carries its exponent, and a tick mark read as a 1 or an exponent
+  read as a number of its own is no numeral. The render is read a second time with
   `--psm 6`, which finds single digits: a figure whose tick labels are single digits was
   skipped, and passed however small they were. A minus sign read as a dash is one; what
   Tesseract says of a failure is quoted; a PNG whose image data do not decode is a
