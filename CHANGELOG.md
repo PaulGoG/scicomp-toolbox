@@ -12,13 +12,16 @@ a change belongs to it.
   tick-label space, so that the axis labels of stacked or adjacent panels stand on one
   line whatever the width of their tick labels; colour bars are treated alike.
   Two axes over the same frame are left out, and an inset is aligned with the other
-  insets of its axis only. `fit_margins!` widens
+  insets of its axis only. Above an x-axis at the top a title counts like the label, so
+  that the titles of panels in a row stand on one line. `fit_margins!` widens
   the padding where the ink of a tick label, an axis label or a legend entry would come
   within half the padding of the theme of the edge of the canvas, side by side: a string
   centred on its panel, which moves by half of what is added, is followed up; what
   padding cannot give is taken back with padding and canvas as they were, and the sides
   that could be helped keep their room. A canvas whose rows are fixed grows by what is
-  added. `layout_findings` measures a
+  added. Room is not bought with the panels: no axis is left with less than half its
+  width or height (`least_panel`), and a title that only panels pressed to nothing
+  would bring inside the canvas is left to the check. `layout_findings` measures a
   figure as drawn and returns what is wrong with it: text beyond the canvas, an
   annotation cut by the frame of its axis, markers cut by the frame, text on text, and
   an annotation or a legend on a line or on markers. Strings are measured by the
@@ -48,7 +51,8 @@ a change belongs to it.
   three stacked figures stand on one line, and the field figure is three units higher.
 - `Convergence` 0.2.3: the README and the docstrings say what the ratio
   GCI32 / (r21^p GCI21) is in every case: |φ₁/φ₂| for a monotone series, which tends to
-  r21^(−p) and not to 1 when the limit is zero; |φ₁/φ₂| tanh((p/2) ln r21) /
+  r21^(−p) and not to 1 for a quantity that vanishes like a power of h; |φ₁/φ₂|
+  tanh((p/2) ln r21) /
   tanh((p/2) ln r32) for an oscillatory one; and a test of the asymptotic range only
   when it is evaluated with the formal order, where it equals |φ₁/φ₂| r^(p − p_f) at a
   constant ratio. The report says for an oscillatory series, too, that the ratio is no
@@ -58,8 +62,16 @@ a change belongs to it.
 
 - `FigureStandard` gallery: the descender of the label "Unity" touched its guide line in
   two figures.
-- `Convergence`: a dangling symbolic link at the name of a CSV file was written through;
-  a safety factor that is not finite was accepted.
+- `Convergence`: a dangling symbolic link at the name of a CSV file or of a figure was
+  written through; a safety factor that is not finite, or `true`, was accepted.
+- `Convergence` 0.2.3: on grids of unequal refinement ratios the three-grid order was
+  found by bisection to an absolute 10⁻¹³, so an order below about 10⁻¹² came out too
+  large, by a factor of 40 at the threshold, and passed the check against round-off it
+  should have failed: differences one unit in the last place above the threshold gave
+  an order of 3 × 10⁻¹⁴ and an index of 10¹³ where the input is refused. The order is
+  now found to 10⁻¹³ of its value. The differences r^p − 1 are taken as expm1(p ln r)
+  and φ_ext as φ₁ − ε21 / (r21^p − 1): at a small order the indices and their ratio
+  keep their digits, and at a large one φ_ext no longer overflows before r21^p does.
 - `FigureStandard`: the labels of ticks a few units in the last place apart could print
   alike or misstate their tick by more than the tenth of a step the formatter keeps to:
   the division by the power of ten was rounded, and a label was judged against the float
@@ -79,7 +91,9 @@ a change belongs to it.
   skipped, and passed however small they were. A minus sign read as a dash is one; what
   Tesseract says of a failure is quoted; a PNG whose image data do not decode is a
   failed render. The README gave the digits of Computer Modern as 0.64 em high; their
-  ink is 0.67 to 0.69 em, so the floor of 1.6 mm is about 6.7 pt.
+  ink is 0.67 to 0.69 em, so the floor of 1.6 mm is about 6.7 pt. A number that one
+  pass reads whole and the other in parts counts once, by the whole, and a number whose
+  box reaches over its exponent is measured in place of the exponent.
 - `figure-audit`: `[ocr].language` admitted a value ending in a line end, and
   `[ocr].tesseract` blank ends and control characters; the Tesseract version was asked
   for before the check knew that it had numerals to report.
@@ -88,8 +102,9 @@ a change belongs to it.
   the `JULIA_*`, `LD_*` and `DYLD_*` variables with their values, paths that can name the
   user or the site; the section is now left out with the host name, as are the
   environment and preference blocks of a GPU package's report, the home directory is
-  written as `~` there, and the report names its output files without their directory,
-  which the log file kept. The version of a GPU
+  written as `~` there, under the name a symbolic link resolves to as well, and in the
+  text of an error that a failed point leaves in the outputs, and the report names its
+  output files without their directory, which the log file kept. The version of a GPU
   package is read from its project file before the package is loaded, so that a series
   this tool does not run on is refused in one line where it could fail to load with a
   stack trace; a pre-release counts with the series it leads to, as `[compat]` reads it.
