@@ -1297,8 +1297,10 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test padding(fig) == before
                 @test_throws ArgumentError layout_findings(fig; clearance = -1)
                 @test_throws ArgumentError layout_findings(fig; clearance = NaN)
+                @test_throws ArgumentError layout_findings(fig; clearance = true)
                 @test_throws ArgumentError fit_margins!(fig; margin = -1)
                 @test_throws ArgumentError fit_margins!(fig; margin = Inf)
+                @test_throws ArgumentError fit_margins!(fig; margin = true)
             end
 
             @testset "text cut by the frame, by the canvas, and markers cut by the frame" begin
@@ -1777,7 +1779,9 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 text!(ax, 0.5, 0.8; text = "Measured")
                 Makie.update_state_before_display!(fig)
                 @test [t.string for t in FS.drawn_texts(fig)] == ["Measured"]
-                @test FS.lettering_sizes(fig) == [21.0]
+                # where a string lies may be beyond measuring; its size is not: the four
+                # strings of this figure are lettering of 21 units
+                @test FS.lettering_sizes(fig) == fill(21.0, 4)
             end
 
             @testset "turned text is judged by its own rectangle" begin
@@ -2073,6 +2077,81 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 )
                 @test collect(FS.marker_reaches(plot)(1)) ≈ [100.0, 20.0] atol = 1.0e-4
                 # sizes given per marker and empty: Makie draws no marker, and none counts
+                # (below); a marker thinner than the tolerance, uncut by the frame, counts
+                # on a note whatever the rounding of its edges; cut by the frame and
+                # centred inside it, it counts within the clearance asked
+                room = (50.0, 50.0, 500.0, 400.0)
+                thin = _ -> (0.2, 10.0)
+                under = FS.Cover[(
+                    (290.0, 190.0, 310.0, 210.0),
+                    (290.0, 190.0, 310.0, 210.0),
+                    0.0,
+                    "note",
+                )]
+                @test all(50.0:0.7:480.0) do x
+                    counts = [0]
+                    place = (x - 10, 190.0, x + 10, 210.0)
+                    FS.markers_on_covers!(
+                        counts,
+                        [(x, 200.0)],
+                        thin,
+                        room,
+                        FS.Cover[(place, place, 0.0, "note")],
+                        0.0,
+                    )
+                    counts == [1]
+                end
+                counts = [0]
+                FS.markers_on_covers!(counts, [(300.0, 200.0)], thin, room, under, 0.0)
+                @test counts == [1]
+                beside = FS.Cover[(
+                    (52.0, 190.0, 80.0, 210.0),
+                    (52.0, 190.0, 80.0, 210.0),
+                    0.0,
+                    "note",
+                )]
+                counts = [0]
+                FS.markers_on_covers!(
+                    counts,
+                    [(50.1, 200.0)],
+                    _ -> (0.3, 10.0),
+                    room,
+                    beside,
+                    4.0,
+                )
+                @test counts == [1]
+                # a marker without face and without outline is not drawn: of two markers
+                # with an alpha of 0, the one with a stroke of 0; a stroke of a fully
+                # transparent colour adds nothing to the reach
+                fig = Figure(; size = (600, 300))
+                ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+                faint = scatter!(
+                    ax,
+                    [0.5, 0.9],
+                    [0.5, 0.9];
+                    alpha = 0,
+                    strokewidth = [0.0, 2.0],
+                    strokecolor = :black,
+                    marker = :circle,
+                    markersize = 40,
+                )
+                @test FS.marker_reaches(faint)(1) == (0.0, 0.0)
+                @test collect(FS.marker_reaches(faint)(2)) ≈ fill(0.5 * 0.705 * 40 + 1, 2) atol =
+                    1.0e-3
+                bare = scatter!(
+                    ax,
+                    [0.2],
+                    [0.2];
+                    color = :black,
+                    strokecolor = :transparent,
+                    strokewidth = 4,
+                    marker = :circle,
+                    markersize = 40,
+                )
+                @test collect(FS.marker_reaches(bare)(1)) ≈ fill(0.5 * 0.705 * 40, 2) atol =
+                    1.0e-3
+                text!(ax, 0.5, 0.5; text = "On nothing", align = (:center, :center))
+                @test layout_findings(fig) == LayoutFinding[]
                 fig = Figure(; size = (600, 300))
                 ax = Axis(fig[1, 1]; limits = (0, 6, 0, 3))
                 hidedecorations!(ax)
@@ -2602,6 +2681,33 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test collect(FS.figure_type_sizes(quiet)) == [22.0, 22.0]
                 # a figure without a string: the sizes of the theme
                 @test collect(FS.figure_type_sizes(Figure())) == [22.0, 26.0]
+                # a part of rich text set smaller on the line is lettering of its own
+                # size; a subscript stands off the line and an exponent in a fraction
+                # beside full-size glyphs, and neither lowers the size of its string
+                noted = Figure(; size = canvas_size())
+                Label(noted[1, 1], rich("A title ", rich("and a note"; fontsize = 12)))
+                @test collect(FS.figure_type_sizes(noted)) == [12.0, 26.0]
+                scripted = Figure(; size = canvas_size())
+                Label(scripted[1, 1], rich("f", subscript("0"), " [Hz]"))
+                Label(scripted[2, 1], L"\frac{a}{b} x^2")
+                Label(scripted[3, 1], rich("10", superscript("−3")); rotation = pi / 2)
+                @test collect(FS.figure_type_sizes(scripted)) == [26.0, 26.0]
+                # the text of other kinds of axes is lettering as well
+                spatial = Figure(; size = canvas_size())
+                Axis3(spatial[1, 1]; xlabel = "Abscissa", xlabelsize = 40, title = "")
+                @test last(FS.figure_type_sizes(spatial)) == 40.0
+                # strings in a colour per string, all of them transparent, are not drawn
+                ghosts = Figure(; size = canvas_size())
+                ax = Axis(ghosts[1, 1]; xlabel = "x", ylabel = "y")
+                text!(
+                    ax,
+                    [1, 2],
+                    [1, 2];
+                    text = ["a", "b"],
+                    color = fill(Makie.RGBAf(0, 0, 0, 0), 2),
+                    fontsize = 10,
+                )
+                @test collect(FS.figure_type_sizes(ghosts)) == [22.0, 26.0]
             end
 
             @testset "the export reports what the layout leaves" begin
@@ -2623,6 +2729,19 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                         r"^many\.pdf: 21 layout findings: (\"Note \d\" overlaps \"Note \d\"; ){4}\"Note \d\" overlaps \"Note \d\" \(and 16 more\)$"
                     @test_logs (:warn, pattern) save_figure(joinpath(dir, "many.pdf"), many)
                     # a check that throws is reported and does not stand in the way of
+                    # (below). The steps that judge a figure give their result, or a
+                    # warning with the first line of the error and nothing
+                    @test FS.advisory(() -> 3, "dir/figure.pdf", "not done") == 3
+                    @test (@test_logs (:warn, "figure.pdf: not done (first line)") FS.advisory(
+                        () -> error("first line\nsecond line"),
+                        "dir/figure.pdf",
+                        "not done",
+                    )) === nothing
+                    @test_throws InterruptException FS.advisory(
+                        () -> throw(InterruptException()),
+                        "dir/figure.pdf",
+                        "not done",
+                    )
                     # the export. Two strings at one position are a text Makie accepts
                     # and cannot lay out: the check fails on it, says so, and the error
                     # of the export itself is Makie's

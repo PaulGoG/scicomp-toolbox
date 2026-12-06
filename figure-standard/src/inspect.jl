@@ -192,15 +192,17 @@ function same_frame(a::Axis, b::Axis)
     return all(k -> abs(fa[k] - fb[k]) <= EDGE_TOLERANCE, 1:4)
 end
 
-"Strings of the text plot `plot`, as Makie resolved them from its arguments."
-function text_strings(plot)
+"Strings of the text plot `plot` as they were given: plain, rich text or LaTeX strings."
+function raw_strings(plot)
     # tick labels keep their strings in input_text, not in text
     raw =
         haskey(plot.attributes.outputs, :input_text) ? Makie.to_value(plot.input_text) :
         Makie.to_value(plot.text)
-    strings = raw isa AbstractVector ? collect(raw) : [raw]
-    return String[plain_string(s) for s in strings]
+    return raw isa AbstractVector ? collect(raw) : [raw]
 end
+
+"Strings of the text plot `plot`, as Makie resolved them from its arguments."
+text_strings(plot) = String[plain_string(s) for s in raw_strings(plot)]
 
 "A string, rich text or LaTeX string as plain `String`."
 plain_string(s::AbstractString) = String(s)
@@ -414,25 +416,83 @@ function drawn_texts(fig::Figure)
 end
 
 """
+Largest distance of a glyph from the line of its string, as a fraction of the largest
+glyph size of the string, at which it still stands on that line.
+"""
+const ON_LINE = 0.05
+
+"""
+    lettering(plot) -> Vector{Float64}
+
+Sizes [canvas units] of the lettering of the text plot `plot`: for each string with ink
+the size of its largest glyph, so that an exponent does not lower the size of its
+string, and, for rich text, also that of its smallest glyph that stands on the line of
+a largest one. A part of rich text set smaller on the line, such as a note after a
+title, is lettering of its own size; a subscript or a superscript stands off the line
+and is not. In a LaTeX string only the largest glyph counts: a fraction sets full-size
+glyphs on several levels, among which an exponent can stand. Only the glyphs are read,
+not where the strings are placed.
+"""
+function lettering(plot)
+    sizes = Float64[]
+    collections = glyph_collections(plot)
+    raw = raw_strings(plot)
+    for (j, collection) in enumerate(collections)
+        drawn = [i for i in eachindex(collection.glyphs) if inked(collection, i)]
+        isempty(drawn) && continue
+        scales = Float64[maximum(per_glyph(collection.scales, i)) for i in drawn]
+        largest = maximum(scales)
+        push!(sizes, largest)
+        (length(raw) == length(collections) && raw[j] isa Makie.RichText) || continue
+        # height of each glyph above the anchor of the string, in the frame of the string
+        angle = turn_angle(per_glyph(collection.rotations, first(drawn)))
+        levels = Float64[
+            turned((collection.origins[i][1], collection.origins[i][2]), -angle)[2] for
+            i in drawn
+        ]
+        lines = [levels[n] for n in eachindex(drawn) if scales[n] >= largest]
+        smallest = minimum(
+            scales[n] for n in eachindex(drawn) if
+            any(line -> abs(levels[n] - line) <= ON_LINE * largest, lines)
+        )
+        smallest < largest && push!(sizes, smallest)
+    end
+    return sizes
+end
+
+"""
+    canvas_sized(plot, scene) -> Bool
+
+Whether the glyphs of the text plot `plot` of `scene` are sized in canvas units:
+`markerspace = :pixel`, or the units of a scene whose camera is that of the canvas, as
+the scenes of the blocks are. Text sized in the units of the data is not.
+"""
+function canvas_sized(plot, scene)
+    space = Makie.to_value(plot.markerspace)
+    return space === :pixel ||
+           (space === :data && Makie.cameracontrols(scene) isa Makie.PixelCamera)
+end
+
+"""
     lettering_sizes(fig::Figure) -> Vector{Float64}
 
-Sizes [canvas units] of the visible strings of `fig` with ink ([`string_sizes`](@ref)),
-outside the axes and inside them: tick labels, axis labels, titles, legend entries and
-titles, the labels of colour bars, `Label` blocks, annotations. They are those of the
-text plots that [`measurable`](@ref) admits and that are not drawn fully transparent
+Sizes [canvas units] of the lettering `fig` shows ([`lettering`](@ref)), outside the axes
+and inside them: tick labels, axis labels, titles, legend entries and titles, the labels
+of colour bars, `Label` blocks, annotations, and the text of other kinds of axes. They
+are those of the visible text plots whose glyphs are sized in canvas units
+([`canvas_sized`](@ref)) and that are not drawn fully transparent
 ([`transparent`](@ref)); a label that is hidden or empty leaves no string. Only the
 glyphs of a plot are read, not where they are placed, so the result holds before the
-limits of the axes are settled.
+limits of the axes are settled, and an annotation that lies outside its frame counts
+all the same.
 """
 function lettering_sizes(fig::Figure)
-    axis_of_scene =
-        Dict{Scene, Axis}(block.scene => block for block in fig.content if block isa Axis)
     sizes = Float64[]
     each_plot(fig.scene) do plot, scene
         plot isa Makie.Text || return
-        measurable(plot, scene, get(axis_of_scene, scene, nothing)) || return
+        canvas_sized(plot, scene) || return
         transparent(plot) && return
-        append!(sizes, filter(!isnan, string_sizes(plot)))
+        append!(sizes, lettering(plot))
     end
     return sizes
 end
@@ -510,15 +570,16 @@ function affine_positions!(positions, transformed, base, steps, origin, p0, px, 
     return positions
 end
 
-"Whether `color` is one colour that is fully transparent."
+"Whether `color` is fully transparent: one such colour, or one per element, all of them."
 unseen(color) = color isa Makie.Colorant && Makie.Colors.alpha(color) == 0
+unseen(colors::AbstractVector) = !isempty(colors) && all(unseen, colors)
 
 """
     transparent(plot) -> Bool
 
-Whether the plot `plot` leaves nothing on the canvas: its `alpha` is 0 or its one colour is
-fully transparent, and, for markers and text, which can carry an outline, that outline
-has no width or one fully transparent colour. `alpha` does not reach the outline: markers
+Whether the plot `plot` leaves nothing on the canvas: its `alpha` is 0 or its colour, one
+or one per element, is fully transparent, and, for markers and text, which can carry an
+outline, that outline has no width or a fully transparent colour. `alpha` does not reach the outline: markers
 drawn hollow, a transparent face inside a stroke, are drawn.
 """
 function transparent(plot)
@@ -535,15 +596,23 @@ A function of the index of a marker of the scatter plot `plot` that returns half
 extent across and along the canvas [canvas units], half its stroke included: a
 `BezierPath` marker, as the markers given by name are held, by the box of its outline,
 on the farther side where the outline is not centred on its point; any other by its full
-size. The turn and the offset of the markers are not looked at. The attributes of the
-plot are read once.
+size. A marker without a face, by the `alpha` or the colour of the plot, and without an
+outline, by its own stroke width or the stroke colour of the plot, has no extent. The
+turn and the offset of the markers are not looked at. The attributes of the plot are
+read once.
 """
 function marker_reaches(plot)
     sizes = Makie.to_value(plot.markersize)
     markers = Makie.to_value(plot.marker)
     strokes = Makie.to_value(plot.strokewidth)
+    # the face of the markers and their outline, where the whole plot shows none
+    faceless = Makie.to_value(plot.alpha) == 0 || unseen(Makie.to_value(plot.color))
+    strokeless = unseen(Makie.to_value(plot.strokecolor))
     fractions = Dict{Any, NTuple{2, Float64}}()
     function reach(size, marker, stroke)
+        outline = strokeless ? 0.0 : max(Float64(stroke), 0.0)
+        # neither face nor outline: the marker is not drawn
+        (faceless && outline == 0) && return (0.0, 0.0)
         width, height = size isa Number ? (size, size) : (size[1], size[2])
         fraction = get!(fractions, marker) do
             marker isa Makie.BezierPath || return (1.0, 1.0)
@@ -555,7 +624,7 @@ function marker_reaches(plot)
                 2.0 * max(abs(Float64(lo[2])), abs(Float64(hi[2]))),
             )
         end
-        half = 0.5 * Float64(stroke)
+        half = 0.5 * outline
         return (0.5 * fraction[1] * width + half, 0.5 * fraction[2] * height + half)
     end
     per_marker(values) = values isa AbstractVector && !(values isa Makie.VecTypes)
@@ -640,20 +709,26 @@ function markers_on_covers!(
         # a marker of no extent is not drawn
         (across > 0 && along > 0) || continue
         marker = (p[1] - across, p[2] - along, p[1] + across, p[2] + along)
-        # what the frame leaves of the marker; a sliver of a marker centred outside it
-        # does not count
+        # what the frame leaves of the marker
         drawn = overlap(marker, frame)
+        has_area(drawn) || continue
+        centred = inside[1] <= p[1] <= inside[3] && inside[2] <= p[2] <= inside[4]
         wide, high = drawn[3] - drawn[1], drawn[4] - drawn[2]
-        (
-            (wide > LAYOUT_TOLERANCE || wide >= 2 * across) &&
-            (high > LAYOUT_TOLERANCE || high >= 2 * along)
-        ) || continue
-        if inside[1] <= p[1] <= inside[3] &&
-           inside[2] <= p[2] <= inside[4] &&
-           (
-               min(p[1] - frame[1], frame[3] - p[1]) < across - LAYOUT_TOLERANCE ||
-               min(p[2] - frame[2], frame[4] - p[2]) < along - LAYOUT_TOLERANCE
-           )
+        # of a marker centred outside the frame a sliver does not count: in a direction
+        # in which the frame cuts it, more than the tolerance has to show
+        centred ||
+            (
+                (
+                    wide > LAYOUT_TOLERANCE ||
+                    (drawn[1], drawn[3]) == (marker[1], marker[3])
+                ) &&
+                (high > LAYOUT_TOLERANCE || (drawn[2], drawn[4]) == (marker[2], marker[4]))
+            ) ||
+            continue
+        if centred && (
+            min(p[1] - frame[1], frame[3] - p[1]) < across - LAYOUT_TOLERANCE ||
+            min(p[2] - frame[2], frame[4] - p[2]) < along - LAYOUT_TOLERANCE
+        )
             cut += 1
             cutbox = (
                 min(cutbox[1], marker[1]),
@@ -737,7 +812,7 @@ end
 ```
 """
 function layout_findings(fig::Figure; clearance::Real = 0)
-    (isfinite(clearance) && clearance >= 0) ||
+    (!(clearance isa Bool) && isfinite(clearance) && clearance >= 0) ||
         throw(ArgumentError("clearance must be non-negative and finite, got $clearance"))
     clearance = Float64(clearance)
     Makie.update_state_before_display!(fig)

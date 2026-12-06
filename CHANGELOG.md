@@ -39,7 +39,8 @@ a change belongs to it.
   labels and the largest among the labels, so that an axis label or legend entries
   smaller than the tick labels passed unseen, tick labels larger than the labels gave a
   smallest size above the largest, hidden and empty labels counted, and subtitles and
-  the titles of legends did not. The warning of `save_figure` names the largest and the
+  the titles of legends did not. A part of rich text set smaller on its line counts by
+  its own size. The warning of `save_figure` names the largest and the
   smallest lettering where it named base text and tick labels, and says when no width
   keeps both.
 - The gallery figures end with `align_labels!` and `fit_margins!`: the y labels of the

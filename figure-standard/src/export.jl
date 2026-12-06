@@ -350,6 +350,27 @@ end
 const LAYOUT_MESSAGES_SHOWN = 5
 
 """
+    advisory(f, path, what)
+
+The result of `f()`, a step of [`save_figure`](@ref) that judges the figure and is not
+needed to write it. The layout check and the sizes of the lettering read parts of Makie
+that are not public API: should such a step throw on a figure Makie draws, a warning
+names the file `path`, says `what` and quotes the first line of the error, and `nothing`
+is returned, so that the export goes ahead. An interruption and the errors of an
+exhausted machine are passed on.
+"""
+function advisory(f, path, what)
+    try
+        return f()
+    catch err
+        err isa Union{InterruptException, OutOfMemoryError, StackOverflowError} && rethrow()
+        reason = first(split(sprint(showerror, err), '\n'))
+        @warn "$(basename(path)): $what ($reason)"
+        return nothing
+    end
+end
+
+"""
     save_figure(path::AbstractString, fig::Figure; width_mm::Real = print_width(fig),
                 dpi::Real = 300, backup::Bool = true, check::Bool = true) -> String
 
@@ -381,10 +402,11 @@ With `check = true` the layout of `fig` is checked before anything is written, a
 defects that [`layout_findings`](@ref)`(fig)` finds, strings beyond the canvas or cut by
 the frame of their axis, markers cut by the frame, strings on strings and annotations or
 a legend on the data, draw one warning that counts them and quotes the first five
-messages; the export goes ahead. A check that fails on a figure, since it reads parts of
-Makie that are not public API, is reported in a warning and the export goes ahead as
-well. `layout_findings(fig)` gives the full list, and `check = false` leaves the check
-out.
+messages; the export goes ahead. The check and the reading of the sizes of the lettering
+use parts of Makie that are not public API: should one of them fail on a figure, a
+warning says that it was not done, with the first line of the error, and the export goes
+ahead as well. `layout_findings(fig)` gives the full list, and `check = false` leaves
+the check out.
 
 Throws `ArgumentError`, before anything is written, for an extension other than the four
 above or none, when `width_mm` or `dpi` is not positive and finite, when `path` exists
@@ -431,16 +453,10 @@ function save_figure(
     (ispath(target) && !isfile(target)) &&
         throw(ArgumentError("cannot export to $path: it exists and is not a file"))
     if check
-        # the check reads parts of Makie that are not public API: should it throw on a
-        # figure Makie draws, the export still goes ahead and the failure is reported
-        findings = try
-            layout_findings(fig)
-        catch err
-            err isa InterruptException && rethrow()
-            reason = first(split(sprint(showerror, err), '\n'))
-            @warn "$(basename(path)): the layout could not be checked ($reason)"
-            LayoutFinding[]
-        end
+        findings = something(
+            advisory(() -> layout_findings(fig), path, "the layout could not be checked"),
+            LayoutFinding[],
+        )
         if !isempty(findings)
             n = length(findings)
             quoted = join(
@@ -452,9 +468,11 @@ function save_figure(
             @warn "$(basename(path)): $n layout finding$(n == 1 ? "" : "s"): $quoted$more"
         end
     end
-    narrowest, widest = print_width_band(fig)
+    band = advisory(path, "the sizes of the lettering could not be read") do
+        return (print_width_band(fig), figure_type_sizes(fig))
+    end
+    (narrowest, widest), (smallest, largest) = something(band, ((-Inf, Inf), (NaN, NaN)))
     if !(narrowest <= width_mm <= widest)
-        smallest, largest = figure_type_sizes(fig)
         scale = pt_per_unit(fig, width_mm)
         # @sprintf takes a single literal; the backslashes continue it across lines
         sizes = @sprintf(

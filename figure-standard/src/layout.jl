@@ -506,7 +506,7 @@ function fit_margins!(
     fig::Figure;
     margin::Real = standard_sizes(; fontsize = figure_fontsize(fig)).padding / 2,
 )
-    (isfinite(margin) && margin >= 0) ||
+    (!(margin isa Bool) && isfinite(margin) && margin >= 0) ||
         throw(ArgumentError("margin must be non-negative and finite, got $margin"))
     least_height = size(fig.scene)[2]
     # a canvas lower than its fixed rows need takes their height first: what is cut off

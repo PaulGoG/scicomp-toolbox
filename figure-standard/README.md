@@ -174,8 +174,10 @@ for adjusting the width in the manuscript. For a figure the sizes are those of t
 it shows, whatever they belong to: tick labels, axis labels, titles, legend entries and
 titles, the labels of colour bars, `Label` blocks and the text drawn inside its axes, the
 largest of them in place of the base text and the smallest in place of the tick labels.
-What is hidden or empty does not count, and the band is right for a figure drawn outside
-the theme as well. Annotations at the 21 units of the theme
+A string counts by its largest glyph, so that an exponent or a subscript does not lower
+its size; a part of rich text set smaller on the line of its string counts by its own
+size. What is hidden or empty does not count, and the band is right for a figure drawn
+outside the theme as well. Annotations at the 21 units of the theme
 move the narrow end to 126 mm on 900 units, 168 mm on 1200 and 84 mm on 600. Stricter
 rules narrow it further: APS asks for numerals at least 2 mm high, which Computer Modern
 reaches at 8.8 pt (127 mm on 900 units), and Elsevier for sub- and
