@@ -1035,6 +1035,27 @@ hocr_word(
             @test numeral_heights_mm(reading("10", 95), power, 600, 80) ≈ [50 / 600 * 25.4]
             @test numeral_heights_mm(reading("ab", 95), power, 600, 80) ≈ [30 / 600 * 25.4]
             @test numeral_heights_mm(reading("10", 50), power, 600, 80) ≈ [30 / 600 * 25.4]
+            # a number read whole by one reading and digit by digit by the other counts
+            # once, by the whole, however sure the parts
+            parts = parse_hocr_words(
+                hocr_word("10", 100, 100, 156, 150, 90) *
+                hocr_word("1", 100, 100, 126, 150, 96) *
+                hocr_word("0", 130, 100, 156, 150, 95),
+            )
+            @test numeral_heights_mm(parts, power, 600, 80) ≈ [50 / 600 * 25.4]
+            # and a number whose box reaches over its exponent, read less surely than
+            # the exponent, is the numeral of the two: its digits are measured, 50 px
+            reaching = parse_hocr_words(
+                hocr_word("10", 100, 90, 182, 150, 85) *
+                hocr_word("5", 165, 85, 182, 115, 95),
+            )
+            @test numeral_heights_mm(reaching, power, 600, 80) ≈ [50 / 600 * 25.4]
+            # two readings of about one box stay one numeral by the surer reading
+            again = parse_hocr_words(
+                hocr_word("10", 100, 100, 156, 150, 90) *
+                hocr_word("10", 98, 98, 158, 152, 95),
+            )
+            @test numeral_heights_mm(again, power, 600, 80) ≈ [50 / 600 * 25.4]
             # a box at the edge of the render, and one outside it
             @test digit_height(glyphs!(fill(0xff, 150, 90), 0x00), (-5, -5, 150, 90)) ==
                   40.0
@@ -1062,6 +1083,22 @@ hocr_word(
                 @test luminance[10, 6] == 0xff && luminance[11, 5] == 0xff
                 @test all(==(0x4c), luminance[31:32, 16:17])
                 @test read_luminance(fixture("broken.png")) === nothing
+                # a transparent ground counts as the white it shows on, and black at
+                # half its alpha as the grey halfway
+                clear = CairoARGBSurface(40, 20)
+                cr = CairoContext(clear)
+                set_source_rgba(cr, 0, 0, 0, 1)
+                rectangle(cr, 10, 5, 4, 6)
+                fill(cr)
+                set_source_rgba(cr, 0, 0, 0, 0.5)
+                rectangle(cr, 30, 15, 2, 2)
+                fill(cr)
+                png = joinpath(scratch, "clear.png")
+                write_to_png(clear, png)
+                luminance = read_luminance(png)
+                @test luminance[1, 1] == 0xff && luminance[40, 20] == 0xff
+                @test all(==(0x00), luminance[11:14, 6:11])
+                @test all(in((0x7f, 0x80)), luminance[31:32, 16:17])
             end
 
             mktempdir() do scratch

@@ -121,8 +121,8 @@ minus sign, a decimal point and a raised exponent do not count. A glyph that fil
 box is a tick mark or a rule, which Tesseract reads as a 1, and is left out; so is a
 number that stands raised or lowered beside another word holding a digit, the exponent
 of a power of ten read as a number of its own. A number read in both passes counts
-once, and numbers with a decimal comma are left out, since the comma descends below the
-digits. The median of these heights is compared with `min_digit_mm`.
+once, also where one pass reads it whole and the other in parts, and numbers with a
+decimal comma are left out, since the comma descends below the digits. The median of these heights is compared with `min_digit_mm`.
 
 The height is that of the ink of the digits. In Computer Modern they are 0.67 to 0.69 em
 high, round digits reaching below the baseline and above the flat ones, and about
@@ -132,8 +132,11 @@ agrees with the outlines of the glyphs to a pixel of the render, 0.04 mm at 600 
 0.17 mm at 150 dpi, where it reads about a pixel low.
 What it does not read: tick labels turned by 45° are not recognised by Tesseract, and
 neither are most powers of ten; a figure whose only numerals are of these kinds is
-skipped for having fewer than three numerals read, which the detail of the check states. The result names the Tesseract version, since the reading
-depends on that program and its language data. Recognition has errors of its own, so a
+skipped for having fewer than three numerals read, which the detail of the check states.
+Digits are told from the ground by luminance, so lettering in a colour as light or as
+dark as its ground is not measured, and old-style figures, which do not share a height,
+are outside what the measurement assumes. The result names the Tesseract version, since
+the reading depends on that program and its language data. Recognition has errors of its own, so a
 low median warns and does not fail.
 Tesseract is a system program (`dnf install tesseract` or `apt install tesseract-ocr`);
 without it the check is skipped.

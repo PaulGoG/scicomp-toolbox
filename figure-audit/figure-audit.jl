@@ -1067,8 +1067,9 @@ end
     read_luminance(png::AbstractString) -> Union{Matrix{UInt8}, Nothing}
 
 Luminance of the pixels of the PNG file `png`, 0 for black to 255 for white, indexed
-`[column, row]` from the top left. `nothing` when Cairo cannot decode the file or holds
-it in another format than eight bits per channel.
+`[column, row]` from the top left. A pixel that is transparent in part counts as it
+shows on white. `nothing` when Cairo cannot decode the file or holds it in another
+format than eight bits per channel.
 """
 function read_luminance(png::AbstractString)
     surface = Cairo.read_from_png(png)
@@ -1093,9 +1094,15 @@ function read_luminance(png::AbstractString)
         # one 32-bit word per pixel, red in bits 16 to 23, green in 8 to 15, blue in 0 to 7
         pixels =
             unsafe_wrap(Array, Cairo.image_surface_get_data(surface), (stride ÷ 4, height))
+        translucent = format == Cairo.FORMAT_ARGB32
         for row in 1:height, column in 1:width
             pixel = pixels[column, row]
-            red, green, blue = (pixel >> 16) & 0xff, (pixel >> 8) & 0xff, pixel & 0xff
+            # with an alpha (bits 24 to 31) the colours are held multiplied by it: over
+            # white, every channel gains what the alpha leaves
+            veil = translucent ? 0xff - ((pixel >> 24) & 0xff) : zero(pixel)
+            red = min(0xff, ((pixel >> 16) & 0xff) + veil)
+            green = min(0xff, ((pixel >> 8) & 0xff) + veil)
+            blue = min(0xff, (pixel & 0xff) + veil)
             luminance[column, row] = (299 * red + 587 * green + 114 * blue) ÷ 1000
         end
     end
@@ -1245,11 +1252,14 @@ Printed heights [mm] of the numerals among `words`, as [`parse_hocr_words`](@ref
 returns them for one or several readings of the render `luminance`, made at
 `render_dpi` at the printed width. A numeral is a word that reads as an integer or
 decimal number with an optional sign and has a confidence of at least `min_confidence`
-[%]; one read in the same place twice counts once, by its more confident reading. Its
-height is that of its digits in the render ([`digit_extent`](@ref)); a word in whose
-box no digit is found is left out, and so is one that stands as a script beside another
-word of the readings that holds a digit and has that confidence ([`script_of`](@ref)). A number with
-a decimal comma is left out as well: the comma descends below the digits.
+[%]; one read in the same place twice counts once, by its more confident reading, and
+one read whole by one reading and in parts by another counts once, by the whole: a
+numeral whose box is at least twice that of every numeral kept in its place takes their
+place. Its height is that of its digits in the render ([`digit_extent`](@ref)); a word
+in whose box no digit is found is left out, and so is one that stands as a script beside
+another word of the readings that holds a digit and has that confidence
+([`script_of`](@ref)). A number with a decimal comma is left out as well: the comma
+descends below the digits.
 """
 function numeral_heights_mm(
     words,
@@ -1265,6 +1275,16 @@ function numeral_heights_mm(
     kept = eltype(numerals)[]
     for word in numerals
         any(other -> same_place(word, other), kept) || push!(kept, word)
+    end
+    # the whole of which the readings kept are parts: "10.5" beside "10" and "5", or a
+    # number whose box reaches into that of its exponent
+    area(word) = (word.x1 - word.x0) * (word.y1 - word.y0)
+    for word in numerals
+        word in kept && continue
+        parts = filter(other -> same_place(word, other), kept)
+        (!isempty(parts) && all(part -> area(word) >= 2 * area(part), parts)) || continue
+        filter!(other -> !(other in parts), kept)
+        push!(kept, word)
     end
     extent_of(word) = digit_extent(luminance, (word.x0, word.y0, word.x1, word.y1))
     extents = [extent_of(word) for word in words]
