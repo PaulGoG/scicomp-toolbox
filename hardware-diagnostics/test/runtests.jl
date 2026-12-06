@@ -604,6 +604,12 @@ end
             "/depot/oneAPI",
         )
         @test_throws ArgumentError HD.check_accelerator_version(:oneapi, v"0.9.9", "/depot")
+        # the message names the place with the home directory written as ~
+        @test_throws "oneAPI 2.10.0, found at $(joinpath("~", "depot", "oneAPI")), lies" HD.check_accelerator_version(
+            :oneapi,
+            v"2.10.0",
+            joinpath(homedir(), "depot", "oneAPI"),
+        )
         @test_throws ArgumentError HD.check_accelerator_version(:cuda, v"6.5.0", "/depot")
         @test_throws ArgumentError HD.check_accelerator_version(:metal, v"1.12.0", "/depot")
         @test_throws ArgumentError HD.check_accelerator_version(
@@ -1043,6 +1049,37 @@ end
                 1 device:
                   0: A device (cache in ~/.cache/kernels)"""
             @test HD.without_environment("") == ""
+            # a block ends where a line follows that is no item of it, with or without
+            # an empty line between: what comes after the block stays
+            adjoining = "Preferences:\n- CUDA_Runtime_jll.local: true\n1 device:\n  0: GPU"
+            @test HD.without_environment(adjoining) == "1 device:\n  0: GPU"
+            julia_like = "Platform Info:\n  OS: Linux\nEnvironment:\n  JULIA_X = /a/b\nThreads: 4"
+            @test HD.without_environment(julia_like) ==
+                  "Platform Info:\n  OS: Linux\nThreads: 4"
+            @test HD.without_environment("Environment:\n- A: b\nPreferences:\n- c: d") == ""
+            # the home directory as a path begins with it, not as the beginning of a
+            # longer name; where it is reached through a link, both of its names go
+            home = rstrip(homedir(), ('/', '\\'))
+            @test HD.without_home("in $(joinpath(home, "depot")), not $(home)x/depot") ==
+                  "in $(joinpath("~", "depot")), not $(home)x/depot"
+            @test HD.without_home("at $home.") == "at ~."
+            @test HD.without_home("nothing to withhold") == "nothing to withhold"
+            if Sys.isunix()
+                mktempdir() do scratch
+                    target = realpath(mkdir(joinpath(scratch, "target")))
+                    link = joinpath(scratch, "link")
+                    symlink(target, link)
+                    withenv("HOME" => link * "/") do
+                        @test homedir() != target
+                        @test HD.without_home("$target/a and $link/b, $(target)2/c") ==
+                              "~/a and ~/b, $(target)2/c"
+                    end
+                end
+                # a home directory that is the root of the file system is no name
+                withenv("HOME" => "/") do
+                    @test HD.without_home("/usr/lib/a") == "/usr/lib/a"
+                end
+            end
             # versions by name; two packages of one name are kept apart, in any order
             entries = [("B", "u2", "2.0.0"), ("A", "u1", "1.0.0"), ("B", "u3", "3.0.0")]
             table = Dict("A" => "1.0.0", "B [u2]" => "2.0.0", "B [u3]" => "3.0.0")
@@ -1254,6 +1291,11 @@ end
             @test HD.shown_path(joinpath(dir, "runs", "a.csv"), named) ==
                   joinpath(dir, "runs", "a.csv")
             @test HD.shown_path(joinpath(dir, "runs", "a.csv"), config) == "a.csv"
+            # the text of an error, which can name a file, loses the home directory
+            failure = "failed: SystemError: opening file \"$(joinpath(homedir(), "x"))\""
+            @test HD.shown_text(failure, named) == failure
+            @test HD.shown_text(failure, config) ==
+                  "failed: SystemError: opening file \"$(joinpath("~", "x"))\""
             @test occursin("Cross-engine verification", console)
             @test occursin("CPU thread scaling", console)
             @test occursin("throughput", console)

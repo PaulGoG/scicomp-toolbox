@@ -194,12 +194,37 @@ function versioninfo_report(; environment::Bool)
 end
 
 """
+    without_home(text::AbstractString) -> String
+
+`text` with the home directory of the user written as `~`: the directory as `homedir()`
+gives it and as `realpath` resolves it, which differ where it is reached through a
+symbolic link. A longer name that begins like the home directory, `/home/ann` in
+`/home/anna`, is no occurrence of it. A home directory that is the root of the file
+system is left alone.
+"""
+function without_home(text::AbstractString)
+    home = homedir()
+    forms = String[rstrip(home, ('/', '\\'))]
+    ispath(home) && push!(forms, rstrip(realpath(home), ('/', '\\')))
+    result = String(text)
+    # the longer form first, where one is the beginning of the other
+    for form in
+        sort!(unique!(filter!(form -> length(form) > 1, forms)); by = length, rev = true)
+        quoted = "\\Q" * replace(form, "\\E" => "\\E\\\\E\\Q") * "\\E"
+        result = replace(result, Regex(quoted * "(?![\\w-])") => "~")
+    end
+    return result
+end
+
+"""
     without_environment(report::AbstractString) -> String
 
 `report`, the `versioninfo` text of Julia or of a GPU package, without what can name the
-user or the site: the blocks headed `Environment:` and `Preferences:`, each from its
-heading to the next empty line or the end, and with the home directory written as `~`
-wherever it occurs.
+user or the site: the blocks headed `Environment:` and `Preferences:`, and with the home
+directory written as `~` wherever it occurs ([`without_home`](@ref)). A block reaches
+from its heading through its items, the lines that are indented or begin with a dash,
+and the empty line after them; any other line ends it and is kept. Paths the report
+gives elsewhere, such as the locations of the libraries a GPU package has found, stay.
 """
 function without_environment(report::AbstractString)
     kept = SubString{String}[]
@@ -211,12 +236,17 @@ function without_environment(report::AbstractString)
         end
         if withheld
             # the empty line that ends a block goes with it
-            isempty(strip(line)) && (withheld = false)
-            continue
+            if isempty(strip(line))
+                withheld = false
+                continue
+            end
+            # an item of the block; any other line belongs to what follows
+            occursin(r"^(\s|-)", line) && continue
+            withheld = false
         end
         push!(kept, line)
     end
-    return replace(join(kept, '\n'), homedir() => "~")
+    return without_home(join(kept, '\n'))
 end
 
 """

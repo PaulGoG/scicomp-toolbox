@@ -99,7 +99,7 @@ function run_verification(
             verify_engines(backend, T, config.verification_size, rng; engines)
         catch err
             err isa InterruptException && rethrow()
-            reason = String(first_line(sprint(showerror, err)))
+            reason = shown_text(first_line(sprint(showerror, err)), config)
             emit(
                 reporter,
                 @sprintf(
@@ -163,6 +163,16 @@ a directory can name its user, in the home directory or on a shared file system 
 """
 shown_path(path::AbstractString, config::BenchmarkConfig) =
     config.record_hostname ? String(path) : String(basename(path))
+
+"""
+    shown_text(text::AbstractString, config::BenchmarkConfig) -> String
+
+The text of an error as the report and the output files carry it: as it is, or, when the
+host name is withheld, with the home directory written as `~` ([`without_home`](@ref)),
+since the message of an error can name a file.
+"""
+shown_text(text::AbstractString, config::BenchmarkConfig) =
+    config.record_hostname ? String(text) : without_home(text)
 
 """
     run_diagnostics(config::BenchmarkConfig; base_dir = pwd(), loaded_backends = Symbol[])

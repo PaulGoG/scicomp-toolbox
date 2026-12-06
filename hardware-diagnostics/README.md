@@ -262,8 +262,12 @@ not against a loss of power, since nothing is synchronised to disk before the re
   variables of the session and their values, which can be paths that name the user or
   the site; with `record_hostname = false` (`--no-hostname`) that list is left out
   together with the host name, as are the environment and preference blocks of the GPU
-  package's report, and the home directory is written as `~` in both. The report, which
-  the log file keeps, then names its output files without their directory.
+  package's report, and the home directory is written as `~` in both, under the name
+  `homedir()` gives it and the one a symbolic link resolves to. The text of an error
+  that a failed measurement or verification leaves in the report, the CSV file and the
+  sidecar is treated the same way. The report, which the log file keeps, then names its
+  output files without their directory. Other paths a GPU package prints in its report,
+  such as the locations of the libraries it found, are kept as they are.
 - `_Manifest.toml`: copy of the manifest Julia resolves for the active project, the
   tool's own environment; a GPU package loaded from another environment of the load path
   is not in it, its version is under `loaded_packages` in the sidecar.

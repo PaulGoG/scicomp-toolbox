@@ -67,7 +67,8 @@ probe_accelerator(::Val) = nothing
     check_accelerator_version(name::Symbol, version, path::AbstractString) -> Nothing
 
 Throw an `ArgumentError` when the GPU package of the backend `name` was loaded at a
-`version` outside [`ACCELERATOR_VERSIONS`](@ref); `path` is where it was found. A
+`version` outside [`ACCELERATOR_VERSIONS`](@ref); `path` is where it was found, named
+in the message with the home directory written as `~` ([`without_home`](@ref)). A
 package loaded from an environment further down the load path is not bound by the
 `[compat]` of this one, and a later series, built on another KernelAbstractions, fails
 in the device probe without saying why. A version counts by its release, as `[compat]`
@@ -86,7 +87,7 @@ function check_accelerator_version(
     package = ACCELERATOR_PACKAGES[name]
     throw(
         ArgumentError(
-            "$package $version, found at $path, lies outside the versions this tool runs on ($low up to, not including, $high: the last series on KernelAbstractions 0.9); install such a version in an environment of the load path",
+            "$package $version, found at $(without_home(path)), lies outside the versions this tool runs on ($low up to, not including, $high: the last series on KernelAbstractions 0.9); install such a version in an environment of the load path",
         ),
     )
 end

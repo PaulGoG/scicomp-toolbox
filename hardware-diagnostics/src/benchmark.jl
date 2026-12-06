@@ -386,6 +386,7 @@ function run_point(
         t > 0 && BLAS.set_num_threads(t)
         rng = operand_rng(config.seed, T, N)
         summary, status = try_measure(point.engine, backend, T, N, rng, config.sampling)
+        status = shown_text(status, config)
         summary === nothing || (previous[key] = (N, summary.min_s))
     else
         summary, status = nothing, reason
