@@ -301,18 +301,22 @@ does the same with DrWatson's own bookkeeping.
 Three functions finish a figure once its plots, legend and panel heights are in place.
 `align_labels!(fig)` gives axes whose frames share the edge on which their axis stands
 the tick-label space of the widest among them, so that the axis labels of stacked panels
-stand on one line whatever the width of their tick labels; vertical colour bars that
-share their left edge, and horizontal ones that share their bottom edge, are treated
-alike. An axis whose tick labels or axis label are hidden on that side is left out. The
-space it sets no longer follows the ticks, so the function is called once limits and
-ticks are final. `fit_margins!(fig)` widens the padding of the figure on each side by as
+stand on one line whatever the width of their tick labels; colour bars that share the
+edge on which their ticks stand are treated alike. An axis whose tick labels or axis
+label are hidden on that side, or whose label is empty, is left out, and a space given to
+an axis before is never reduced. The tick-label space is what differs between panels
+drawn under one theme; an axis whose label padding, tick size or spine width was changed
+by hand stands off by that difference. The space the function sets no longer follows the
+ticks, so it is called once limits and ticks are final. `fit_margins!(fig)` widens the padding of the figure on each side by as
 much as the ink of a string outside the axes, a tick label, an axis label, a legend entry
 or a label, comes closer to the edge of the canvas than `margin`. The default is half the
 padding of the theme, 5 units at the base size, which the standard layout always leaves,
 so a figure of the standard is not changed; a long last tick label of the x-axis or a
 rotated one is given room. A canvas whose rows have fixed heights, after
-`size_to_panels!`, grows in height by what is added above and below and keeps its width.
-Padding is never reduced.
+`size_to_panels!`, grows in height by what is added above and below, keeps its width and
+never becomes lower. Padding is never reduced, and a widening that does not bring its
+string in is taken back: a label wider than the canvas, or one beside a column of fixed
+width, cannot be given room by padding and is left to the check below.
 
 `layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
 `LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the
@@ -323,9 +327,9 @@ units:
 | :--- | :--- |
 | `:canvas` | the ink of a string outside the axes reaches beyond the canvas |
 | `:frame` | the ink of a string drawn inside an axis reaches beyond its frame, where it is cut |
-| `:marker` | markers whose centres lie inside the frame are cut by it |
+| `:marker` | markers whose centres lie inside the frame are cut by it, counted per axis |
 | `:text` | the ink of two strings overlaps; strings inside two axes apart are not compared |
-| `:data` | a string inside an axis, or a legend whose centre lies inside the frame, is on a line or on markers of that axis or of a twin over the same frame |
+| `:data` | a string inside an axis, or a legend that reaches into the frame, is on a line or on markers of that axis or of a twin over the same frame |
 
 `clearance` is the distance in canvas units asked between two ink boxes and between ink
 and a line or a marker; at 0 only an overlap counts. `save_figure` runs the check before
@@ -357,16 +361,20 @@ layout_findings(fig; clearance = 4)  # the full list, with 4 units asked between
 save_figure("signal.pdf", fig)       # warns about what is left
 ```
 
-The check measures each string by the box of its ink, which is exact to about a canvas
-unit for upright text and text turned by a quarter, and larger than the ink for oblique
-text such as tick labels rotated by 45°, so that two such labels can be reported where
-their letters do not touch. Data are the lines and line segments of positive width,
-widened by half their width, and the markers of scatter plots, by their outline and half
-their stroke. Filled areas, heat maps, images, the grid, text and markers sized in data
-units and lines placed in another space than that of the data are
-not looked at: an annotation over a band or a heat map is not reported, and neither is
-text placed in data space. Of an annotation that leaves its frame only the part inside
-it is compared with the rest, and several lines under one annotation are one finding.
+The check measures each string by the rectangle of its ink, turned as the string is: the
+outlines of its glyphs and the strokes of fractions and roots, exact to about a canvas
+unit, so that tick labels turned by 45° are judged by their own rectangles and not by
+the boxes around them. Data are the lines and line segments of positive width, widened
+by half their width and cut at the frame of their axis, and the markers of scatter
+plots, by their outline in each direction and half their stroke. A legend inside an axis
+counts by its box, the gaps between its entries included. Not looked at are filled areas,
+heat maps, images, the grid, plots drawn fully transparent, text and markers sized in
+data units, lines and markers placed in another space than that of the data, and text
+inside other kinds of axes than `Axis`: an annotation over a band or a heat map is not
+reported. An inset is a frame of its own, an axis and its twin are judged together. Of
+an annotation that leaves its frame only the part inside it is compared with the rest,
+and several lines under one annotation are one finding. The check costs about a second
+on a figure of a million points.
 The functions read parts of Makie that are not public API
 (glyph collections and their boxes, the projection of a scene, the padding of the
 layout); the version of Makie is bounded in `[compat]`, and the tests pin what they rely

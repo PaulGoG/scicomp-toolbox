@@ -45,6 +45,7 @@ using Makie:
     Cycle,
     Figure,
     Fixed,
+    Label,
     Legend,
     Rect2f,
     Scene,

@@ -176,9 +176,11 @@ and Springer ask for text of 8 to 12 pt at the final size of a figure) and the e
 of tick labels, two thirds of their size, at 5.5 pt or more, the floor of figure-audit.
 Under the theme the band lies about −7 % to +13 % around [`print_width`](@ref). For a
 `Figure` the canvas width is that of its scene, and the sizes are those of its axes,
-colour bars and legends and of the text drawn inside its axes: the largest of them takes
-the place of `fontsize` and the smallest that of `ticklabelsize`, or the sizes of the
-theme it was created under where it has none.
+colour bars, legends and labels and of the text drawn inside its axes: the largest of
+them takes the place of `fontsize` and the smallest that of `ticklabelsize`, or the sizes
+of the theme it was created under where it has none. When the largest lettering is more
+than 12 / 8.33 = 1.44 times the smallest, the narrowest width exceeds the widest: no
+width then keeps both ends, and the warning of [`save_figure`](@ref) says so.
 
 Throws `ArgumentError` when `canvas_width`, `fontsize` or `ticklabelsize` is not positive
 and finite.
@@ -218,9 +220,10 @@ tick labels and of the text drawn inside the axes, and the largest of the labels
 that text. Tick labels are those of every `Axis` whose tick labels are visible, per axis
 direction, and of every `Colorbar`; labels are the axis labels of every `Axis` and the
 labels of every `Legend` and `Colorbar`; the text inside the axes is that of
-[`annotation_sizes`](@ref), whose sizes join both lists. Without a tick label or such
-text the first is `22 / 26` of the font size of the theme `fig` was created under,
-without a label or such text the second is that font size.
+[`annotation_sizes`](@ref). Its sizes join both lists, as do those of the titles of the
+axes and of the `Label` blocks that show a text. Without a tick label or such text the
+first is `22 / 26` of the font size of the theme `fig` was created under, without a label
+or such text the second is that font size.
 """
 function figure_type_sizes(fig::Figure)
     size_of(attribute) = Float64(Makie.to_value(attribute))
@@ -231,6 +234,15 @@ function figure_type_sizes(fig::Figure)
             block.xticklabelsvisible[] && push!(ticklabels, size_of(block.xticklabelsize))
             block.yticklabelsvisible[] && push!(ticklabels, size_of(block.yticklabelsize))
             push!(labels, size_of(block.xlabelsize), size_of(block.ylabelsize))
+            if block.titlevisible[] && has_text(block.title[])
+                push!(ticklabels, size_of(block.titlesize))
+                push!(labels, size_of(block.titlesize))
+            end
+        elseif block isa Label
+            if block.visible[] && has_text(block.text[])
+                push!(ticklabels, size_of(block.fontsize))
+                push!(labels, size_of(block.fontsize))
+            end
         elseif block isa Colorbar
             push!(ticklabels, size_of(block.ticklabelsize))
             push!(labels, size_of(block.labelsize))
@@ -463,22 +475,39 @@ function save_figure(
         smallest, largest = figure_type_sizes(fig)
         scale = pt_per_unit(fig, width_mm)
         # @sprintf takes a single literal; the backslashes continue it across lines
-        @warn @sprintf(
+        sizes = @sprintf(
             "%s: at %.2f mm the canvas of %d units prints its largest lettering at %.2f \
-             pt and its smallest at %.2f pt; between %.2f and %.2f mm the largest stays \
-             at %g pt or less, the smallest at %g pt or more and its exponents at %g pt \
-             or more",
+             pt and its smallest at %.2f pt",
             basename(path),
             width_mm,
             size(fig.scene)[1],
             largest * scale,
             smallest * scale,
-            narrowest,
-            widest,
-            LABEL_MAX_PT,
-            TICKLABEL_MIN_PT,
-            SCRIPT_MIN_PT,
         )
+        limits = if narrowest <= widest
+            @sprintf(
+                "between %.2f and %.2f mm the largest stays at %g pt or less, the \
+                 smallest at %g pt or more and its exponents at %g pt or more",
+                narrowest,
+                widest,
+                LABEL_MAX_PT,
+                TICKLABEL_MIN_PT,
+                SCRIPT_MIN_PT,
+            )
+        else
+            # the largest lettering is more than 12 / 8.33 times the smallest
+            @sprintf(
+                "at no width does the largest stay at %g pt or less (up to %.2f mm) \
+                 while the smallest stays at %g pt or more and its exponents at %g pt \
+                 or more (from %.2f mm)",
+                LABEL_MAX_PT,
+                widest,
+                TICKLABEL_MIN_PT,
+                SCRIPT_MIN_PT,
+                narrowest,
+            )
+        end
+        @warn sizes * "; " * limits
     end
     directory = dirname(target)
     mkpath(directory)
