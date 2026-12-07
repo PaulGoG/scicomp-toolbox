@@ -5,15 +5,15 @@
 
 
 [assets."comparison.png"]
-bytes = 153100
+bytes = 152012
 height_px = 800
-sha256 = "3b75c1f31e2a66ac0da7c6bec6355814025f93f0b67e4705ed5df3e6776a7aa1"
+sha256 = "8843cccd09ca2b7ea55eec8faef943d08d034af5a8b85e9fea64414e6b2ed434"
 width_px = 1600
 
 [assets."corner.png"]
-bytes = 251840
+bytes = 251779
 height_px = 1200
-sha256 = "4761e37d6e5dca96fe00c51f2bb0e76126f10c87736c274961afbd67b8c12450"
+sha256 = "4098b2e0ed271b63c3404873bc10613c6dd01332b332b360c2712eec74161983"
 width_px = 1200
 
 [assets."field.png"]
@@ -23,41 +23,41 @@ sha256 = "45a2e3a4f6e937cfcbd0dd62894f11f969c89f186e4ef018e71aaa332db2cf26"
 width_px = 1200
 
 [assets."parameter-plane.png"]
-bytes = 209870
-height_px = 1255
-sha256 = "d4cf2926cfc5d9e8ba63fdf41db1e13a838592910b3df12856a907258fd6e763"
+bytes = 209920
+height_px = 1259
+sha256 = "293d6a4d6c5f135217a286acbfae0960f1474f62984375d3d6fe2f90b18c1de2"
 width_px = 1200
 
 [assets."scaling.png"]
-bytes = 132434
+bytes = 143547
 height_px = 1040
-sha256 = "e91c807d7f4d0189c2317001cc03133b14b6e982ecfcf0425ff97c839701dc7f"
+sha256 = "420470fd273fc05c1fc28fc59c853a2853113c166e7e3d65af95921a8fd4e287"
 width_px = 1200
 
 [assets."spectrum.png"]
-bytes = 259305
+bytes = 257765
 height_px = 1040
-sha256 = "5702e98ff5db1412b2c921c74eebed5541c4d3961ad89008608cffda989a6f74"
+sha256 = "6bbf54d51f8789337df0caf97ecd681972e9316341d2d72cedf2278c70a3ac68"
 width_px = 1200
 
 [assets."state-chart.png"]
-bytes = 126814
+bytes = 127351
 height_px = 800
-sha256 = "2d15dd700516677d8c7973cc4f26ba94b89c506dc7e5d13b6b8c4716f08926d2"
+sha256 = "553275a616ca4d962960266a57f0e9470d4bebb181c88018edc65f1de8df9f2b"
 width_px = 1600
 
 [assets."time-series.png"]
-bytes = 478033
+bytes = 474320
 height_px = 1507
-sha256 = "e4ffe86a2c81a339a06c2ad1cc6185419294708a77bc23f84a7a915119a50466"
+sha256 = "caa8d080506653f4494848f8d081370d08f833a12c9ec584821e48a62583e057"
 width_px = 1600
 [render]
-commit = "a45bf0b66eb25da310545f85ab2455a5739c656a"
+commit = "5c8050096cc7b8aad01600a00b9873adb3901aaf"
 dirty = false
 julia = "1.13.4"
 px_per_unit = 1.3333333333333333
 seed = 20261127
-sources_sha256 = "17e8e6410027dafb104a92c67378f85d18dc7a2e5a3ef83f9aa06412162835d2"
+sources_sha256 = "5e0ad588318dd08c0883b7f0bca3aa7187052c4f80d95d122d1c1b6a05d31403"
 
     [render.packages]
     AbstractFFTs = "1.5.0"
