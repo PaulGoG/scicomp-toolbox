@@ -97,7 +97,25 @@ function sorted_levels(h::AbstractVector{<:Real}, errors::AbstractVector{<:Real}
     permutation = sortperm(collect(h); rev = true)
     hs = Float64[h[k] for k in permutation]
     es = Float64[errors[k] for k in permutation]
+    check_float_levels(hs, es)
     return hs, es
+end
+
+"""
+    check_float_levels(hs, values)
+
+The levels are held as `Float64`. Step sizes given in another type that leave its range,
+or differ only beyond its precision, and values that leave its range are refused with an
+`ArgumentError`: two levels of one step size have no order.
+"""
+function check_float_levels(hs, values)
+    (all(hk -> isfinite(hk) && hk > 0, hs) && allunique(hs)) || throw(
+        ArgumentError(
+            "the step sizes h must be positive, finite and distinct as Float64 values",
+        ),
+    )
+    all(isfinite, values) || throw(ArgumentError("the values must be finite as Float64"))
+    return nothing
 end
 
 """
@@ -355,7 +373,9 @@ equation has rᵖ + 1.
 
 The differences rᵖ - 1 are taken as expm1(p ln r) and φ_ext as φ₁ - ε₂₁ / (r₂₁ᵖ - 1), the
 same value without the product r₂₁ᵖ φ₁, so that a small order loses no digits and a large
-one does not overflow before r₂₁ᵖ does.
+one does not overflow before r₂₁ᵖ does. e_ext is taken from that quotient as well,
+|ε₂₁ / (r₂₁ᵖ - 1) / φ_ext|: the difference φ_ext - φ₁ would lose the digits of an e_ext
+near the rounding of φ₁ and return 0 below it.
 
 References: I. B. Celik, U. Ghia, P. J. Roache, C. J. Freitas, H. Coleman and
 P. E. Raad, J. Fluids Eng. 130(7), 078001 (2008), doi:10.1115/1.2960953;
@@ -395,6 +415,7 @@ function grid_convergence(
     fine, medium, coarse = sortperm(collect(h))
     h1, h2, h3 = Float64(h[fine]), Float64(h[medium]), Float64(h[coarse])
     φ1, φ2, φ3 = Float64(values[fine]), Float64(values[medium]), Float64(values[coarse])
+    check_float_levels((h1, h2, h3), (φ1, φ2, φ3))
     r21 = h2 / h1
     r32 = h3 / h2
     ε21 = φ2 - φ1
@@ -431,7 +452,8 @@ function grid_convergence(
             "r21^p or r32^p overflows at the observed order $p; the results are undefined",
         ),
     )
-    extrapolated = φ1 - ε21 / growth21
+    correction = ε21 / growth21
+    extrapolated = φ1 - correction
     relative_error = abs((φ1 - φ2) / φ1)
     gci_fine = safety_factor * relative_error / growth21
     gci_medium = safety_factor * abs((φ2 - φ3) / φ2) / growth32
@@ -442,7 +464,7 @@ function grid_convergence(
         p,
         extrapolated,
         relative_error,
-        abs((extrapolated - φ1) / extrapolated),
+        abs(correction / extrapolated),
         gci_fine,
         gci_medium,
         gci_medium / ((growth21 + 1) * gci_fine),

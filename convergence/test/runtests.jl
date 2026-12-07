@@ -132,6 +132,17 @@ end
         @test_throws ArgumentError pairwise_orders([0.2, 0.2], [0.2, 0.1])
         @test_throws ArgumentError pairwise_orders([0.2, -0.1], [0.2, 0.1])
         @test_throws DimensionMismatch pairwise_orders([0.2, 0.1], [0.2])
+        # levels are held as Float64: step sizes that are distinct only beyond its
+        # precision are one level, and one that leaves its range is none
+        close = BigFloat[1, 1 + big"1e-30"]
+        @test allunique(close)
+        @test_throws ArgumentError pairwise_orders(close, [0.2, 0.1])
+        @test_throws ArgumentError pairwise_orders(BigFloat[1, big"1e-400"], [0.2, 0.1])
+        @test_throws ArgumentError pairwise_orders([0.2, 0.1], BigFloat[big"1e400", 0.1])
+        @test_throws ArgumentError fit_order(
+            BigFloat[4, 2, 1, 1 + big"1e-30"],
+            [1.6, 0.4, 0.1, 0.1],
+        )
     end
 
     @testset "Exact power law" begin
@@ -470,6 +481,38 @@ end
         @test gci(e32, 2, 1) / (2^1 * gci(e21, 2, 1)) ≈
               abs(q_mixed[1] / q_mixed[2]) * 2^(mixed.order - 1) rtol = 1e-9
         @test gci(e32, 2, 1) / (2^1 * gci(e21, 2, 1)) ≈ 3.993019545 rtol = 1e-9
+        # e_ext near the rounding of φ1: a high order on a wide ratio puts φ_ext within
+        # 4 × 10⁻¹⁹ of φ1, and the difference of the two is 0 in Float64. The reference
+        # is the published formula in 512 bits, at the order returned
+        tight = grid_convergence(
+            [1.0, 7.5652364863141175, 7.5652364863141175 * 1.3776728533689817],
+            [0.0013771199967253591, 0.0013771215017056497, 0.0013772610883765162],
+        )
+        published_e_ext(result) = setprecision(BigFloat, 512) do
+            φ1, φ2 = big(result.values[1]), big(result.values[2])
+            growth = big(result.refinement_ratios[1])^big(result.order)
+            φ_ext = (growth * φ1 - φ2) / (growth - 1)
+            return Float64(abs((φ_ext - φ1) / φ_ext))
+        end
+        @test tight.extrapolated == tight.values[1]
+        @test 1e-19 < published_e_ext(tight) < 1e-18
+        @test tight.extrapolated_relative_error ≈ published_e_ext(tight) rtol = 1e-12
+        # and one of 10⁻⁹, which the difference gave to seven digits
+        near = grid_convergence(
+            [1.0, 3.329037897817296, 3.329037897817296 * 1.1964588541281322],
+            [1.6172324245841143, 1.6166946943142624, 1.6138990066829058],
+        )
+        @test near.extrapolated_relative_error ≈ published_e_ext(near) rtol = 1e-12
+        @test celik.extrapolated_relative_error ≈ published_e_ext(celik) rtol = 1e-12
+        # step sizes distinct only beyond Float64 are one level
+        @test_throws ArgumentError grid_convergence(
+            BigFloat[1, 1 + big"1e-30", 2],
+            [1.0, 1.1, 1.3],
+        )
+        @test_throws ArgumentError grid_convergence(
+            [0.1, 0.2, 0.4],
+            BigFloat[1, big"1e400", 3],
+        )
         # a safety factor that is not finite is refused as one below 1 is
         @test_throws ArgumentError grid_convergence(
             [0.1, 0.2, 0.4],
