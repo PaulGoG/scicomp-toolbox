@@ -3002,6 +3002,41 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test_throws ArgumentError fit_margins!(fig; least_panel = 1.5)
                 @test_throws ArgumentError fit_margins!(fig; least_panel = NaN)
                 @test_throws ArgumentError fit_margins!(fig; least_panel = true)
+                # a canvas too small for what it holds leaves its axes a unit wide or
+                # high: there is no room to give, the figure is refused and left as it is
+                fig = Figure(; size = (320, 260))
+                for row in 1:3, column in 1:2
+                    Axis(
+                        fig[row, column];
+                        xlabel = "Abscissa x [m]",
+                        ylabel = "Ordinate y [m]",
+                        title = "Title",
+                    )
+                end
+                Makie.update_state_before_display!(fig)
+                @test all(panel -> minimum(panel) <= 2, FS.panel_sizes(fig))
+                before = state(fig)
+                @test_throws ArgumentError fit_margins!(fig)
+                @test state(fig) == before
+                # the least an axis has to be left is the padding of the standard, 10
+                # units at the base size, in width and in height; a frame is placed on
+                # whole units, so it can be drawn a unit wider or narrower than asked
+                slim(; given...) = begin
+                    fig = Figure(; size = (600, 450))
+                    Axis(fig[1, 1]; given...)
+                    Makie.update_state_before_display!(fig)
+                    fig
+                end
+                for given in ((; height = 8), (; width = 8))
+                    fig = slim(; given...)
+                    @test 7 <= minimum(only(FS.panel_sizes(fig))) <= 9
+                    @test_throws ArgumentError fit_margins!(fig)
+                end
+                for given in ((; height = 12), (; width = 12))
+                    fig = slim(; given...)
+                    @test 11 <= minimum(only(FS.panel_sizes(fig))) <= 13
+                    @test fit_margins!(fig) isa Figure
+                end
             end
 
             @testset "margins: what holds for any figure" begin

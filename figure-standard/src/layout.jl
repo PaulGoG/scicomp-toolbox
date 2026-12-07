@@ -19,6 +19,10 @@ Throws `ArgumentError`, before anything is changed, when no pair is given, when 
 listed twice or is not a row of the layout, when a height is not positive and finite,
 and when a row that is not listed has no height of its own.
 
+The canvas has to be wide enough for what it holds: where its panels are left a few tens
+of units, the layout of Makie can fail to come to rest when the canvas is resized, as
+with `resize!` itself, and the call ends in a `StackOverflowError`.
+
 # Example
 ```julia
 limits!(ax, -3, 3, -2, 2)                    # equal scales: six units by four
@@ -55,11 +59,26 @@ function size_to_panels!(fig::Figure, rows::Pair{<:Integer, <:Real}...)
     for (row, height) in rows
         rowsize!(layout, row, Fixed(Float64(height)))
     end
-    width = size(fig.scene)[1]
-    resize_to_layout!(fig)
-    # a layout that settles its own width would change that of the canvas as well
-    size(fig.scene)[1] == width || resize!(fig, width, size(fig.scene)[2])
+    canvas = (size(fig.scene)[1], layout_height(fig))
+    size(fig.scene) == canvas || resize!(fig, canvas...)
     return fig
+end
+
+"""
+    layout_height(fig::Figure) -> Int
+
+Height [canvas units] the layout of `fig` measures for itself, rows, gaps and padding,
+rounded as a canvas is sized; the height of the canvas where the rows settle none. The
+limits are settled first.
+
+The canvas is given this height at its own width. `resize_to_layout!` would give it the
+width the layout measures as well, if only until it is set back, and where the canvas is
+too small for its content, so that axes are left a unit wide, the layout of Makie does
+not come to rest after that change: the call ends in a stack overflow.
+"""
+function layout_height(fig::Figure)
+    Makie.update_state_before_display!(fig)
+    return round(Int, Makie.GridLayoutBase.tight_bbox(fig.layout).widths[2])
 end
 
 # layoutobservables and entrygroups are not public API of Makie; its version is bounded in
@@ -189,9 +208,9 @@ the last time left and with no string set aside, until one of them changes nothi
 const MARGIN_REPEATS = 4
 
 # tight_*ticklabel_spacing!, the ticklabelspace of a colour bar, the padding of the layout
-# as GridLayoutBase.Outside and GridLayoutBase.update! are not public API of Makie; its
-# version is bounded in [compat], and the tests of align_labels! and fit_margins! pin the
-# behaviour relied on
+# as GridLayoutBase.Outside, GridLayoutBase.update! and GridLayoutBase.tight_bbox are not
+# public API of Makie; its version is bounded in [compat], and the tests of
+# size_to_panels!, align_labels! and fit_margins! pin the behaviour relied on
 
 "Whether the label `text` of an axis or a colour bar has anything to show."
 has_text(text) = !all(isspace, plain_string(text))
@@ -504,13 +523,11 @@ follow. Rows of fixed height cannot give way: the canvas takes the height its la
 measures, never less than `least_height`, at its width.
 """
 function set_padding!(fig::Figure, padding, least_height)
-    width = size(fig.scene)[1]
     fig.layout.alignmode = Makie.GridLayoutBase.Outside(padding...)
     # the layout follows a changed padding only after update!
     Makie.GridLayoutBase.update!(fig.layout)
-    resize_to_layout!(fig)
-    height = max(size(fig.scene)[2], least_height)
-    size(fig.scene) == (width, height) || resize!(fig, width, height)
+    canvas = (size(fig.scene)[1], max(layout_height(fig), least_height))
+    size(fig.scene) == canvas || resize!(fig, canvas...)
     return fig
 end
 
@@ -693,7 +710,8 @@ of the sides across.
 
 Room for the text is not bought with the panels: no widening takes an axis below the
 share `least_panel`, half by default, of the width and of the height it has without any
-padding, a measure that is the same however much padding the figure carries already.
+padding, a measure that is the same however much padding the figure carries already,
+nor, whatever the share, below the padding of the standard, 10 units at the base size.
 A title too long for where its panel can stand, or the titles of two panels side by side
 that are longer than their panels, could be brought inside the canvas only by pressing
 the panels to nothing. A string that a widening could serve only below that share is set
@@ -714,8 +732,12 @@ Markers, lines and annotations are not looked at: the frame of the axis cuts the
 and are left settled.
 
 Throws `ArgumentError` when `margin` is negative, not finite or a `Bool`, when
-`least_panel` is not a number from 0 to 1 or is a `Bool`, and when the padding is to be
-widened and the layout of `fig` does not carry it as `Outside` padding.
+`least_panel` is not a number from 0 to 1 or is a `Bool`, when the padding is to be
+widened and the layout of `fig` does not carry it as `Outside` padding, and, before
+anything is changed, when an axis of `fig`, of whatever kind, is left less than the
+padding of the standard in width or in height, 10 units at the base size: the canvas is
+too small for what it holds, the figure needs a larger one or fewer panels, and the
+layout of Makie does not come to rest when the padding of such a figure is moved.
 
 # Example
 ```julia
@@ -734,6 +756,20 @@ function fit_margins!(
         throw(ArgumentError("margin must be non-negative and finite, got $margin"))
     (!(least_panel isa Bool) && 0 <= least_panel <= 1) ||
         throw(ArgumentError("least_panel must be a number from 0 to 1, got $least_panel"))
+    # a canvas too small for what it holds leaves axes a unit wide or high, or none: there
+    # is no room to give, and the layout of Makie does not come to rest when the padding
+    # of such a figure moves (the call would end in a stack overflow)
+    Makie.update_state_before_display!(fig)
+    room = standard_sizes(; fontsize = figure_fontsize(fig)).padding
+    for (k, panel) in enumerate(panel_sizes(fig))
+        minimum(panel) >= room || throw(
+            ArgumentError(
+                "axis $k of the figure is left $(round(panel[1]; digits = 1)) by " *
+                "$(round(panel[2]; digits = 1)) units, less than $room: the canvas is " *
+                "too small for what it holds, and no padding gives its text room",
+            ),
+        )
+    end
     least_height = size(fig.scene)[2]
     # a canvas lower than its fixed rows need takes their height first: what is cut off
     # there is no matter of padding
@@ -742,17 +778,18 @@ function fit_margins!(
     Makie.update_state_before_display!(fig)
     # what a widening may take is measured on the axes as they are without any padding,
     # which does not move with the padding already given: a second call has the same
-    # floors as the first
+    # floors as the first. No share takes an axis below what a figure must leave it to
+    # be gone into at all, or a second call would refuse what the first has made
     if outside
         padding, canvas = layout_padding(fig), size(fig.scene)
         set_padding!(fig, zeros(4), least_height)
         Makie.update_state_before_display!(fig)
-        floors = [least_panel .* panel for panel in panel_sizes(fig)]
+        floors = [max.(least_panel .* panel, room) for panel in panel_sizes(fig)]
         restore_padding!(fig, padding, canvas)
         Makie.update_state_before_display!(fig)
     else
         # no side can be widened: the first attempt throws and the floors are not read
-        floors = [least_panel .* panel for panel in panel_sizes(fig)]
+        floors = [max.(least_panel .* panel, room) for panel in panel_sizes(fig)]
     end
     # a string set aside while the others were being served is tried again once they
     # are: the figure is gone over until that changes nothing, so that a second call

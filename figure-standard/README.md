@@ -197,6 +197,12 @@ width = ax.scene.viewport[].widths[1]
 size_to_panels!(fig, 2 => width * 4 / 6)     # the axis is in row 2
 ```
 
+The canvas has to be wide enough for what it holds. Where labels and legends leave the
+panels a few tens of units, the layout of Makie 0.24 can fail to come to rest when the
+canvas is resized, here as with `resize!` itself: the call ends in a `StackOverflowError`,
+and the session is not to be trusted after it. The width is chosen first, with
+`canvas_size`, and the rows are sized then.
+
 A legend set in one row can be wider than a narrow canvas. `fit_legend!(fig, legend)`,
 called once the legend and the axes are in place, leaves a legend that fits as it is,
 sets a grouped legend that does not as one row per group, and wraps the entries of a
@@ -337,13 +343,17 @@ back, padding and canvas as they were: a label wider than the canvas, or one bes
 column of fixed width, cannot be given room by padding and is left to the check below,
 while the sides that could be helped keep their room. Room is not bought with the
 panels either: no widening takes an axis below the share `least_panel`, half by default,
-of the width and height it has without padding. A title too long for where its panel can
+of the width and height it has without padding, nor below 10 units at the base size
+whatever the share. A title too long for where its panel can
 stand, or the titles of two panels side by side that are longer than their panels, would
 come inside the canvas only with the panels pressed to nothing. Such a string is set
 aside and left to the check below; the strings beside it, a tick label that ends beyond
 the edge, are still given their room. Of two strings that cannot both be served, such as
 those two titles, one is. The function goes over the figure until that changes nothing,
-so a second call finds nothing to do.
+so a second call finds nothing to do. A figure whose canvas is too small for what it
+holds, so that an axis is left less than 10 units wide or high at the base size, is
+refused with an `ArgumentError` and left as it is: it needs a larger canvas or fewer
+panels, not padding.
 
 `layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
 `LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the

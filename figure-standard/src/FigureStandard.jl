@@ -49,7 +49,6 @@ using Makie:
     Rect2f,
     Scene,
     Theme,
-    resize_to_layout!,
     rich,
     rowsize!,
     superscript
