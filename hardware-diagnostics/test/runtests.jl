@@ -502,6 +502,63 @@ end
         @test configure(["--cpu-only", "--sizes", "16"], TOOL_DIR).problem_sizes == [16]
     end
 
+    @testset "Entry point in an environment that holds the package" begin
+        # An environment whose [deps] lists HardwareDiagnostics runs the tool: the entry
+        # point does not activate its own. Shown with a stand-in of the same name and
+        # uuid: started there, the entry point finds a copy that is not the one beside it
+        # and stops with status 2, where its own environment would have printed the help
+        tool = pkgdir(HardwareDiagnostics)
+        entry = joinpath(tool, "hardware-diagnostics.jl")
+        dispatcher = joinpath(dirname(tool), "run.jl")
+        uuid = TOML.parsefile(joinpath(tool, "Project.toml"))["uuid"]
+        julia = `$(Base.julia_cmd()) --startup-file=no`
+        function outcome(command)
+            out, err = IOBuffer(), IOBuffer()
+            process = withenv("JULIA_LOAD_PATH" => nothing, "JULIA_PROJECT" => nothing) do
+                return run(pipeline(ignorestatus(command); stdout = out, stderr = err))
+            end
+            return process.exitcode, String(take!(out)), String(take!(err))
+        end
+        mktempdir() do dir
+            stub = joinpath(dir, "HardwareDiagnostics")
+            mkpath(joinpath(stub, "src"))
+            write(
+                joinpath(stub, "Project.toml"),
+                "name = \"HardwareDiagnostics\"\nuuid = \"$uuid\"\nversion = \"0.0.1\"\n",
+            )
+            write(
+                joinpath(stub, "src", "HardwareDiagnostics.jl"),
+                "module HardwareDiagnostics\nend\n",
+            )
+            holding = joinpath(dir, "holding")
+            develop = "using Pkg; Pkg.develop(path = $(repr(stub)); io = devnull)"
+            @test first(outcome(`$julia --project=$holding -e $develop`)) == 0
+            status, _, said = outcome(`$julia --project=$holding $entry --help`)
+            @test status == 2
+            @test occursin("holds another copy of HardwareDiagnostics", said)
+            # the dispatcher hands the environment on
+            status, _, said =
+                outcome(`$julia $dispatcher --project $holding hardware-diagnostics --help`)
+            @test status == 2
+            @test occursin("holds another copy of HardwareDiagnostics", said)
+            # an environment that does not hold the package: the tool's own is activated
+            bare = joinpath(dir, "bare")
+            mkpath(bare)
+            write(joinpath(bare, "Project.toml"), "")
+            status, help, _ = outcome(`$julia --project=$bare $entry --help`)
+            @test status == 0
+            @test occursin("--gpu-backend", help)
+            # and through the dispatcher without --project, as before
+            status, help, _ = outcome(`$julia $dispatcher hardware-diagnostics --help`)
+            @test status == 0
+            @test occursin("--gpu-backend", help)
+        end
+        # --project wants a value
+        status, _, said = outcome(`$julia $dispatcher --project`)
+        @test status == 1
+        @test occursin("--project requires an environment", said)
+    end
+
     @testset "Host" begin
         physical, source = physical_core_count()
         @test 1 <= physical <= Sys.CPU_THREADS

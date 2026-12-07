@@ -112,34 +112,48 @@ column of the dataset names the stage of each row (`thread_sweep`, `element_type
    threads, refer to the one-thread point of the same size and are empty when that
    point was not measured.
 2. *CPU element types*: every configured type, the library engine at one thread and at
-   the sweep ceiling, the kernel engines on the Julia thread pool. The pool size is fixed
-   at process start (`julia run.jl --threads N ...`) and recorded in `julia_threads`.
+   the sweep ceiling, the kernel engines on PoCL. On the CPU, KernelAbstractions compiles
+   the kernels `ka` and `ka_tiled` for PoCL and runs them on its threads, as many as
+   Julia's, whose number is fixed at process start (`julia run.jl --threads N ...`) and
+   recorded in `julia_threads`; the environment variable `JULIA_KA_CPU_THREADS`
+   overrides it, and the sidecar holds the number in effect as `kernel_threads`.
+   Throughput of these engines on the CPU is not comparable with records made on
+   KernelAbstractions 0.9, where the kernels ran as Julia tasks.
 3. *Accelerators*: every functional device, every configured engine, with speedups
    against the CPU library points of stage 2 at one thread and at the sweep ceiling.
 
 ## Accelerator backends
 
-`Project.toml` lists `CUDA`, `AMDGPU`, `Metal` and `oneAPI` as weak dependencies. Install
-the package matching the hardware into the default environment, for example
+`Project.toml` lists `CUDA`, `AMDGPU`, `Metal` and `oneAPI` as weak dependencies. The
+tool and the GPU package matching the hardware go into one environment, which the
+dispatcher then hands to the tool. From the repository root, with `gpu-env` standing for
+any directory outside the repository or a shared environment written `@name`:
 
 ```bash
-julia -e 'using Pkg; Pkg.add("oneAPI")'
+julia --project=gpu-env -e 'using Pkg; Pkg.develop(path = "hardware-diagnostics"); Pkg.add("oneAPI")'
+julia run.jl --project gpu-env hardware-diagnostics --gpu-backend oneapi
 ```
+
+Two environments stacked on the load path are not resolved together, so a GPU package
+taken from a second environment can meet versions of GPUCompiler and LLVM.jl it was not
+resolved with and fail to precompile. One environment that holds the tool and the GPU
+package is resolved as a whole, and the `[compat]` entries of the tool then bound the GPU
+package by themselves. Started in an environment whose `[deps]` lists
+`HardwareDiagnostics`, the entry point runs there instead of activating its own; it stops
+with exit status 2 when that environment holds another copy of the package than the one
+beside it.
 
 The entry point loads the packages selected by `gpu_backend` when they are present in the
 load path (`auto` tries every backend applicable to the operating system), the
 corresponding extension adds the device probe of its backend, and functional devices
 enter the run. A backend requested by name that is missing or not functional produces a
-warning and the run continues on the remaining devices. Because the GPU package comes
-from the default environment, this tool's environment does not fix its version, and the
-manifest copy, which covers the tool's own environment only, does not list it. The
-provenance sidecar therefore records its version, and those of GPUArrays, GPUCompiler and
-every other loaded package, under `loaded_packages`, together with the package's
-`versioninfo` output. The `[compat]` entries bound each GPU package to its last series on
-KernelAbstractions 0.9 (CUDA 6.4, AMDGPU 2.9, Metal 1.11, oneAPI 2.9). KernelAbstractions
-0.10, which the later series require, moves the CPU backend to PoCL and is not admitted
-yet. The entry point checks the loaded GPU package against the same bounds: a version
-outside them stops the run with one line on stderr and exit status 2.
+warning and the run continues on the remaining devices. The provenance sidecar records
+the version of the GPU package, and those of GPUArrays, GPUCompiler and every other
+loaded package, under `loaded_packages`, together with the package's `versioninfo`
+output. The tool runs on KernelAbstractions 0.10, with CUDA from 6.5, AMDGPU from 2.9,
+Metal from 1.12 and oneAPI from 2.10. The entry point checks the loaded GPU package
+against the same bounds, wherever on the load path it was found: a version outside them
+stops the run with one line on stderr and exit status 2.
 
 | Backend | Package | Status |
 | :--- | :--- | :--- |
@@ -153,10 +167,10 @@ verification passed on every device: 158 comparisons, none failed. All five elem
 were covered except `Float64` on Metal, which carries no double precision; a `Float64`
 point there fails with the framework's own message and the remaining stages continue.
 The datasets are in `reference-runs/`, whose README records the hardware, the
-configuration and the outcome of each run. These runs were made with version 0.3. Since
-the restructuring of 0.4.0 the package has run on the host and on the Intel Arc GPU; the
-CUDA and AMDGPU extensions have been loaded and checked statically, and the Metal
-extension has not been loaded.
+configuration and the outcome of each run. These runs were made with version 0.3, on
+KernelAbstractions 0.9. Version 0.5.0, on KernelAbstractions 0.10, has run on a host CPU
+and on the Intel Arc GPU through oneAPI 2.11, with the cross-engine verification passed
+on both; the CUDA, AMDGPU and Metal extensions have not run on it.
 
 Which element types reach the vendor library depends on the backend, so
 `vendor_blas_types` is a method the extensions override. The BLAS-class
@@ -247,7 +261,8 @@ not against a loss of power, since nothing is synchronised to disk before the re
   `dispersion_pct` are empty for single-sample points.
 - `.toml`: provenance sidecar with the package version, the host fingerprint (CPU model,
   physical and logical counts, thread pools, BLAS library, memory, ISA flags, Julia and
-  KernelAbstractions versions, toolbox commit), the `versioninfo()` report of Julia, the
+  KernelAbstractions versions, the thread count of the KernelAbstractions CPU backend as
+  `kernel_threads`, toolbox commit), the `versioninfo()` report of Julia, the
   effective configuration, the accelerator inventory including the GPU package's
   `versioninfo` report, the file name of the manifest copy (`manifest`) and its SHA-256
   (`manifest_sha256`), both `"unavailable"` without a manifest, and the table
@@ -269,8 +284,9 @@ not against a loss of power, since nothing is synchronised to disk before the re
   output files without their directory. Other paths a GPU package prints in its report,
   such as the locations of the libraries it found, are kept as they are.
 - `_Manifest.toml`: copy of the manifest Julia resolves for the active project, the
-  tool's own environment; a GPU package loaded from another environment of the load path
-  is not in it, its version is under `loaded_packages` in the sidecar.
+  tool's own environment or the one given with `--project`, which lists the GPU package
+  as well; a package loaded from another environment of the load path is not in it, its
+  version is under `loaded_packages` in the sidecar.
 
 ## Tests
 

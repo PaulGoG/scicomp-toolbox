@@ -4,6 +4,9 @@
 #   julia run.jl <tool> [args...]              run a sub-environment tool or a standalone script
 #   julia run.jl --threads N <tool> [args...]  Julia thread count of the child process
 #                                              (default: JULIA_NUM_THREADS, else auto)
+#   julia run.jl --project ENV <tool> [args...]   environment of the child process, for a
+#                                              tool that runs in an environment holding it
+#                                              (hardware-diagnostics with a GPU package)
 #   julia run.jl --list                        catalogue of tools and standalone scripts
 #   julia run.jl --help
 
@@ -70,12 +73,19 @@ Workbench dispatcher
 Usage:
   julia run.jl <tool> [args...]              run a tool or a standalone script
   julia run.jl --threads N <tool> [args...]  Julia thread count of the child (default: auto)
+  julia run.jl --project ENV <tool> [args...]   environment of the child process, for a tool
+                                             that runs in an environment holding it
+                                             (hardware-diagnostics with a GPU package)
   julia run.jl --list                        catalogue of tools and standalone scripts
   julia run.jl --help                        this message
+
+--threads and --project precede the tool name, in either order. ENV is a directory,
+relative to the working directory, or a shared environment written @name.
 
 Examples:
   julia run.jl hardware-diagnostics --quick --cpu-only
   julia run.jl --threads 8 hardware-diagnostics --gpu-backend oneapi
+  julia run.jl --project gpu-env hardware-diagnostics --gpu-backend oneapi
   julia run.jl sysinfo
 """,
     )
@@ -118,24 +128,41 @@ exit_status(process::Base.Process) =
     process.termsignal != 0 ? 128 + process.termsignal : process.exitcode
 
 """
-    dispatch(target::String, args::Vector{String}, threads::String)
+    project_argument(value::String) -> String
+
+Value of `--project` for the child process: a shared environment (`@name`) as given, a
+directory made absolute against the working directory of the caller.
+"""
+project_argument(value::String) = startswith(value, "@") ? value : abspath(value)
+
+"""
+    dispatch(target::String, args::Vector{String}, threads::String,
+             project::Union{String, Nothing} = nothing)
 
 Run a tool (`<name>/<name>.jl` with its own project) or a standalone script, forwarding
-`args`; the child's exit status becomes this process's exit status.
+`args`; the child's exit status becomes this process's exit status. With `project` the
+child is started in that environment instead (`--project=<project>`), for a tool that
+runs in an environment holding it.
 """
-function dispatch(target::String, args::Vector{String}, threads::String)
+function dispatch(
+    target::String,
+    args::Vector{String},
+    threads::String,
+    project::Union{String, Nothing} = nothing,
+)
     target = rstrip(target, '/')
     tools = Dict(find_subenvironments())
     if haskey(tools, target)
         entry = tools[target]
         isempty(entry) && error("tool '$target' has no entry script $target/$target.jl")
-        dir = joinpath(REPO_ROOT, target)
-        cmd = `$(Base.julia_cmd()) --threads=$threads --project=$dir $entry $args`
+        environment = something(project, joinpath(REPO_ROOT, target))
+        cmd = `$(Base.julia_cmd()) --threads=$threads --project=$environment $entry $args`
         exit(exit_status(run(ignorestatus(cmd))))
     end
     script = joinpath(STANDALONE_DIR, endswith(target, ".jl") ? target : "$target.jl")
     if isfile(script)
-        cmd = `$(Base.julia_cmd()) --threads=$threads $script $args`
+        flags = project === nothing ? String[] : ["--project=$project"]
+        cmd = `$(Base.julia_cmd()) --threads=$threads $flags $script $args`
         exit(exit_status(run(ignorestatus(cmd))))
     end
     println(stderr, "Unknown tool or script '$target'. Run `julia run.jl --list`.")
@@ -144,9 +171,25 @@ end
 
 function main(args::Vector{String} = ARGS)
     threads = get(ENV, "JULIA_NUM_THREADS", "auto")
-    if length(args) >= 2 && args[1] == "--threads"
-        threads = args[2]
-        args = args[3:end]
+    project = nothing
+    # --threads and --project precede the tool name, in either order
+    while !isempty(args)
+        if length(args) >= 2 && args[1] == "--threads"
+            threads = args[2]
+            args = args[3:end]
+        elseif args[1] == "--project"
+            if length(args) < 2 || isempty(args[2])
+                println(
+                    stderr,
+                    "--project requires an environment, a directory or @name. Run `julia run.jl --help`.",
+                )
+                exit(1)
+            end
+            project = project_argument(args[2])
+            args = args[3:end]
+        else
+            break
+        end
     end
     if isempty(args) || args[1] in ("-h", "--help", "help")
         print_help()
@@ -156,7 +199,7 @@ function main(args::Vector{String} = ARGS)
     if action in ("-l", "--list", "list")
         list_tools()
     else
-        dispatch(action, args[2:end], threads)
+        dispatch(action, args[2:end], threads, project)
     end
 end
 
