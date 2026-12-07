@@ -568,7 +568,7 @@ function stage_banner(point::BenchmarkPoint, config::BenchmarkConfig, host::Host
         return "CPU thread scaling: Float32, engine blas ($library), threads $(join(counts, ", "))$note"
     elseif point.stage === :element_types
         blas_counts = join(reference_thread_counts(host, config), ", ")
-        return "CPU element types: engines $(join(config.engines, ", ")); blas threads $blas_counts; kernels on the $(host.julia_threads)-thread Julia pool"
+        return "CPU element types: engines $(join(config.engines, ", ")); blas threads $blas_counts; kernels on $(host.kernel_threads) PoCL threads"
     end
     device = point.device
     max_threads = last(reference_thread_counts(host, config))

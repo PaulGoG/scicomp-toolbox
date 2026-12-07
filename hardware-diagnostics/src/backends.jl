@@ -14,16 +14,16 @@ const ACCELERATOR_PACKAGES = Dict{Symbol, Symbol}(
 
 """
 Versions of each backend package this tool runs on, as half-open intervals
-`[low, high)`: the last series on KernelAbstractions 0.9. They repeat the `[compat]`
-entries of `Project.toml`, which bind the tool's own environment only, so that a package
-loaded from another environment of the load path is checked as well; the test suite
-compares the two.
+`[low, high)`: the series built on KernelAbstractions 0.10. They repeat the `[compat]`
+entries of `Project.toml`, which bind the environment the tool runs in; the package is
+still found through the load path, so that one taken from another environment on it is
+checked as well. The test suite compares the two.
 """
 const ACCELERATOR_VERSIONS = Dict(
-    :cuda => (v"5", v"6.5"),
-    :amdgpu => (v"1", v"2.10"),
-    :metal => (v"1", v"1.12"),
-    :oneapi => (v"1", v"2.10"),
+    :cuda => (v"6.5", v"7"),
+    :amdgpu => (v"2.9", v"3"),
+    :metal => (v"1.12", v"2"),
+    :oneapi => (v"2.10", v"3"),
 )
 
 """
@@ -68,10 +68,10 @@ probe_accelerator(::Val) = nothing
 
 Throw an `ArgumentError` when the GPU package of the backend `name` was loaded at a
 `version` outside [`ACCELERATOR_VERSIONS`](@ref); `path` is where it was found, named
-in the message with the home directory written as `~` ([`without_home`](@ref)). A
-package loaded from an environment further down the load path is not bound by the
-`[compat]` of this one, and a later series, built on another KernelAbstractions, fails
-in the device probe without saying why. A version counts by its release, as `[compat]`
+in the message with the home directory written as `~` ([`without_home`](@ref)). The GPU
+package belongs in the environment the tool runs in, whose `[compat]` bounds it; one
+found elsewhere on the load path is not bound by it, and a series built on another
+KernelAbstractions fails in the device probe without saying why. A version counts by its release, as `[compat]`
 reads it: a pre-release belongs to the series it leads to. A package without a version
 (`nothing`) passes.
 """
@@ -87,7 +87,7 @@ function check_accelerator_version(
     package = ACCELERATOR_PACKAGES[name]
     throw(
         ArgumentError(
-            "$package $version, found at $(without_home(path)), lies outside the versions this tool runs on ($low up to, not including, $high: the last series on KernelAbstractions 0.9); install such a version in an environment of the load path",
+            "$package $version, found at $(without_home(path)), lies outside the versions this tool runs on ($low up to, not including, $high: the series on KernelAbstractions 0.10); install such a version in the environment the tool runs in",
         ),
     )
 end
@@ -148,7 +148,7 @@ function load_accelerator_packages(requested::Symbol)
         entry = Base.find_package(String(package))
         if entry === nothing
             requested === name &&
-                @warn "Requested accelerator backend '$name' but $package is not installed in the load path; install it into the default environment with `julia -e 'using Pkg; Pkg.add(\"$package\")'`."
+                @warn "Requested accelerator backend '$name' but $package is not found on the load path; add it to the environment the tool runs in, one that holds the tool and $package together (README, Accelerator backends)."
             continue
         end
         # a package the session holds already is not loaded again, whatever lies ahead

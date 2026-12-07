@@ -547,7 +547,21 @@ end
         @test host.julia_threads == Threads.nthreads()
         @test host.total_memory_bytes > 0
         @test host.kernel_abstractions_version == string(pkgversion(KernelAbstractions))
+        # the CPU backend of KernelAbstractions runs kernels on as many threads as Julia
+        # has, unless JULIA_KA_CPU_THREADS names another number
+        withenv("JULIA_KA_CPU_THREADS" => nothing) do
+            @test HD.kernel_thread_count() == Threads.nthreads()
+            @test host_info().kernel_threads == Threads.nthreads()
+        end
+        @test withenv(HD.kernel_thread_count, "JULIA_KA_CPU_THREADS" => "3") == 3
+        @test withenv(HD.kernel_thread_count, "JULIA_KA_CPU_THREADS" => " 5 ") == 5
+        @test withenv(() -> host_info().kernel_threads, "JULIA_KA_CPU_THREADS" => "3") == 3
+        for value in ("0", "-2", "many", "", "1.5")
+            @test withenv(HD.kernel_thread_count, "JULIA_KA_CPU_THREADS" => value) ==
+                  Threads.nthreads()
+        end
         report = sprint(HD.print_host_report, host)
+        @test occursin("Kernel threads (CPU)", report)
         @test occursin("Physical cores", report)
         @test occursin("BLAS", report)
         @test !occursin("Hostname", report)
@@ -591,35 +605,47 @@ end
             ]
             @test all(v -> admitted(name, v) == (v in spec), vcat(versions, early))
         end
-        @test !admitted(:cuda, v"6.5.0-rc.1") && !admitted(:oneapi, v"2.10.0-DEV")
-        @test admitted(:cuda, v"5.0.0-rc.1")
-        # a GPU package from an environment down the load path is refused outside them:
-        # oneAPI 2.10 is built on KernelAbstractions 0.10
-        @test HD.check_accelerator_version(:oneapi, v"2.9.3", "/depot/oneAPI") === nothing
-        @test HD.check_accelerator_version(:oneapi, v"1.0.0", "/depot/oneAPI") === nothing
+        @test !admitted(:cuda, v"7.0.0-rc.1") && !admitted(:oneapi, v"3.0.0-DEV")
+        @test admitted(:cuda, v"6.5.0-rc.1")
+        # the series built on KernelAbstractions 0.10 begin at CUDA 6.5, AMDGPU 2.9,
+        # Metal 1.12 and oneAPI 2.10 (General registry, 2026-12-07); the last releases
+        # before them are refused
+        for (name, first_on, last_before) in (
+            (:cuda, v"6.5.0", v"6.4.2"),
+            (:amdgpu, v"2.9.0", v"2.8.9"),
+            (:metal, v"1.12.0", v"1.11.9"),
+            (:oneapi, v"2.10.0", v"2.9.3"),
+        )
+            @test admitted(name, first_on)
+            @test !admitted(name, last_before)
+        end
+        # a GPU package found anywhere on the load path is refused outside them
+        @test HD.check_accelerator_version(:oneapi, v"2.11.0", "/depot/oneAPI") === nothing
         @test HD.check_accelerator_version(:cuda, nothing, "/depot/CUDA") === nothing
-        @test_throws "oneAPI 2.10.0, found at /depot/oneAPI, lies outside the versions" HD.check_accelerator_version(
+        @test_throws "oneAPI 2.9.3, found at /depot/oneAPI, lies outside the versions" HD.check_accelerator_version(
             :oneapi,
-            v"2.10.0",
+            v"2.9.3",
             "/depot/oneAPI",
         )
-        @test_throws ArgumentError HD.check_accelerator_version(:oneapi, v"0.9.9", "/depot")
-        # the message names the place with the home directory written as ~
-        @test_throws "oneAPI 2.10.0, found at $(joinpath("~", "depot", "oneAPI")), lies" HD.check_accelerator_version(
+        @test_throws "KernelAbstractions 0.10" HD.check_accelerator_version(
             :oneapi,
-            v"2.10.0",
+            v"2.9.3",
+            "/depot/oneAPI",
+        )
+        @test_throws ArgumentError HD.check_accelerator_version(:oneapi, v"3.0.0", "/depot")
+        # the message names the place with the home directory written as ~
+        @test_throws "oneAPI 2.9.3, found at $(joinpath("~", "depot", "oneAPI")), lies" HD.check_accelerator_version(
+            :oneapi,
+            v"2.9.3",
             joinpath(homedir(), "depot", "oneAPI"),
         )
-        @test_throws ArgumentError HD.check_accelerator_version(:cuda, v"6.5.0", "/depot")
-        @test_throws ArgumentError HD.check_accelerator_version(:metal, v"1.12.0", "/depot")
-        @test_throws ArgumentError HD.check_accelerator_version(
-            :amdgpu,
-            v"2.10.0",
-            "/depot",
-        )
+        @test_throws ArgumentError HD.check_accelerator_version(:cuda, v"7.0.0", "/depot")
+        @test_throws ArgumentError HD.check_accelerator_version(:metal, v"2.0.0", "/depot")
+        @test_throws ArgumentError HD.check_accelerator_version(:amdgpu, v"3.0.0", "/depot")
         if Base.find_package("CUDA") === nothing && !Sys.isapple()
-            @test (@test_logs (:warn, r"not installed") load_accelerator_packages(:cuda)) ==
-                  Symbol[]
+            @test (@test_logs (:warn, r"not found on the load path") load_accelerator_packages(
+                :cuda,
+            )) == Symbol[]
         end
         # the version of a package is read from its project file before it is loaded
         mktempdir() do depot

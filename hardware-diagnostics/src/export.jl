@@ -147,9 +147,9 @@ end
 
 Name and version of every package and package extension loaded in the session whose
 `pkgversion` is known, whatever environment of the load path it came from; an extension
-carries the version of its package. A GPU package loaded from the default environment,
-GPUArrays and GPUCompiler are named here although the manifest copy of the tool's own
-environment does not list them.
+carries the version of its package. A package found in an environment other than the
+active one, such as a GPU package taken from elsewhere on the load path together with
+GPUArrays and GPUCompiler, is named here although the manifest copy does not list it.
 """
 function loaded_package_versions()
     loaded = NTuple{3, String}[]
@@ -263,7 +263,9 @@ end
         timestamp = now(),
     ) -> filepath
 
-Write the provenance sidecar: host fingerprint, the `versioninfo()` report of Julia
+Write the provenance sidecar: host fingerprint, including the KernelAbstractions version
+and the number of threads its CPU backend runs kernels on (`kernel_threads`), the
+`versioninfo()` report of Julia
 (without its list of environment variables when `config.record_hostname` is `false`, as
 the report of a GPU package then is),
 package version, run configuration, accelerator inventory, file name and SHA-256 of the
@@ -314,6 +316,7 @@ function export_metadata_to_toml(
         "isa_features" => host.isa_features,
         "cpu_frequency_mhz" => collect(host.cpu_frequency_mhz),
         "kernel_abstractions_version" => host.kernel_abstractions_version,
+        "kernel_threads" => host.kernel_threads,
         "loaded_accelerator_packages" => String.(loaded_backends),
     )
     sampling = config.sampling

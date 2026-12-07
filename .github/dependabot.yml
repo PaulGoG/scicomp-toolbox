@@ -34,8 +34,9 @@ updates:
         exclude-patterns: ["JuliaFormatter"]
         update-types: ["minor", "patch"]
     ignore:
-      # KernelAbstractions 0.10 moves the CPU backend to PoCL and needs a migration; the
-      # GPU packages are held to the series that accept KernelAbstractions 0.9.
+      # KernelAbstractions and the GPU packages move together, and a new series of
+      # either wants a run on the hardware, which CI has none of: their bounds are raised
+      # by hand.
       - dependency-name: "KernelAbstractions"
       - dependency-name: "CUDA"
       - dependency-name: "AMDGPU"

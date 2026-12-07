@@ -5,7 +5,10 @@
     HostInfo
 
 Platform fingerprint of the host. `hostname` is empty when recording it was disabled.
-`topology_source` names where the physical core count came from.
+`topology_source` names where the physical core count came from. `kernel_threads` is the
+number of threads the CPU backend of KernelAbstractions runs kernels on
+([`kernel_thread_count`](@ref)): on the CPU the kernels are compiled for PoCL and run on
+its threads, as many as Julia's unless `JULIA_KA_CPU_THREADS` says otherwise.
 """
 struct HostInfo
     hostname::String
@@ -28,6 +31,21 @@ struct HostInfo
     isa_features::Vector{String}
     cpu_frequency_mhz::Tuple{Int, Int}
     kernel_abstractions_version::String
+    kernel_threads::Int
+end
+
+"""
+    kernel_thread_count() -> Int
+
+Number of threads the CPU backend of KernelAbstractions runs kernels on: the value of
+`JULIA_KA_CPU_THREADS` when it parses as an integer >= 1, surrounding spaces ignored,
+otherwise `Threads.nthreads()`.
+"""
+function kernel_thread_count()
+    value = get(ENV, "JULIA_KA_CPU_THREADS", nothing)
+    value === nothing && return Threads.nthreads()
+    threads = tryparse(Int, strip(value))
+    return (threads !== nothing && threads >= 1) ? threads : Threads.nthreads()
 end
 
 """
@@ -90,7 +108,8 @@ end
 """
     host_info(; record_hostname::Bool = true) -> HostInfo
 
-Collect the platform fingerprint of the current process.
+Collect the platform fingerprint of the current process, including the thread count of
+the KernelAbstractions CPU backend ([`kernel_thread_count`](@ref)).
 """
 function host_info(; record_hostname::Bool = true)
     cpu = Sys.cpu_info()
@@ -118,6 +137,7 @@ function host_info(; record_hostname::Bool = true)
         cpu_isa_features(),
         isempty(speeds) ? (0, 0) : (minimum(speeds), maximum(speeds)),
         string(pkgversion(KernelAbstractions)),
+        kernel_thread_count(),
     )
 end
 
@@ -219,5 +239,6 @@ function print_host_report(io::IO, host::HostInfo)
         " threads",
     )
     println(io, "  KernelAbstractions    : v", host.kernel_abstractions_version)
+    println(io, "  Kernel threads (CPU)  : ", host.kernel_threads)
     return nothing
 end
