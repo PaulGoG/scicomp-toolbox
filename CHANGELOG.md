@@ -4,6 +4,22 @@ Notable changes to the workbench. The repository itself carries no version; the
 `HardwareDiagnostics` package follows semantic versioning and its version is given where
 a change belongs to it.
 
+## 2026-12-07
+
+### Fixed
+
+- `Convergence` 0.2.3: the extrapolated relative error e_ext of the three-grid procedure
+  was formed from the difference φ_ext − φ₁, which loses the digits of an e_ext near the
+  rounding of φ₁ and gave 0 below it; it is now taken from the quotient
+  ε21 / (r21^p − 1), as φ_ext is. Step sizes given in another type than `Float64` that
+  are distinct only beyond its precision, or leave its range, are refused where they
+  gave an order of ±Inf or the message that no positive order exists.
+- `FigureStandard`: `size_to_panels!` sets the height of the canvas alone. It handed the
+  canvas to `resize_to_layout!` and set the width back; on a canvas too small for what it
+  holds, the layout of Makie did not always come to rest after that change of width and
+  the call ended in a stack overflow. A canvas whose panels are left a few tens of units
+  can still fail in Makie when it is resized, which the README now says.
+
 ## 2026-12-06
 
 ### Added
@@ -22,7 +38,9 @@ a change belongs to it.
   added. Room is not bought with the panels: no widening takes an axis below half the
   width or height it has without padding (`least_panel`); a title that only panels
   pressed to nothing would bring inside the canvas is set aside and left to the check,
-  and the strings beside it are still given their room. `layout_findings` measures a
+  and the strings beside it are still given their room. A figure whose canvas leaves an
+  axis less than 10 units wide or high is refused: it needs a larger canvas, not
+  padding. `layout_findings` measures a
   figure as drawn and returns what is wrong with it: text beyond the canvas, an
   annotation cut by the frame of its axis, markers cut by the frame, text on text, and
   an annotation or a legend on a line or on markers. Strings are measured by the
