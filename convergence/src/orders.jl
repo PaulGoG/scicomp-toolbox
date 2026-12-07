@@ -473,6 +473,51 @@ function grid_convergence(
 end
 
 """
+    asymptotic_ratio(grid::GridConvergence, formal_order::Real) -> Float64
+
+Ratio GCI₃₂ / (r₂₁^p_f GCI₂₁) of the three-grid result `grid` with both indices evaluated
+at the formal order p_f = `formal_order` of the scheme instead of the observed order. The
+safety factor cancels, and the ratio is
+
+    |φ₁/φ₂| |ε₃₂/ε₂₁| (r₂₁^p_f - 1) / (r₂₁^p_f (r₃₂^p_f - 1)),
+
+which for a monotone series at a constant refinement ratio r is |φ₁/φ₂| r^(p - p_f), with
+p the observed order. It tends to 1 in the asymptotic range of a scheme of order p_f; a
+value away from 1 says that the three grids are not in it, or that the scheme does not
+have that order. With the observed order in place of p_f it is the field
+`asymptotic_ratio` of the result, |φ₁/φ₂| identically for a monotone series, which is why
+that field is no test. For an oscillatory series the indices assume a monotone error, so
+the reservation of [`grid_convergence`](@ref) holds here as well.
+
+Reference: P. J. Roache, J. Fluids Eng. 116(3), 405–413 (1994), doi:10.1115/1.2910291.
+
+Throws `ArgumentError` for a formal order that is a `Bool`, not finite or not positive,
+and when r₂₁^p_f or r₃₂^p_f overflows.
+
+# Example
+```julia
+grid = grid_convergence([0.01, 0.02, 0.04], [1.0001, 1.0004, 1.0016])  # order 2
+asymptotic_ratio(grid, 2)  # 0.9997, |φ₁/φ₂|
+asymptotic_ratio(grid, 1)  # 1.9994, twice that: not the range of a first-order scheme
+```
+"""
+function asymptotic_ratio(grid::GridConvergence, formal_order::Real)
+    (!(formal_order isa Bool) && isfinite(formal_order) && formal_order > 0) || throw(
+        ArgumentError("the formal order must be positive and finite, got $formal_order"),
+    )
+    φ1, φ2, φ3 = grid.values
+    r21, r32 = grid.refinement_ratios
+    ε21 = φ2 - φ1
+    ε32 = φ3 - φ2
+    # r^p - 1 at the formal order, as in grid_convergence
+    growth21 = expm1(formal_order * log(r21))
+    growth32 = expm1(formal_order * log(r32))
+    (isfinite(growth21) && isfinite(growth32)) ||
+        throw(ArgumentError("r21^p or r32^p overflows at the formal order $formal_order"))
+    return Float64(abs(φ1 / φ2) * abs(ε32 / ε21) * growth21 / ((growth21 + 1) * growth32))
+end
+
+"""
     extrapolated_estimate(h, values, grid::GridConvergence) -> OrderEstimate
 
 Levels of a quantity of interest without an exact value, measured against the

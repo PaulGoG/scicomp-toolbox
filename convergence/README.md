@@ -37,6 +37,7 @@ julia run.jl convergence errors.csv                                 # every seri
 julia run.jl convergence errors.csv --skip 1 --reference-orders 1,2 # drop the coarsest level
 julia run.jl convergence errors.csv --confidence 0.99 --format png --out-dir results
 julia run.jl convergence drag.csv --quantity --ylabel "Error in C_D"
+julia run.jl convergence drag.csv --quantity --formal-order 2       # GCI ratio at order 2
 julia convergence/convergence.jl errors.csv --no-csv                # without the dispatcher
 ```
 
@@ -146,9 +147,18 @@ scheme, or an order observed on other grids, in place of the order observed on t
 three, the ratio is the check of the asymptotic range that Roache describes: for a
 monotone series it then equals |φ₁/φ₂| · |ε32/ε21| (r21^p_f − 1) / (r21^p_f (r32^p_f − 1)),
 which is |φ₁/φ₂| r^(p − p_f) at a constant ratio r, and so differs from |φ₁/φ₂| exactly
-when the observed order differs from the formal one. The tool evaluates the ratio with
-the observed order only; the comparison of the observed with the formal order carries
-the same information.
+when the observed order differs from the formal one.
+
+`--formal-order P` (with `--quantity` only), or the key `formal_order` of `[fit]`, which
+the option overrides, gives that formal order p_f. The ratio GCI32 / (r21^p_f GCI21) is
+then evaluated with both indices at p_f, where the safety factor cancels:
+|φ₁/φ₂| · |ε32/ε21| (r21^p_f − 1) / (r21^p_f (r32^p_f − 1)). At a constant ratio r of a
+monotone series it is |φ₁/φ₂| r^(p − p_f), and it is 1 in the asymptotic range of a
+scheme of order p_f. The report prints it below the ratio at the observed order, and the
+three-grid CSV holds p_f and the ratio in the columns `formal_order` and `formal_ratio`,
+both `NaN` without a formal order. From Julia, `asymptotic_ratio(grid, formal_order)`
+returns it for a `grid_convergence` result. It carries the same information as the
+comparison of the observed with the formal order, in the form of Roache's check.
 
 **Richardson extrapolation.** Two solutions of a scheme of order p on grids with
 refinement ratio r = h_coarse / h_fine combine into (r^p f_fine − f_coarse) / (r^p − 1),
@@ -224,6 +234,7 @@ wrong type or out of bounds stops the tool with a message naming the key.
 confidence_level = 0.95  # float in (0, 1); level of the t-interval of the fitted order
 skip_coarsest = 0  # integer >= 0; coarsest levels left out of the least-squares fit
 safety_factor = 1.25  # float >= 1; safety factor of the grid convergence index
+# formal_order = 2.0  # float > 0; formal order of the scheme, for the asymptotic ratio of --quantity; absent: not reported
 
 [figures]
 format = "pdf"  # one of: "pdf" | "png" | "svg"
@@ -245,11 +256,14 @@ every series; `order` is the pairwise order and is empty for the coarsest level.
 the three-grid procedure, whose results go to the second file, one row per series,
 oscillatory ones included, with the columns `series, h1, h2, h3, value1, value2, value3,
 r21, r32, order, extrapolated, relative_error, extrapolated_relative_error, gci_fine,
-gci_medium, asymptotic_ratio, oscillatory, safety_factor`: fine, medium and coarse grid
-in that order, relative errors and indices as fractions. `asymptotic_ratio` is the ratio
-GCI32 / (r21^p GCI21) of the report, printed there under that formula; for a monotone
-series it equals |value1 / value2| by construction and is no test of the asymptotic range
-(see Method). `safety_factor` is the factor F_s of the two indices used for the run.
+gci_medium, asymptotic_ratio, oscillatory, safety_factor, formal_order, formal_ratio`:
+fine, medium and coarse grid in that order, relative errors and indices as fractions.
+`asymptotic_ratio` is the ratio GCI32 / (r21^p GCI21) of the report, printed there under
+that formula; for a monotone series it equals |value1 / value2| by construction and is
+no test of the asymptotic range (see Method). `safety_factor` is the factor F_s of the
+two indices used for the run. `formal_order` is the formal order p_f of `--formal-order`
+or `[fit].formal_order` and `formal_ratio` the same ratio with both indices at p_f, both
+`NaN` without a formal order.
 
 ## Tests
 

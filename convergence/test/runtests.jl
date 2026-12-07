@@ -481,6 +481,39 @@ end
         @test gci(e32, 2, 1) / (2^1 * gci(e21, 2, 1)) ≈
               abs(q_mixed[1] / q_mixed[2]) * 2^(mixed.order - 1) rtol = 1e-9
         @test gci(e32, 2, 1) / (2^1 * gci(e21, 2, 1)) ≈ 3.993019545 rtol = 1e-9
+        # the same ratio from the result: both indices at the formal order
+        @test asymptotic_ratio(mixed, 1) ≈ 3.993019545 rtol = 1e-9
+        # at the observed order it is the field of the result, for a monotone and for an
+        # oscillatory series
+        for result in (mixed, celik, slow, swinging)
+            @test asymptotic_ratio(result, result.order) ≈ result.asymptotic_ratio rtol =
+                1e-12
+        end
+        # φ = 1 + h² at a constant ratio of 2: |φ₁/φ₂| r^(p − p_f)
+        square = grid_convergence([0.01, 0.02, 0.04], [1.0001, 1.0004, 1.0016])
+        for formal in (0.5, 1, 2, 3, 4.5)
+            @test asymptotic_ratio(square, formal) ≈ 1.0001 / 1.0004 * 2.0^(2 - formal) rtol =
+                1e-9
+        end
+        # unequal ratios, from the definition of the two indices in 512 bits (Celik's
+        # reattachment length, second order assumed)
+        from_indices(result, formal) = setprecision(BigFloat, 512) do
+            φ1, φ2, φ3 = big.(result.values)
+            r21, r32 = big.(result.refinement_ratios)
+            index(fine, coarse, r) =
+                big"1.25" * abs((fine - coarse) / fine) / (r^formal - 1)
+            return Float64(index(φ2, φ3, r32) / (r21^formal * index(φ1, φ2, r21)))
+        end
+        for (result, formal) in ((celik, 2), (celik, 1.53), (slow, 1), (swinging, 2))
+            @test asymptotic_ratio(result, formal) ≈ from_indices(result, formal) rtol =
+                1e-12
+        end
+        @test asymptotic_ratio(square, 2.0f0) isa Float64
+        for formal in (0, -1, NaN, Inf, true)
+            @test_throws ArgumentError asymptotic_ratio(square, formal)
+        end
+        # 2^p beyond the range of a Float64
+        @test_throws ArgumentError asymptotic_ratio(square, 2000)
         # e_ext near the rounding of φ1: a high order on a wide ratio puts φ_ext within
         # 4 × 10⁻¹⁹ of φ1, and the difference of the two is 0 in Float64. The reference
         # is the published formula in 512 bits, at the order returned
@@ -602,6 +635,15 @@ end
         @test_throws "confidence_level" bad(Dict("fit" => Dict("confidence_level" => true)))
         @test_throws "skip_coarsest" bad(Dict("fit" => Dict("skip_coarsest" => -1)))
         @test_throws "safety_factor" bad(Dict("fit" => Dict("safety_factor" => 0.5)))
+        # the formal order of the scheme: none unless given, a real number > 0 when given
+        @test defaults.formal_order === nothing
+        @test validate_settings(Dict("fit" => Dict("formal_order" => 2))).formal_order ===
+              2.0
+        for value in (0, -1.0, Inf, NaN, true, "2")
+            @test_throws "[fit].formal_order" bad(
+                Dict("fit" => Dict("formal_order" => value)),
+            )
+        end
         @test_throws "format" bad(Dict("figures" => Dict("format" => "jpg")))
         @test_throws "width_mm" bad(Dict("figures" => Dict("width_mm" => 10)))
         @test_throws "px_per_unit" bad(Dict("figures" => Dict("px_per_unit" => 0)))
@@ -804,11 +846,88 @@ end
             @test header ==
                   "series,h1,h2,h3,value1,value2,value3,r21,r32,order,extrapolated," *
                   "relative_error,extrapolated_relative_error,gci_fine,gci_medium," *
-                  "asymptotic_ratio,oscillatory,safety_factor"
+                  "asymptotic_ratio,oscillatory,safety_factor,formal_order,formal_ratio"
             cells = split(row, ',')
-            @test length(cells) == 18 && cells[1] == "\"energy\"" && cells[17] == "false"
+            @test length(cells) == 20 && cells[1] == "\"energy\"" && cells[17] == "false"
             # the safety factor of the two indices, 1.25 unless configured
             @test parse(Float64, cells[18]) == 1.25
+            # no formal order given: none in the file, and no line of the report
+            @test cells[19] == "NaN" && cells[20] == "NaN"
+            @test !occursin("formal order", text)
+            # with the formal order of the scheme, the ratio of the indices at that order:
+            # the series is 1.5 + C h^1.7 at a ratio of 2, so |φ₁/φ₂| 2^(1.7 − p_f)
+            expected(formal) =
+                synthetic_quantity(0.025) / synthetic_quantity(0.05) * 2.0^(1.7 - formal)
+            io = IOBuffer()
+            formal = main(
+                [
+                    quantity,
+                    "--quantity",
+                    "--formal-order",
+                    "2",
+                    "--out-dir",
+                    dir,
+                    "--no-figure",
+                ];
+                io,
+            )
+            cells = split(readlines(formal.grid_csv)[2], ',')
+            @test parse(Float64, cells[19]) == 2.0
+            @test parse(Float64, cells[20]) ≈ expected(2) rtol = 1e-8
+            lines = split(String(take!(io)), '\n')
+            at = findfirst(startswith("  GCI32 / (r21^p GCI21)"), lines)
+            @test startswith(lines[at + 1], "  at the formal order p_f = 2")
+            # the two values stand in one column
+            column(line) = findlast(' ', line) + 1
+            @test column(lines[at + 1]) == column(lines[at])
+            @test parse(Float64, lines[at + 1][column(lines[at + 1]):end]) ≈ expected(2) rtol =
+                1e-3
+            @test any(occursin("1 in the asymptotic range"), lines)
+            # from the configuration file, and the command line before it
+            ordered = joinpath(dir, "formal.toml")
+            write(ordered, "[fit]\nformal_order = 1.0\n")
+            for (arguments, order) in ((String[], 1.0), (["--formal-order", "3"], 3.0))
+                configured = main(
+                    [
+                        quantity,
+                        "--quantity",
+                        arguments...,
+                        "--config",
+                        ordered,
+                        "--out-dir",
+                        dir,
+                        "--no-figure",
+                    ];
+                    io = IOBuffer(),
+                )
+                cells = split(readlines(configured.grid_csv)[2], ',')
+                @test parse(Float64, cells[19]) == order
+                @test parse(Float64, cells[20]) ≈ expected(order) rtol = 1e-8
+            end
+            # refused: not a number > 0, and without --quantity, before anything is read
+            for value in ("0", "-2", "two", "Inf", "NaN")
+                @test_throws "--formal-order must be" main(
+                    [
+                        quantity,
+                        "--quantity",
+                        "--formal-order",
+                        value,
+                        "--no-csv",
+                        "--no-figure",
+                    ];
+                    io = IOBuffer(),
+                )
+            end
+            @test_throws "--formal-order applies to --quantity only" main(
+                [
+                    joinpath(dir, "absent.csv"),
+                    "--formal-order",
+                    "2",
+                    "--no-csv",
+                    "--no-figure",
+                ];
+                io = IOBuffer(),
+            )
             # the report says what the ratio of the indices is
             @test occursin("GCI32 / (r21^p GCI21)", text)
             @test occursin("equals |q1/q2| by construction", text)
@@ -843,7 +962,7 @@ end
                   waved.figure === nothing
             _, row = readlines(waved.grid_csv)
             @test startswith(row, "\"q\",0.1,0.2,0.4,1.0,0.9,1.3,2.0,2.0,")
-            @test endswith(row, ",true,1.25")
+            @test endswith(row, ",true,1.25,NaN,NaN")
             # by hand, with r = 2 and the differences −0.1 and 0.4: p = ln 4 / ln 2 = 2,
             # q_ext = (4 × 1.0 − 0.9) / 3 = 31/30, e_a = 0.1, e_ext = (1/30) / (31/30) =
             # 1/31, GCI fine = 1.25 × 0.1 / 3 = 1/24, GCI medium = 1.25 × (0.4 / 0.9) / 3 =
@@ -903,7 +1022,7 @@ end
                 "convergence_dangling_$stamp#1.csv",
                 "convergence_dangling_$stamp#1_three-grid.csv",
             )
-            # the safety factor of a configured run is the last column, and the index of
+            # the safety factor of a configured run is the eighteenth column, and the index of
             # the fine grid gives it back: GCI21 (r21^p − 1) / e_a = F_s
             configured = joinpath(dir, "safety.toml")
             shipped_text = read(joinpath(TOOL_DIR, "config.toml"), String)

@@ -74,28 +74,40 @@ function write_csv(path::AbstractString, estimates::Vector{Pair{String, OrderEst
 end
 
 """
-    write_grid_csv(path, grids; safety_factor::Real) -> path
+    write_grid_csv(path, grids; safety_factor::Real,
+                   formal_order::Union{Real, Nothing} = nothing) -> path
 
 The results of the three-grid procedure of every series as a CSV file with the columns
 `series,h1,h2,h3,value1,value2,value3,r21,r32,order,extrapolated,relative_error,
 extrapolated_relative_error,gci_fine,gci_medium,asymptotic_ratio,oscillatory,
-safety_factor`, one row per series; fine, medium and coarse grid in that order, the
-relative errors and indices as fractions. `asymptotic_ratio` is GCI₃₂ / (r₂₁ᵖ GCI₂₁),
-equal to |φ₁/φ₂| for a monotone series ([`GridConvergence`](@ref)); `safety_factor` is
-the factor F_s of the two indices, the value passed to [`grid_convergence`](@ref) for
-the run, and throws an `ArgumentError` before anything is written when it is a `Bool`,
-not finite or below 1.
+safety_factor,formal_order,formal_ratio`, one row per series; fine, medium and coarse
+grid in that order, the relative errors and indices as fractions. `asymptotic_ratio` is
+GCI₃₂ / (r₂₁ᵖ GCI₂₁), equal to |φ₁/φ₂| for a monotone series
+([`GridConvergence`](@ref)); `safety_factor` is the factor F_s of the two indices, the
+value passed to [`grid_convergence`](@ref) for the run. `formal_order` is the formal
+order p_f of the scheme and `formal_ratio` the same ratio with both indices at p_f,
+[`asymptotic_ratio`](@ref)`(grid, formal_order)`; both are `NaN` without a formal order.
+
+Throws an `ArgumentError` before anything is written when `safety_factor` is a `Bool`,
+not finite or below 1, and under the conditions of [`asymptotic_ratio`](@ref).
 """
 function write_grid_csv(
     path::AbstractString,
     grids::Vector{Pair{String, GridConvergence}};
     safety_factor::Real,
+    formal_order::Union{Real, Nothing} = nothing,
 )
     (safety_factor isa Bool || !isfinite(safety_factor) || safety_factor < 1) && throw(
         ArgumentError(
             "safety_factor must be a finite number of at least 1, got $(safety_factor)",
         ),
     )
+    # computed before the file is opened, so that an invalid order writes nothing
+    formal_ratios = Float64[
+        formal_order === nothing ? NaN : asymptotic_ratio(grid, formal_order) for
+        (_, grid) in grids
+    ]
+    formal_column = string(formal_order === nothing ? NaN : Float64(formal_order))
     header = join(
         (
             "series",
@@ -116,12 +128,14 @@ function write_grid_csv(
             "asymptotic_ratio",
             "oscillatory",
             "safety_factor",
+            "formal_order",
+            "formal_ratio",
         ),
         ",",
     )
     open(path, "w") do out
         println(out, header)
-        for (name, grid) in grids
+        for ((name, grid), formal_ratio) in zip(grids, formal_ratios)
             println(
                 out,
                 join(
@@ -144,6 +158,8 @@ function write_grid_csv(
                         string(grid.asymptotic_ratio),
                         string(grid.oscillatory),
                         string(safety_factor),
+                        formal_column,
+                        string(formal_ratio),
                     ),
                     ",",
                 ),
@@ -203,6 +219,10 @@ function usage(io::IO = stdout)
                                   each level is its distance from the extrapolated value;
                                   the results of the procedure go to a second CSV file;
                                   no fit is made, so --skip and --confidence are refused
+          --formal-order P        formal order of the scheme, real > 0, with --quantity: the
+                                  report and the three-grid CSV give the ratio
+                                  GCI32 / (r21^p GCI21) at that order, which is 1 in the
+                                  asymptotic range (default: [fit].formal_order, none)
           --reference-orders L    comma-separated slopes > 0 of the reference lines
                                   (default: [figures].reference_orders)
           --xlabel TEXT           x-axis label (default: [figures].xlabel)
@@ -272,6 +292,7 @@ function main(args::Vector{String} = ARGS; io::IO = stdout)
     skip = nothing
     confidence = nothing
     quantity = false
+    formal_order = nothing
     reference_orders = nothing
     xlabel = nothing
     ylabel = nothing
@@ -299,6 +320,14 @@ function main(args::Vector{String} = ARGS; io::IO = stdout)
             i += 1
         elseif argument == "--quantity"
             quantity = true
+        elseif argument == "--formal-order"
+            text = option_value(args, i, argument)
+            formal_order = tryparse(Float64, text)
+            valid = formal_order !== nothing && isfinite(formal_order) && formal_order > 0
+            valid || throw(
+                ArgumentError("--formal-order must be a real number > 0, got '$text'"),
+            )
+            i += 1
         elseif argument == "--reference-orders"
             reference_orders = parse_orders(option_value(args, i, argument))
             i += 1
@@ -343,6 +372,8 @@ function main(args::Vector{String} = ARGS; io::IO = stdout)
             "--skip and --confidence apply to the fit of an error series; --quantity makes none",
         ),
     )
+    (formal_order !== nothing && !quantity) &&
+        throw(ArgumentError("--formal-order applies to --quantity only"))
 
     configured = load_settings(config_path)
     settings = StudySettings(
@@ -358,6 +389,7 @@ function main(args::Vector{String} = ARGS; io::IO = stdout)
         something(ylabel, configured.ylabel),
         configured.figure_directory,
         configured.csv_directory,
+        formal_order === nothing ? configured.formal_order : formal_order,
     )
     h, series = read_series(file)
 
@@ -383,7 +415,7 @@ function main(args::Vector{String} = ARGS; io::IO = stdout)
                 throw(ArgumentError("column '$name': $(err.msg)"))
             end
             push!(grids, name => grid)
-            convergence_table(io, grid; label = name)
+            convergence_table(io, grid; label = name, formal_order = settings.formal_order)
             if grid.oscillatory
                 println(
                     io,
@@ -424,8 +456,12 @@ function main(args::Vector{String} = ARGS; io::IO = stdout)
         println(io, "CSV written to ", csv_path)
     end
     if write_table && !isempty(grids)
-        grid_csv =
-            write_grid_csv(grid_target, grids; safety_factor = settings.safety_factor)
+        grid_csv = write_grid_csv(
+            grid_target,
+            grids;
+            safety_factor = settings.safety_factor,
+            formal_order = settings.formal_order,
+        )
         csv_path === nothing && println(io)
         println(io, "Three-grid results written to ", grid_csv)
     end

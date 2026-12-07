@@ -39,8 +39,9 @@ using Statistics: mean, quantile
 using TOML: TOML
 
 export ConvergenceLevel, OrderEstimate, GridConvergence
-export error_norm, pairwise_orders, fit_order, richardson_extrapolate, grid_convergence
-export extrapolated_estimate, convergence_study, convergence_table, convergence_figure
+export error_norm, pairwise_orders, fit_order, richardson_extrapolate
+export grid_convergence, asymptotic_ratio, extrapolated_estimate, convergence_study
+export convergence_table, convergence_figure
 
 include("norms.jl")
 include("orders.jl")

@@ -43,7 +43,8 @@ end
 
 """
     convergence_table(io::IO, estimate::OrderEstimate; label::AbstractString = "error")
-    convergence_table(io::IO, grid::GridConvergence; label::AbstractString = "quantity")
+    convergence_table(io::IO, grid::GridConvergence; label::AbstractString = "quantity",
+                      formal_order::Union{Real, Nothing} = nothing)
 
 Print a convergence study to `io`.
 
@@ -62,9 +63,12 @@ follows that this ratio equals |φ₁/φ₂| by construction, since three levels
 order, the constant and the limit and leave no test of the asymptotic range; an
 oscillatory series gets instead a final note that the extrapolated value and the indices
 assume a monotone error and that the ratio is no test of the asymptotic range there
-either.
+either. With a `formal_order` p_f the line of the ratio is followed by the same ratio with
+both indices at p_f, [`asymptotic_ratio`](@ref)`(grid, formal_order)`, and the notes by
+one that this ratio is 1 in the asymptotic range of a scheme of that order.
 
-Returns `nothing`.
+Returns `nothing`. Throws `ArgumentError` under the conditions of
+[`asymptotic_ratio`](@ref).
 """
 function convergence_table(io::IO, estimate::OrderEstimate; label::AbstractString = "error")
     levels = estimate.levels
@@ -124,6 +128,7 @@ function convergence_table(
     io::IO,
     grid::GridConvergence;
     label::AbstractString = "quantity",
+    formal_order::Union{Real, Nothing} = nothing,
 )
     h1, h2, h3 = grid.h
     φ1, φ2, φ3 = grid.values
@@ -145,6 +150,12 @@ function convergence_table(
     println(io, "  GCI fine                         $(g3(100 * grid.gci_fine)) %")
     println(io, "  GCI medium                       $(g3(100 * grid.gci_medium)) %")
     println(io, "  GCI32 / (r21^p GCI21)            $(g4(grid.asymptotic_ratio))")
+    if formal_order !== nothing
+        # the value in the column of the lines above, 35 characters in
+        heading = "  at the formal order p_f = $(g3(formal_order))"
+        length(heading) < 35 || (heading = "  same at formal order $(g3(formal_order))")
+        println(io, rpad(heading, 35), g4(asymptotic_ratio(grid, formal_order)))
+    end
     grid.oscillatory || println(
         io,
         "  (equals |q1/q2| by construction: three levels fix the order, the constant and the\n",
@@ -154,6 +165,10 @@ function convergence_table(
         io,
         "  oscillatory convergence: the extrapolated value and the indices assume a monotone error;\n",
         "   the ratio above is no test of the asymptotic range either",
+    )
+    formal_order === nothing || println(
+        io,
+        "  (at the formal order the ratio is 1 in the asymptotic range of a scheme of that order)",
     )
     return nothing
 end

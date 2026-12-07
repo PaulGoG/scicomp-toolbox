@@ -6,10 +6,11 @@ const FORMATS = ("pdf", "png", "svg")
 """
     StudySettings
 
-Validated configuration: confidence level, number of coarsest levels left out of the fit
-and safety factor of the grid convergence index (`[fit]`); figure format, width [mm],
-raster resolution [px/pt], font size [pt], reference orders, axis labels and output
-directory (`[figures]`); directory of the CSV export (`[output]`).
+Validated configuration: confidence level, number of coarsest levels left out of the fit,
+safety factor of the grid convergence index and formal order of the scheme, `nothing`
+when not given (`[fit]`); figure format, width [mm], raster resolution [px/pt], font size
+[pt], reference orders, axis labels and output directory (`[figures]`); directory of the
+CSV export (`[output]`).
 """
 struct StudySettings
     confidence_level::Float64
@@ -24,6 +25,7 @@ struct StudySettings
     ylabel::String
     figure_directory::String
     csv_directory::String
+    formal_order::Union{Float64, Nothing}
 end
 
 function reject_unknown_keys(table::AbstractDict, known, context::AbstractString)
@@ -87,7 +89,7 @@ function validate_settings(raw::AbstractDict)
     output = section(raw, "output")
     reject_unknown_keys(
         fit,
-        ("confidence_level", "skip_coarsest", "safety_factor"),
+        ("confidence_level", "skip_coarsest", "safety_factor", "formal_order"),
         "[fit]",
     )
     reject_unknown_keys(
@@ -116,6 +118,10 @@ function validate_settings(raw::AbstractDict)
     safety_factor = real_value(fit, "safety_factor", 1.25, "[fit]")
     safety_factor >= 1 ||
         throw(ArgumentError("[fit].safety_factor must be >= 1, got $safety_factor"))
+    formal_order = get(fit, "formal_order", nothing)
+    formal_order === nothing ||
+        (is_number(formal_order) && isfinite(formal_order) && formal_order > 0) ||
+        throw(ArgumentError("[fit].formal_order must be a real number > 0"))
 
     format = get(figures, "format", "pdf")
     (format isa AbstractString && format in FORMATS) || throw(
@@ -156,6 +162,7 @@ function validate_settings(raw::AbstractDict)
         ylabel,
         figure_directory,
         csv_directory,
+        formal_order === nothing ? nothing : Float64(formal_order),
     )
 end
 
