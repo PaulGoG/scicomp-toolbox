@@ -19,9 +19,11 @@ Throws `ArgumentError`, before anything is changed, when no pair is given, when 
 listed twice or is not a row of the layout, when a height is not positive and finite,
 and when a row that is not listed has no height of its own.
 
-The canvas has to be wide enough for what it holds: where its panels are left a few tens
-of units, the layout of Makie can fail to come to rest when the canvas is resized, as
-with `resize!` itself, and the call ends in a `StackOverflowError`.
+Throws as well, before anything is changed, when an axis whose width the layout settles
+is left less than the padding of the standard, 10 units at the base size, once its tick
+labels are known ([`check_room`](@ref)): the canvas is too narrow for what it holds,
+which no height mends, and the layout of Makie does not always come to rest when such a
+figure is resized (MakieOrg/Makie.jl#5939).
 
 # Example
 ```julia
@@ -56,12 +58,64 @@ function size_to_panels!(fig::Figure, rows::Pair{<:Integer, <:Real}...)
             ),
         )
     end
+    check_room(fig, (1,))
     for (row, height) in rows
         rowsize!(layout, row, Fixed(Float64(height)))
     end
     canvas = (size(fig.scene)[1], layout_height(fig))
     size(fig.scene) == canvas || resize!(fig, canvas...)
     return fig
+end
+
+"""
+    sized_by_layout(block, d) -> Bool
+
+Whether the layout settles the width (`d = 1`) or the height (`d = 2`) of the frame of
+`block`: the block is given none of its own, as a number or as `Fixed`, and not every
+column or row it spans has a fixed size. A frame made thin on purpose is not one the
+canvas has left too little.
+"""
+function sized_by_layout(block, d)
+    own = d == 1 ? block.width[] : block.height[]
+    (own isa Real || own isa Fixed) && return false
+    content = block.layoutobservables.gridcontent[]
+    content === nothing && return false
+    layout = content.parent
+    layout isa Makie.GridLayout || return false
+    span = d == 1 ? content.span.cols : content.span.rows
+    sizes = d == 1 ? layout.colsizes : layout.rowsizes
+    offset = layout.offsets[d == 1 ? 2 : 1]
+    return !all(k -> sizes[k - offset] isa Fixed, span)
+end
+
+"""
+    check_room(fig::Figure, dimensions) -> Float64
+
+Throw `ArgumentError` when the canvas of `fig` is too small for what it holds: an axis,
+of whatever kind, whose frame is left less than the padding of the standard, 10 units at
+the base size, in one of `dimensions` (1 for the width, 2 for the height) that the
+layout settles ([`sized_by_layout`](@ref)). Such a figure has no room to give, and the
+layout of Makie does not always come to rest when its padding or its canvas is changed:
+the call ends in a stack overflow (MakieOrg/Makie.jl#5939). The limits are settled
+first, since the tick labels decide what is left to the frames; nothing else is changed.
+Returns that least length.
+"""
+function check_room(fig::Figure, dimensions)
+    Makie.update_state_before_display!(fig)
+    room = standard_sizes(; fontsize = figure_fontsize(fig)).padding
+    axes = [block for block in fig.content if block isa Makie.AbstractAxis]
+    for (k, block) in enumerate(axes)
+        panel = Float64.(block.scene.viewport[].widths)
+        any(d -> sized_by_layout(block, d) && panel[d] < room, dimensions) || continue
+        throw(
+            ArgumentError(
+                "axis $k of the figure is left $(round(panel[1]; digits = 1)) by " *
+                "$(round(panel[2]; digits = 1)) units, less than $room: the canvas is " *
+                "too small for what it holds",
+            ),
+        )
+    end
+    return room
 end
 
 """
@@ -695,10 +749,11 @@ end
 Widen the padding of `fig` until the ink of no string outside the axes (tick label, axis
 label, legend entry, label) comes closer to the edge of the canvas than `margin` canvas
 units, and return `fig`. The padding is never reduced. The default `margin` is half the
-padding of the theme, 5 units at the base size. The standard layout leaves it: the 13
-units of padding at the top hold the upper half of a tick label that stands at the upper
-end of a y-axis, the 28 on the right half of the last tick label of an x-axis. A longer
-last tick label or a turned one is given room. A canvas whose rows have fixed heights, after
+padding of the theme, 5 units at the base size. The standard layout leaves it for tick
+labels of plain numbers: the 13 units of padding at the top hold the upper half of a
+label of digits at the upper end of a y-axis, the 28 on the right half of a last tick
+label of the x-axis up to 46 units wide, four digits. A label with an exponent at the
+upper end, a wider last tick label or a turned one is given room. A canvas whose rows have fixed heights, after
 [`size_to_panels!`](@ref), grows in height by what is added above and below once the
 room it has is used; its width is kept, and it never becomes lower than it was. One that
 is lower than its rows need takes their height first.
@@ -742,9 +797,11 @@ Throws `ArgumentError` when `margin` is negative, not finite or a `Bool`, when
 `least_panel` is not a number from 0 to 1 or is a `Bool`, when the padding is to be
 widened and the layout of `fig` does not carry it as `Outside` padding, and, before
 anything is changed, when an axis of `fig`, of whatever kind, is left less than the
-padding of the standard in width or in height, 10 units at the base size: the canvas is
-too small for what it holds, the figure needs a larger one or fewer panels, and the
-layout of Makie does not come to rest when the padding of such a figure is moved.
+padding of the standard in a width or a height that the layout settles, 10 units at the
+base size ([`check_room`](@ref)): the canvas is too small for what it holds, the figure
+needs a larger one or fewer panels, and the layout of Makie does not come to rest when
+the padding of such a figure is moved. An axis given a small width or height of its own,
+or standing in a row or column of fixed size, is not refused.
 
 # Example
 ```julia
@@ -766,17 +823,7 @@ function fit_margins!(
     # a canvas too small for what it holds leaves axes a unit wide or high, or none: there
     # is no room to give, and the layout of Makie does not come to rest when the padding
     # of such a figure moves (the call would end in a stack overflow)
-    Makie.update_state_before_display!(fig)
-    room = standard_sizes(; fontsize = figure_fontsize(fig)).padding
-    for (k, panel) in enumerate(panel_sizes(fig))
-        minimum(panel) >= room || throw(
-            ArgumentError(
-                "axis $k of the figure is left $(round(panel[1]; digits = 1)) by " *
-                "$(round(panel[2]; digits = 1)) units, less than $room: the canvas is " *
-                "too small for what it holds, and no padding gives its text room",
-            ),
-        )
-    end
+    room = check_room(fig, (1, 2))
     least_height = size(fig.scene)[2]
     # a canvas lower than its fixed rows need takes their height first: what is cut off
     # there is no matter of padding

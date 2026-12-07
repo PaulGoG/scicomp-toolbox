@@ -1887,6 +1887,8 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 # is not drawn
                 fig = stroked(L"\frac{a}{b}"; color = :transparent, strokewidth = 1)
                 @test maximum(abs.(only(FS.drawn_texts(fig)).box .- drawn_ink(fig))) <= 1.5
+                fig = stroked(L"\frac{a}{b}"; color = :black, alpha = 0, strokewidth = 1)
+                @test maximum(abs.(only(FS.drawn_texts(fig)).box .- drawn_ink(fig))) <= 1.5
                 # nor is the bar of a string drawn transparent ink of the string beside it
                 fig = Figure(; size = (600, 450))
                 ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
@@ -3072,24 +3074,94 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test_throws ArgumentError fit_margins!(fig)
                 @test state(fig) == before
                 # the least an axis has to be left is the padding of the standard, 10
-                # units at the base size, in width and in height; a frame is placed on
-                # whole units, so it can be drawn a unit wider or narrower than asked
-                slim(; given...) = begin
+                # units at the base size, where the layout settles its size: an axis
+                # above a strip of fixed height is left the rest of the canvas,
+                # 450 − 10 − 13 of padding − 10 of gap − 409 = 8 units, and 12 above a
+                # strip of 405
+                above(strip) = begin
                     fig = Figure(; size = (600, 450))
-                    Axis(fig[1, 1]; given...)
+                    hidedecorations!(Axis(fig[1, 1]))
+                    hidedecorations!(Axis(fig[2, 1]; height = strip))
                     Makie.update_state_before_display!(fig)
                     fig
                 end
-                for given in ((; height = 8), (; width = 8))
-                    fig = slim(; given...)
-                    @test 7 <= minimum(only(FS.panel_sizes(fig))) <= 9
-                    @test_throws ArgumentError fit_margins!(fig)
+                fig = above(409)
+                @test first(FS.panel_sizes(fig))[2] == 8
+                before = state(fig)
+                @test_throws ArgumentError fit_margins!(fig)
+                @test state(fig) == before
+                fig = above(405)
+                @test first(FS.panel_sizes(fig))[2] == 12
+                @test fit_margins!(fig) isa Figure
+                # an axis made thin on purpose is not one the canvas has left too little:
+                # a height or a width of its own, a row of fixed height
+                thin(place, given, fix) = begin
+                    fig = Figure(; size = (600, 450))
+                    Axis(fig[1, 1])
+                    hidedecorations!(Axis(fig[place...]; given...))
+                    fix(fig)
+                    Makie.update_state_before_display!(fig)
+                    fig
                 end
-                for given in ((; height = 12), (; width = 12))
-                    fig = slim(; given...)
-                    @test 11 <= minimum(only(FS.panel_sizes(fig))) <= 13
+                for fig in (
+                    thin((2, 1), (; height = 8), identity),
+                    thin((1, 2), (; width = 8), identity),
+                    thin((2, 1), (;), fig -> rowsize!(fig.layout, 2, Fixed(8))),
+                )
+                    @test minimum(last(FS.panel_sizes(fig))) == 8
                     @test fit_margins!(fig) isa Figure
+                    @test minimum(last(FS.panel_sizes(fig))) == 8
                 end
+                # size_to_panels! gives rows their height and cannot mend a width: panels
+                # left a unit high by a low canvas are what it is for, panels left
+                # without width are refused, and the figure stays as it is
+                fig = Figure(; size = (320, 260))
+                for row in 1:3, column in 1:2
+                    Axis(fig[row, column]; xlabel = "x", ylabel = "y", title = "Title")
+                end
+                Makie.update_state_before_display!(fig)
+                @test all(panel -> panel[1] > 10 && panel[2] <= 2, FS.panel_sizes(fig))
+                size_to_panels!(fig, 1 => 100, 2 => 100, 3 => 100)
+                @test all(panel -> panel[2] == 100, FS.panel_sizes(fig))
+                fig = Figure(; size = (220, 400))
+                for column in 1:2
+                    Axis(
+                        fig[1, column];
+                        ylabel = "Ordinate y [m]",
+                        limits = (0, 1, 0, 1.0e6),
+                    )
+                end
+                Makie.update_state_before_display!(fig)
+                @test all(panel -> panel[1] < 10, FS.panel_sizes(fig))
+                before = state(fig)
+                @test_throws ArgumentError size_to_panels!(fig, 1 => 200)
+                @test state(fig) == before
+                # the canvas takes the height resize_to_layout! would give it, to the unit
+                twin() = begin
+                    fig = Figure(; size = canvas_size())
+                    Axis(fig[1, 1]; xlabel = "x", ylabel = "y", title = "Title")
+                    Legend(fig[0, 1], [LineElement()], ["Series"])
+                    fig
+                end
+                for height in (200, 333.3, 333.5, 412.75)
+                    by_makie = twin()
+                    rowsize!(by_makie.layout, 1, Fixed(height))
+                    Makie.resize_to_layout!(by_makie)
+                    ours = size_to_panels!(twin(), 1 => height)
+                    @test size(ours.scene) == (900, size(by_makie.scene)[2])
+                end
+                # a second call where the first has pressed as far as it may: with a
+                # margin of 80 and no share kept, the axis of a small figure gives all but
+                # the room for the top; nothing is left below the least, and the second
+                # call neither refuses the figure nor changes it
+                fig = Figure(; size = (300, 200))
+                Axis(fig[1, 1]; xlabel = "x", ylabel = "y")
+                fit_margins!(fig; margin = 80, least_panel = 0)
+                pressed_to = state(fig)
+                @test all(>=(10), only(FS.panel_sizes(fig)))
+                @test only(FS.panel_sizes(fig))[1] < 100
+                fit_margins!(fig; margin = 80, least_panel = 0)
+                @test state(fig) == pressed_to
             end
 
             @testset "margins: what holds for any figure" begin

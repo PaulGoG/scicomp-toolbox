@@ -106,8 +106,10 @@ frame width, tick size and tick-label pad of the colour bar) are Makie's default
 font size 26. The padding on the right holds half of a tick label up to 56 units wide,
 such as `10000` or `10⁻⁵`; a wider label at the very end of the x-axis, such as
 `5×10⁻⁵`, needs the limit moved beyond the last tick or more padding. The padding at
-the top holds the upper half of a tick label at the upper end of a y-axis, 8 units, and
-leaves 5 clear above it, the margin of [`fit_margins!`](@ref). All of them scale
+the top holds the upper half of a tick label of digits at the upper end of a y-axis, 8
+units, and leaves 5 clear above it, the margin of [`fit_margins!`](@ref), which the 28
+on the right leave beside a last tick label up to 46 units wide; an exponent stands
+higher than the digits. All of them scale
 with the font size, so that a figure is the same picture at every font size on a canvas
 scaled by the same factor. Colours, line styles, alignments and switches are not scaled.
 The stroke colour of a marker is not cycled: a cycled stroke colour would keep its own

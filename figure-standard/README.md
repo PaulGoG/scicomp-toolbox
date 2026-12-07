@@ -98,7 +98,7 @@ Around these the theme sets the lengths Makie would otherwise fix at its own fon
 
 | Block | Set by the theme |
 | :--- | :--- |
-| Figure | padding 28 on the right: half of the last tick label of the x-axis reaches past the frame, and the layout does not measure it. That holds a label up to 56 units wide, such as `10000` or `10⁻⁵`; a wider one at the very end of the axis, such as `5×10⁻⁵`, needs the limit moved beyond the last tick or more padding. Padding 13 at the top: half of a tick label at the upper end of a y-axis reaches 8 units above the frame, and 5 are kept clear above it |
+| Figure | padding 28 on the right: half of the last tick label of the x-axis reaches past the frame, and the layout does not measure it. That holds a label up to 56 units wide, such as `10000` or `10⁻⁵`; a wider one at the very end of the axis, such as `5×10⁻⁵`, needs the limit moved beyond the last tick or more padding. Padding 13 at the top: half of a tick label of digits at the upper end of a y-axis reaches 8 units above the frame, and 5 are kept clear above it; an exponent stands higher |
 | Axis | ticks 9 long and 1.5 wide, the weight of the spines; tick-label pads 5 (x) and 6 (y) |
 | Legend | no padding, patches 35 × 20 (long enough to tell a dashed line from a solid one), row gap 4, group gap 30, the title of a group to its left |
 | Colour bar | 18 wide, ticks 1.5 wide |
@@ -197,11 +197,11 @@ width = ax.scene.viewport[].widths[1]
 size_to_panels!(fig, 2 => width * 4 / 6)     # the axis is in row 2
 ```
 
-The canvas has to be wide enough for what it holds. Where labels and legends leave the
-panels a few tens of units, the layout of Makie 0.24 can fail to come to rest when the
-canvas is resized, here as with `resize!` itself: the call ends in a `StackOverflowError`,
-and the session is not to be trusted after it. The width is chosen first, with
-`canvas_size`, and the rows are sized then.
+The canvas has to be wide enough for what it holds: a figure in which labels and legends
+leave an axis less than 10 units wide is refused, since no height mends that. On such a
+figure the layout of Makie 0.24 can also fail to come to rest when the canvas is resized
+([Makie.jl#5939](https://github.com/MakieOrg/Makie.jl/issues/5939)), which ends the
+session. The width is chosen first, with `canvas_size`, and the rows are sized then.
 
 A legend set in one row can be wider than a narrow canvas. `fit_legend!(fig, legend)`,
 called once the legend and the axes are in place, leaves a legend that fits as it is,
@@ -330,8 +330,10 @@ follows the ticks, so it is called once limits and ticks are final.
 `fit_margins!(fig)` widens the padding of the figure until the ink of no string outside
 the axes, a tick label, an axis label, a legend entry or a label, comes closer to the
 edge of the canvas than `margin`. The default is half the padding of the theme, 5 units
-at the base size. The standard layout leaves it, with its padding of 13 at the top and
-28 on the right; a longer last tick label of the x-axis or a rotated one is given room.
+at the base size. The standard layout leaves it for tick labels of plain numbers, with
+its padding of 13 at the top and 28 on the right; a label with an exponent at the upper
+end of a y-axis, a last tick label of the x-axis wider than 46 units or a rotated one is
+given room.
 The sides are taken one after the other. A string attached to its panel moves by what is
 added on its side, one centred on the panel, such as a title wider than it, by half of
 that, and the function scales its next step by what the last one achieved. A canvas
@@ -353,7 +355,8 @@ those two titles, one is. The function goes over the figure until that changes n
 so a second call finds nothing to do. A figure whose canvas is too small for what it
 holds, so that an axis is left less than 10 units wide or high at the base size, is
 refused with an `ArgumentError` and left as it is: it needs a larger canvas or fewer
-panels, not padding.
+panels, not padding. An axis given a small size of its own, or one in a row or column
+of fixed size, is not refused.
 
 `layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
 `LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the
