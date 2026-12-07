@@ -221,8 +221,9 @@ function usage(io::IO = stdout)
                                   no fit is made, so --skip and --confidence are refused
           --formal-order P        formal order of the scheme, real > 0, with --quantity: the
                                   report and the three-grid CSV give the ratio
-                                  GCI32 / (r21^p GCI21) at that order, which is 1 in the
-                                  asymptotic range (default: [fit].formal_order, none)
+                                  GCI32 / (r21^p GCI21) at that order, which is |q1/q2|
+                                  in the asymptotic range of a monotone series
+                                  (default: [fit].formal_order, none)
           --reference-orders L    comma-separated slopes > 0 of the reference lines
                                   (default: [figures].reference_orders)
           --xlabel TEXT           x-axis label (default: [figures].xlabel)

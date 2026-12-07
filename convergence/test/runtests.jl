@@ -255,6 +255,7 @@ end
         @test 100 * celik.extrapolated_relative_error ≈ 1.7 atol = 0.05
         @test 100 * celik.gci_fine ≈ 2.2 atol = 0.05
         @test !celik.oscillatory
+        reattachment = celik
         # second and third columns: axial velocity on 18000, 4500 and 980 cells
         # (r21 = 2.0, r32 = 2.143), monotone with p < 1 and oscillatory. The paper gives
         # p = 0.75, φ_ext = 10.8801, e_a = 0.6 %, e_ext = 0.9 %, GCI = 1.1 % and
@@ -485,7 +486,7 @@ end
         @test asymptotic_ratio(mixed, 1) ≈ 3.993019545 rtol = 1e-9
         # at the observed order it is the field of the result, for a monotone and for an
         # oscillatory series
-        for result in (mixed, celik, slow, swinging)
+        for result in (mixed, reattachment, slow, swinging)
             @test asymptotic_ratio(result, result.order) ≈ result.asymptotic_ratio rtol =
                 1e-12
         end
@@ -495,8 +496,9 @@ end
             @test asymptotic_ratio(square, formal) ≈ 1.0001 / 1.0004 * 2.0^(2 - formal) rtol =
                 1e-9
         end
-        # unequal ratios, from the definition of the two indices in 512 bits (Celik's
-        # reattachment length, second order assumed)
+        # unequal ratios, from the definition of the two indices in 512 bits, and Celik's
+        # reattachment length at a formal order of 2 by hand: r21 = 1.5, r32 = 4/3,
+        # ε21 = −0.091, ε32 = −0.109, (r21² − 1) / (r21² (r32² − 1)) = 1.25 / 1.75
         from_indices(result, formal) = setprecision(BigFloat, 512) do
             φ1, φ2, φ3 = big.(result.values)
             r21, r32 = big.(result.refinement_ratios)
@@ -504,7 +506,10 @@ end
                 big"1.25" * abs((fine - coarse) / fine) / (r^formal - 1)
             return Float64(index(φ2, φ3, r32) / (r21^formal * index(φ1, φ2, r21)))
         end
-        for (result, formal) in ((celik, 2), (celik, 1.53), (slow, 1), (swinging, 2))
+        @test asymptotic_ratio(reattachment, 2) ≈
+              6.063 / 5.972 * (0.109 / 0.091) * 1.25 / 1.75 rtol = 1e-9
+        cases = ((reattachment, 2), (reattachment, 1.53), (slow, 1), (swinging, 2))
+        for (result, formal) in cases
             @test asymptotic_ratio(result, formal) ≈ from_indices(result, formal) rtol =
                 1e-12
         end
@@ -512,8 +517,34 @@ end
         for formal in (0, -1, NaN, Inf, true)
             @test_throws ArgumentError asymptotic_ratio(square, formal)
         end
-        # 2^p beyond the range of a Float64
+        # 2^p beyond the range of a Float64; below it the two powers are not multiplied:
+        # 2^600 is finite and 2^1200 is not
         @test_throws ArgumentError asymptotic_ratio(square, 2000)
+        @test asymptotic_ratio(square, 600) ≈ 1.0001 / 1.0004 * 2.0^-598 rtol = 1e-9
+        # what the asymptotic range gives is not always 1. An alternating error of order
+        # 2 on h = 1, 1.1, 3.3, φ = 1 + 0.001 (−1)ᵏ hₖ²: the order equation holds exactly
+        # and the indices, which keep r² − 1, give |φ₁/φ₂| tanh(ln 1.1) / tanh(ln 3)
+        alternating = grid_convergence([1.0, 1.1, 3.3], [0.999, 1.00121, 0.98911])
+        @test alternating.oscillatory
+        @test alternating.order ≈ 2 atol = 1e-9
+        @test asymptotic_ratio(alternating, 2) ≈
+              0.999 / 1.00121 * tanh(log(1.1)) / tanh(log(3.0)) rtol = 1e-9
+        # a quantity that vanishes like h²: r^(−p_f) at the true order
+        vanishing = grid_convergence([1.0, 2.0, 4.0], [1.0, 4.0, 16.0])
+        @test asymptotic_ratio(vanishing, 2) ≈ 0.25 rtol = 1e-12
+        # the report says which: the note of a monotone series, and for an oscillatory
+        # one the value an alternating error gives, after the note on the ratio above
+        told(result) = (
+            io = IOBuffer();
+            convergence_table(io, result; formal_order = 2);
+            String(take!(io))
+        )
+        @test occursin("1 unless the limit is 0", told(square))
+        @test !occursin("alternating error", told(square))
+        wavy_text = told(alternating)
+        @test occursin("= 0.1185)", wavy_text) && !occursin("1 unless", wavy_text)
+        @test findfirst("the ratio above is no test", wavy_text)[1] <
+              findfirst("at the formal order", wavy_text)[1]
         # e_ext near the rounding of φ1: a high order on a wide ratio puts φ_ext within
         # 4 × 10⁻¹⁹ of φ1, and the difference of the two is 0 in Float64. The reference
         # is the published formula in 512 bits, at the order returned
@@ -536,13 +567,22 @@ end
             [1.6172324245841143, 1.6166946943142624, 1.6138990066829058],
         )
         @test near.extrapolated_relative_error ≈ published_e_ext(near) rtol = 1e-12
-        @test celik.extrapolated_relative_error ≈ published_e_ext(celik) rtol = 1e-12
+        @test reattachment.extrapolated_relative_error ≈ published_e_ext(reattachment) rtol =
+            1e-12
+        # values of the size of 10⁻³⁰⁰: ε21 / (r21^p − 1) by itself is 10⁻³³⁰ and
+        # underflows, e_ext is 10⁻³⁰
+        faint = grid_convergence(
+            [1.0, 2.0, 4.0],
+            [1.0e-300, 1.0e-300 + 1.0e-310, 1.0e-300 + 1.0e-310 + 1.0e-290],
+        )
+        @test 1e-31 < published_e_ext(faint) < 1e-29
+        @test faint.extrapolated_relative_error ≈ published_e_ext(faint) rtol = 1e-9
         # step sizes distinct only beyond Float64 are one level
-        @test_throws ArgumentError grid_convergence(
+        @test_throws "as Float64" grid_convergence(
             BigFloat[1, 1 + big"1e-30", 2],
             [1.0, 1.1, 1.3],
         )
-        @test_throws ArgumentError grid_convergence(
+        @test_throws "as Float64" grid_convergence(
             [0.1, 0.2, 0.4],
             BigFloat[1, big"1e400", 3],
         )
@@ -876,13 +916,14 @@ end
             @test parse(Float64, cells[20]) ≈ expected(2) rtol = 1e-8
             lines = split(String(take!(io)), '\n')
             at = findfirst(startswith("  GCI32 / (r21^p GCI21)"), lines)
-            @test startswith(lines[at + 1], "  at the formal order p_f = 2")
+            below = findfirst(startswith("  at the formal order p_f = 2"), lines)
+            @test below > at
             # the two values stand in one column
             column(line) = findlast(' ', line) + 1
-            @test column(lines[at + 1]) == column(lines[at])
-            @test parse(Float64, lines[at + 1][column(lines[at + 1]):end]) ≈ expected(2) rtol =
+            @test column(lines[below]) == column(lines[at])
+            @test parse(Float64, lines[below][column(lines[below]):end]) ≈ expected(2) rtol =
                 1e-3
-            @test any(occursin("1 in the asymptotic range"), lines)
+            @test any(occursin("1 unless the limit is 0"), lines)
             # from the configuration file, and the command line before it
             ordered = joinpath(dir, "formal.toml")
             write(ordered, "[fit]\nformal_order = 1.0\n")

@@ -373,9 +373,10 @@ equation has rᵖ + 1.
 
 The differences rᵖ - 1 are taken as expm1(p ln r) and φ_ext as φ₁ - ε₂₁ / (r₂₁ᵖ - 1), the
 same value without the product r₂₁ᵖ φ₁, so that a small order loses no digits and a large
-one does not overflow before r₂₁ᵖ does. e_ext is taken from that quotient as well,
-|ε₂₁ / (r₂₁ᵖ - 1) / φ_ext|: the difference φ_ext - φ₁ would lose the digits of an e_ext
-near the rounding of φ₁ and return 0 below it.
+one does not overflow before r₂₁ᵖ does. e_ext is taken from the same quotient, as
+e_a |φ₁/φ_ext| / (r₂₁ᵖ - 1): the difference φ_ext - φ₁ would lose the digits of an e_ext
+near the rounding of φ₁ and return 0 below it, and ε₂₁ / (r₂₁ᵖ - 1) by itself can leave
+the range of a Float64 for values of the size of 10⁻³⁰⁰.
 
 References: I. B. Celik, U. Ghia, P. J. Roache, C. J. Freitas, H. Coleman and
 P. E. Raad, J. Fluids Eng. 130(7), 078001 (2008), doi:10.1115/1.2960953;
@@ -464,7 +465,7 @@ function grid_convergence(
         p,
         extrapolated,
         relative_error,
-        abs(correction / extrapolated),
+        relative_error * abs(φ1 / extrapolated) / growth21,
         gci_fine,
         gci_medium,
         gci_medium / ((growth21 + 1) * gci_fine),
@@ -481,18 +482,24 @@ safety factor cancels, and the ratio is
 
     |φ₁/φ₂| |ε₃₂/ε₂₁| (r₂₁^p_f - 1) / (r₂₁^p_f (r₃₂^p_f - 1)),
 
-which for a monotone series at a constant refinement ratio r is |φ₁/φ₂| r^(p - p_f), with
-p the observed order. It tends to 1 in the asymptotic range of a scheme of order p_f; a
-value away from 1 says that the three grids are not in it, or that the scheme does not
-have that order. With the observed order in place of p_f it is the field
-`asymptotic_ratio` of the result, |φ₁/φ₂| identically for a monotone series, which is why
-that field is no test. For an oscillatory series the indices assume a monotone error, so
-the reservation of [`grid_convergence`](@ref) holds here as well.
+which at a constant refinement ratio r is |φ₁/φ₂| r^(p - p_f), with p the observed
+order, for a monotone and for an oscillatory series alike.
+
+In the asymptotic range of a scheme of order p_f a monotone series gives |φ₁/φ₂|. That
+is 1 to within the last correction unless the quantity itself tends to 0, where it is
+r₂₁^(-p_f). An oscillatory series gives
+|φ₁/φ₂| tanh((p_f/2) ln r₂₁) / tanh((p_f/2) ln r₃₂): the same at a constant ratio, and
+another number at unequal ratios, since the indices keep rᵖ - 1 where an alternating
+error has rᵖ + 1. A value away from these says that the three grids are not in the
+asymptotic range, or that the scheme does not have that order. With the observed order
+in place of p_f the ratio is the field `asymptotic_ratio` of the result, which takes
+these values identically and so is no test.
 
 Reference: P. J. Roache, J. Fluids Eng. 116(3), 405–413 (1994), doi:10.1115/1.2910291.
 
 Throws `ArgumentError` for a formal order that is a `Bool`, not finite or not positive,
-and when r₂₁^p_f or r₃₂^p_f overflows.
+and when r₃₂^p_f overflows. (r₂₁^p_f - 1) / r₂₁^p_f is taken as -expm1(-p_f ln r₂₁), so
+that the product of the two powers is never formed.
 
 # Example
 ```julia
@@ -509,12 +516,13 @@ function asymptotic_ratio(grid::GridConvergence, formal_order::Real)
     r21, r32 = grid.refinement_ratios
     ε21 = φ2 - φ1
     ε32 = φ3 - φ2
-    # r^p - 1 at the formal order, as in grid_convergence
-    growth21 = expm1(formal_order * log(r21))
+    # 1 - r21^-p and r32^p - 1 at the formal order: their quotient without r21^p r32^p,
+    # which leaves the range of a Float64 long before either power does
+    shrink21 = -expm1(-formal_order * log(r21))
     growth32 = expm1(formal_order * log(r32))
-    (isfinite(growth21) && isfinite(growth32)) ||
-        throw(ArgumentError("r21^p or r32^p overflows at the formal order $formal_order"))
-    return Float64(abs(φ1 / φ2) * abs(ε32 / ε21) * growth21 / ((growth21 + 1) * growth32))
+    isfinite(growth32) ||
+        throw(ArgumentError("r32^p overflows at the formal order $formal_order"))
+    return Float64(abs(φ1 / φ2) * abs(ε32 / ε21) * shrink21 / growth32)
 end
 
 """

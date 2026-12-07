@@ -11,10 +11,12 @@ a change belongs to it.
 - `Convergence` 0.2.4: `--formal-order P` with `--quantity`, the key `formal_order` of
   `[fit]` and `asymptotic_ratio(grid, formal_order)` give the ratio
   GCI32 / (r21^p GCI21) with both indices at the formal order p_f of the scheme. It is
-  |φ₁/φ₂| r^(p − p_f) at a constant refinement ratio and 1 in the asymptotic range of a
-  scheme of that order: the form of the ratio that tests something. The report prints it
-  below the ratio at the observed order, and the three-grid CSV has two columns more,
-  `formal_order` and `formal_ratio`, `NaN` without a formal order.
+  |φ₁/φ₂| r^(p − p_f) at a constant refinement ratio; in the asymptotic range of a scheme
+  of that order a monotone series gives |φ₁/φ₂|, 1 unless its limit is 0, so that this is
+  the form of the ratio that tests something. The report prints it below the ratio at the
+  observed order, with the value an alternating error would give for an oscillatory
+  series, and the three-grid CSV has two columns more, `formal_order` and `formal_ratio`,
+  `NaN` without a formal order.
 
 ### Changed
 
@@ -29,8 +31,8 @@ a change belongs to it.
 
 - `Convergence` 0.2.3: the extrapolated relative error e_ext of the three-grid procedure
   was formed from the difference φ_ext − φ₁, which loses the digits of an e_ext near the
-  rounding of φ₁ and gave 0 below it; it is now taken from the quotient
-  ε21 / (r21^p − 1), as φ_ext is. Step sizes given in another type than `Float64` that
+  rounding of φ₁ and gave 0 below it; it is now taken as e_a |φ₁/φ_ext| / (r21^p − 1),
+  from the quotient φ_ext is formed with. Step sizes given in another type than `Float64` that
   are distinct only beyond its precision, or leave its range, are refused where they
   gave an order of ±Inf or the message that no positive order exists.
 - `FigureStandard`: `size_to_panels!` sets the height of the canvas alone. It handed the

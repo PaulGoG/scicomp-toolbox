@@ -152,13 +152,17 @@ when the observed order differs from the formal one.
 `--formal-order P` (with `--quantity` only), or the key `formal_order` of `[fit]`, which
 the option overrides, gives that formal order p_f. The ratio GCI32 / (r21^p_f GCI21) is
 then evaluated with both indices at p_f, where the safety factor cancels:
-|φ₁/φ₂| · |ε32/ε21| (r21^p_f − 1) / (r21^p_f (r32^p_f − 1)). At a constant ratio r of a
-monotone series it is |φ₁/φ₂| r^(p − p_f), and it is 1 in the asymptotic range of a
-scheme of order p_f. The report prints it below the ratio at the observed order, and the
-three-grid CSV holds p_f and the ratio in the columns `formal_order` and `formal_ratio`,
-both `NaN` without a formal order. From Julia, `asymptotic_ratio(grid, formal_order)`
-returns it for a `grid_convergence` result. It carries the same information as the
-comparison of the observed with the formal order, in the form of Roache's check.
+|φ₁/φ₂| · |ε32/ε21| (r21^p_f − 1) / (r21^p_f (r32^p_f − 1)). At a constant ratio r it
+is |φ₁/φ₂| r^(p − p_f). In the asymptotic range of a scheme of order p_f a monotone
+series gives |φ₁/φ₂|, which is 1 unless the quantity itself tends to 0 (then it is
+r21^(−p_f)); an oscillatory series gives
+|φ₁/φ₂| tanh((p_f/2) ln r21) / tanh((p_f/2) ln r32), the same at a constant ratio and
+another number at unequal ones. The report prints the ratio below the one at the observed
+order, with that number for an oscillatory series, and the three-grid CSV holds p_f and
+the ratio in the columns `formal_order` and `formal_ratio`, both `NaN` without a formal
+order. From Julia, `asymptotic_ratio(grid, formal_order)` returns it for a
+`grid_convergence` result. It carries the same information as the comparison of the
+observed with the formal order, in the form of Roache's check.
 
 **Richardson extrapolation.** Two solutions of a scheme of order p on grids with
 refinement ratio r = h_coarse / h_fine combine into (r^p f_fine − f_coarse) / (r^p − 1),
