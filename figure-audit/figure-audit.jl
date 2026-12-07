@@ -1622,48 +1622,67 @@ end
 check_fonts(::PngFigure, ::AuditSettings, ::Float64) = CheckResult(:fonts, :skip, "raster")
 
 """
+Half the step in which `pdftohtml -xml -zoom 3` reports font sizes [pt]: whole numbers of
+a third of a point, rounded to the nearest, so a size read from a file lies within a
+sixth of a point of the size that was set.
+"""
+const SIZE_RESOLUTION_PT = 1 / 6
+
+"""
     check_text_size(figure, settings, target_mm) -> CheckResult
 
 PDF text sizes scaled to the target width: the smallest lettering against
 `min_font_pt`, then the smallest sub- or superscript, as classified by
-[`script_flags`](@ref), against `min_script_pt`. Both are compared at the one decimal
-reported, since pdftohtml quantises the sizes. Skipped for PNG, SVG and files without
-text.
+[`script_flags`](@ref), against `min_script_pt`. A size is read from the file to
+`SIZE_RESOLUTION_PT` times the scale. One that reads at its minimum or above passes; one
+that reads below it by more than that resolution fails; one that reads below it by less
+may be at the minimum and gives a warning, lettering named before scripts. Skipped for
+PNG, SVG and files without text.
 """
 function check_text_size(figure::PdfFigure, settings::AuditSettings, target_mm::Float64)
     runs = figure.text_runs
     isempty(runs) && return CheckResult(:text_size, :skip, "no text")
     scale = target_mm / figure.width_mm
+    resolution = SIZE_RESOLUTION_PT * scale
     flags = script_flags(runs)
     lettering = [r.size * scale for (r, flag) in zip(runs, flags) if !flag]
     scripts = [r.size * scale for (r, flag) in zip(runs, flags) if flag]
     # with every run classified as a script there is no base to tell them from
     isempty(lettering) && ((lettering, scripts) = (scripts, Float64[]))
     smallest = minimum(lettering)
-    round(smallest; digits = 1) < settings.min_font_pt && return CheckResult(
-        :text_size,
-        :fail,
-        @sprintf(
-            "smallest text %.1f pt after scaling by %.3f (minimum %.1f pt)",
-            smallest,
-            scale,
-            settings.min_font_pt
-        ),
-    )
     smallest_script = isempty(scripts) ? nothing : minimum(scripts)
-    (
-        smallest_script !== nothing &&
-        round(smallest_script; digits = 1) < settings.min_script_pt
-    ) && return CheckResult(
-        :text_size,
-        :fail,
-        @sprintf(
-            "sub- and superscripts %.1f pt after scaling by %.3f (minimum %.1f pt)",
-            smallest_script,
-            scale,
-            settings.min_script_pt
-        ),
-    )
+    # what is judged, lettering first: its name, its smallest size and its minimum
+    judged =
+        Tuple{String, Float64, Float64}[("smallest text", smallest, settings.min_font_pt)]
+    smallest_script === nothing ||
+        push!(judged, ("sub- and superscripts", smallest_script, settings.min_script_pt))
+    for (name, size, minimum_pt) in judged
+        size + resolution < minimum_pt && return CheckResult(
+            :text_size,
+            :fail,
+            @sprintf(
+                "%s %.1f pt after scaling by %.3f (minimum %.1f pt)",
+                name,
+                size,
+                scale,
+                minimum_pt
+            ),
+        )
+    end
+    for (name, size, minimum_pt) in judged
+        size < minimum_pt && return CheckResult(
+            :text_size,
+            :warn,
+            @sprintf(
+                "%s %.1f pt after scaling by %.3f, within the %.2f pt to which a size is read of the minimum %.1f pt",
+                name,
+                size,
+                scale,
+                resolution,
+                minimum_pt
+            ),
+        )
+    end
     detail = @sprintf(
         "text %.1f to %.1f pt after scaling by %.3f",
         smallest,

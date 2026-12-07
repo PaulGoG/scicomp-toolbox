@@ -36,6 +36,12 @@ a change belongs to it.
   load path beside the tool's: two environments stacked that way are not resolved
   together, and on the registries of December 2026 the GPU package failed to precompile
   against the LLVM.jl of the tool. `run.jl` takes `--project ENV` before the tool name.
+- `figure-audit`: a text size is read from a PDF to a sixth of a point, times the scale
+  to the printed width, since `pdftohtml` rounds sizes to thirds of a point. The check
+  `text_size` compared the reading, rounded to 0.1 pt, with the minimum and failed below
+  it. A size that reads below its minimum by less than that resolution may be at the
+  minimum and now gives a warning, which `--strict` counts as a failure; one that reads
+  below by more fails as before.
 - `FigureStandard` 0.3.0: the theme pads 13 units at the top, where it padded 10. Half of
   a tick label at the upper end of a y-axis stands about 8 units above the frame, which
   the layout does not measure, and came within 2 units of the edge; `fit_margins!` then

@@ -82,8 +82,11 @@ other and the aspect ratio of the viewBox; with neither, the viewBox is taken in
 Text sizes come from `pdftohtml -xml -zoom 3`, which lists the text runs of the first
 page with their boxes and font sizes, scaled by the zoom. Dividing by the ratio of the
 reported page width to that of the MediaBox gives them in points. The reported sizes are
-whole numbers, so a size is known to ±0.17 pt and one that close to `min_font_pt` can
-fall on either side of it; the comparison uses the value rounded to 0.1 pt. The
+whole numbers of a third of a point, rounded to the nearest, so a size is known to
+±0.17 pt, times the scale to the printed width. A size that reads at its minimum or
+above passes, one that reads below it by more than that fails, and one that reads below
+it by less may be at the minimum: it gives a warning, which `--strict` counts as a
+failure. The
 resolution of an image embedded in a PDF is the one `pdfimages -list` reports for the
 page, divided by the scale factor. An SVG produced by Cairo or Makie draws glyphs as
 outlines; only live `<text>` elements are counted, and their fonts depend on where the

@@ -795,11 +795,40 @@ hocr_word(
                 @test status_of(report, :text_size) == :pass
                 @test detail_of(report, :text_size) ==
                       "text 9.0 to 9.0 pt after scaling by 1.000; sub- and superscripts from 6.0 pt"
-                # printed 160 mm wide the exponent is 6 × 160 / 178 = 5.4 pt: below its floor
+                # a size is read from the file to a sixth of a point, times the scale.
+                # Printed 160 mm wide the exponent reads 6 × 160 / 178 = 5.39 pt, below
+                # its floor by less than 0.15 pt: it may be at the floor, a warning
                 report = audit(scripts, 160)
+                @test status_of(report, :text_size) == :warn
+                @test detail_of(report, :text_size) ==
+                      "sub- and superscripts 5.4 pt after scaling by 0.899, within the 0.15 pt to which a size is read of the minimum 5.5 pt"
+                # at 158 mm it reads 5.33 pt, more than 0.15 pt below: a failure
+                report = audit(scripts, 158)
                 @test status_of(report, :text_size) == :fail
                 @test detail_of(report, :text_size) ==
-                      "sub- and superscripts 5.4 pt after scaling by 0.899 (minimum 5.5 pt)"
+                      "sub- and superscripts 5.3 pt after scaling by 0.888 (minimum 5.5 pt)"
+                # the lettering alike, with the scripts let through: at 137 mm it reads
+                # 9 × 137 / 178 = 6.93 pt against 7 pt and 0.13 pt of resolution, at
+                # 135 mm 6.83 pt, which is below by more
+                loose = with_settings(settings; min_script_pt = 4.0)
+                report = audit(scripts, 137; with = loose)
+                @test status_of(report, :text_size) == :warn
+                @test detail_of(report, :text_size) ==
+                      "smallest text 6.9 pt after scaling by 0.770, within the 0.13 pt to which a size is read of the minimum 7.0 pt"
+                @test status_of(audit(scripts, 135; with = loose), :text_size) == :fail
+                # a failure of the scripts comes before a warning on the lettering
+                report = audit(scripts, 137)
+                @test status_of(report, :text_size) == :fail
+                @test startswith(
+                    detail_of(report, :text_size),
+                    "sub- and superscripts 4.6 pt",
+                )
+                # a size that reads at its minimum passes: 7 pt read as 7.0
+                exact = draw_pdf(joinpath(scratch, "exact.pdf"), 178MM, 100MM) do cr
+                    show_label(cr, 7.0, 30, 60, "Frequency f [Hz]")
+                    frame(cr, 178MM, 100MM)
+                end
+                @test status_of(audit(exact, 178), :text_size) == :pass
                 # printed 130 mm wide the lettering is 9 × 130 / 178 = 6.6 pt, named first
                 report = audit(scripts, 130)
                 @test status_of(report, :text_size) == :fail
