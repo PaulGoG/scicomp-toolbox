@@ -98,7 +98,7 @@ Around these the theme sets the lengths Makie would otherwise fix at its own fon
 
 | Block | Set by the theme |
 | :--- | :--- |
-| Figure | padding 28 on the right: half of the last tick label of the x-axis reaches past the frame, and the layout does not measure it. That holds a label up to 56 units wide, such as `10000` or `10⁻⁵`; a wider one at the very end of the axis, such as `5×10⁻⁵`, needs the limit moved beyond the last tick or more padding |
+| Figure | padding 28 on the right: half of the last tick label of the x-axis reaches past the frame, and the layout does not measure it. That holds a label up to 56 units wide, such as `10000` or `10⁻⁵`; a wider one at the very end of the axis, such as `5×10⁻⁵`, needs the limit moved beyond the last tick or more padding. Padding 13 at the top: half of a tick label at the upper end of a y-axis reaches 8 units above the frame, and 5 are kept clear above it |
 | Axis | ticks 9 long and 1.5 wide, the weight of the spines; tick-label pads 5 (x) and 6 (y) |
 | Legend | no padding, patches 35 × 20 (long enough to tell a dashed line from a solid one), row gap 4, group gap 30, the title of a group to its left |
 | Colour bar | 18 wide, ticks 1.5 wide |
@@ -330,10 +330,9 @@ follows the ticks, so it is called once limits and ticks are final.
 `fit_margins!(fig)` widens the padding of the figure until the ink of no string outside
 the axes, a tick label, an axis label, a legend entry or a label, comes closer to the
 edge of the canvas than `margin`. The default is half the padding of the theme, 5 units
-at the base size. The standard layout leaves it everywhere but above a tick label at the
-upper end of a y-axis, which reaches to about 2 units from the edge and is given the
-margin; a long last tick label of the x-axis or a rotated one is given room likewise. The
-sides are taken one after the other. A string attached to its panel moves by what is
+at the base size. The standard layout leaves it, with its padding of 13 at the top and
+28 on the right; a longer last tick label of the x-axis or a rotated one is given room.
+The sides are taken one after the other. A string attached to its panel moves by what is
 added on its side, one centred on the panel, such as a title wider than it, by half of
 that, and the function scales its next step by what the last one achieved. A canvas
 whose rows have fixed heights, after `size_to_panels!`, grows in height by what is added

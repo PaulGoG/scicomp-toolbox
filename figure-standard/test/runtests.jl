@@ -158,7 +158,7 @@ end
 const LENGTHS = [
     ((:fontsize,), 26),
     # left, right, bottom, top: the right side holds half of the last tick label
-    ((:figure_padding,), (10, 28, 10, 10)),
+    ((:figure_padding,), (10, 28, 10, 13)),
     ((:linewidth,), 3),
     ((:markersize,), 14),
     ((:Axis, :spinewidth), 1.5),
@@ -433,8 +433,9 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
         for key in (:fontsize, :linewidth, :markersize)
             @test value(theme, key) == value(literal, key)
         end
-        # the padding of the layout on three sides, room for a tick label on the right
-        @test numbers(value(theme, :figure_padding)) == [10, 28, 10, 10]
+        # the padding of the layout on two sides, room for half a tick label on the right
+        # and, with the margin above it, at the top
+        @test numbers(value(theme, :figure_padding)) == [10, 28, 10, 13]
         for key in keys(literal.Axis)
             expected = value(literal, :Axis, key)
             if key in (:xgridcolor, :ygridcolor)
@@ -1370,18 +1371,30 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
             end
 
             @testset "margins of a canvas whose rows are fixed" begin
-                # the top tick label is centred on the frame, whose top lies 10 units of
-                # padding below the edge: its ink, half of 0.67 × 22 units, comes within
-                # 10 - 7.4 = 2.6 units of the edge; the row cannot shrink, so the canvas
-                # grows by what the padding grows and the axis keeps its 400 units
-                fig = Figure(; size = canvas_size())
-                ax = Axis(fig[1, 1]; xlabel = "x", ylabel = "y", limits = (0, 1, 0, 1))
-                lines!(ax, 0:0.1:1, x -> x)
-                size_to_panels!(fig, 1 => 400)
-                Makie.update_state_before_display!(fig)
-                height = size(fig.scene)[2]
+                # the top tick label is centred on the frame, and its ink, half of 0.67 to
+                # 0.72 × 22 units, reaches 7.4 to 7.9 units above it. Under a top padding
+                # of 10 it comes within 2.1 to 2.6 units of the edge; the row cannot
+                # shrink, so the canvas grows by what the padding grows and the axis
+                # keeps its 400 units
                 top(fig) =
                     size(fig.scene)[2] - maximum(t.box[4] for t in FS.drawn_texts(fig))
+                fixed(; given...) = begin
+                    fig = Figure(; size = canvas_size(), given...)
+                    ax = Axis(fig[1, 1]; xlabel = "x", ylabel = "y", limits = (0, 1, 0, 1))
+                    lines!(ax, 0:0.1:1, x -> x)
+                    size_to_panels!(fig, 1 => 400)
+                    Makie.update_state_before_display!(fig)
+                    fig, ax
+                end
+                # the 13 units of the theme leave the margin of 5 above that label: a
+                # figure of the standard is not changed
+                fig, ax = fixed()
+                @test 5.0 <= top(fig) < 5.7
+                asis = (padding(fig), size(fig.scene))
+                fit_margins!(fig)
+                @test (padding(fig), size(fig.scene)) == asis
+                fig, ax = fixed(; figure_padding = (10, 28, 10, 10))
+                height = size(fig.scene)[2]
                 gap = top(fig)
                 @test 1.5 < gap < 3.5
                 fit_margins!(fig)
@@ -2798,7 +2811,11 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 # a label wider than the canvas cannot be helped and a tick label near
                 # the top edge can: the top is widened although left and right are given
                 # up, and the label is reported
-                fig = Figure(; size = canvas_size(; column = true))
+                # (under a top padding of 10: the 13 of the theme hold that label)
+                fig = Figure(;
+                    size = canvas_size(; column = true),
+                    figure_padding = (10, 28, 10, 10),
+                )
                 Axis(fig[1, 1]; xlabel = repeat("Wide label ", 6), limits = (0, 1, 0, 1))
                 size_to_panels!(fig, 1 => 300)
                 before = padding(fig)
@@ -2971,8 +2988,10 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 # tick labels 66 units beyond the left edge take 66 of 551 units of
                 # their panel: given by default. A panel that is to keep all of its
                 # width and height gives nothing, to no side
+                # (a top padding of 10, under which the tick label at the upper end of the
+                # y-axis is short of its margin as well)
                 crowded() = begin
-                    fig = Figure(; size = (600, 400))
+                    fig = Figure(; size = (600, 400), figure_padding = (10, 28, 10, 10))
                     Axis(
                         fig[1, 1];
                         yticklabelspace = 5.0,

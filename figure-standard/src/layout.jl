@@ -689,10 +689,10 @@ end
 Widen the padding of `fig` until the ink of no string outside the axes (tick label, axis
 label, legend entry, label) comes closer to the edge of the canvas than `margin` canvas
 units, and return `fig`. The padding is never reduced. The default `margin` is half the
-padding of the theme, 5 units at the base size. The standard layout leaves it everywhere
-but above a tick label that stands at the upper end of a y-axis, which reaches to about
-2 units from the edge and is given the margin; a long last tick label of an x-axis or a
-turned one is given room in the same way. A canvas whose rows have fixed heights, after
+padding of the theme, 5 units at the base size. The standard layout leaves it: the 13
+units of padding at the top hold the upper half of a tick label that stands at the upper
+end of a y-axis, the 28 on the right half of the last tick label of an x-axis. A longer
+last tick label or a turned one is given room. A canvas whose rows have fixed heights, after
 [`size_to_panels!`](@ref), grows in height by what is added above and below once the
 room it has is used; its width is kept, and it never becomes lower than it was. One that
 is lower than its rows need takes their height first.

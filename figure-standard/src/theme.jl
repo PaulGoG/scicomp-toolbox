@@ -98,14 +98,16 @@ the palette [`PALETTE`](@ref) with [`MARKERS`](@ref)), the blocks `Axis`, `Legen
 and marker cycled together) and `Text` (the annotation size, 21 units at the base size).
 
 Beyond the lengths of [`standard_sizes`](@ref), the theme sets ticks 9 long and as heavy
-as the spines, tick-label pads of 5 (x) and 6 (y), a right-hand figure padding of 28, a
-legend without padding with patches 35 × 20, a row gap of 4, a group gap of 30 and the
+as the spines, tick-label pads of 5 (x) and 6 (y), a figure padding of 28 on the right
+and 13 at the top, a legend without padding with patches 35 × 20, a row gap of 4, a group gap of 30 and the
 title of a group to its left, and a colour bar 18 wide. The remaining lengths (grid
 width and title gap of an axis, patch-label gap, column and title gaps of the legend,
 frame width, tick size and tick-label pad of the colour bar) are Makie's defaults at
 font size 26. The padding on the right holds half of a tick label up to 56 units wide,
 such as `10000` or `10⁻⁵`; a wider label at the very end of the x-axis, such as
-`5×10⁻⁵`, needs the limit moved beyond the last tick or more padding. All of them scale
+`5×10⁻⁵`, needs the limit moved beyond the last tick or more padding. The padding at
+the top holds the upper half of a tick label at the upper end of a y-axis, 8 units, and
+leaves 5 clear above it, the margin of [`fit_margins!`](@ref). All of them scale
 with the font size, so that a figure is the same picture at every font size on a canvas
 scaled by the same factor. Colours, line styles, alignments and switches are not scaled.
 The stroke colour of a marker is not cycled: a cycled stroke colour would keep its own
@@ -131,8 +133,9 @@ function theme_standard(; fontsize::Real = BASE_FONTSIZE)
     theme = Theme(;
         fontsize = sizes.fontsize,
         # left, right, bottom, top: the right side holds half of the last tick label of
-        # the x-axis, which the layout does not measure
-        figure_padding = (10 * s, 28 * s, 10 * s, 10 * s),
+        # the x-axis and the top half of a tick label at the upper end of a y-axis, which
+        # the layout does not measure; the top keeps the margin of fit_margins! above it
+        figure_padding = (10 * s, 28 * s, 10 * s, 13 * s),
         linewidth = sizes.line,
         markersize = sizes.marker,
         rowgap = sizes.gap,
