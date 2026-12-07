@@ -1081,7 +1081,7 @@ Steps 8 to 10 of [`scaffold`](@ref) on the complete package: the repository with
 first commit, the commit-guard hook and the next steps printed to `io`. The commit is
 made only under an identity that git is configured with (`user.useConfigOnly`), never
 under one it would guess from the host. Throws an `ErrorException` when git is missing
-or `git init` or `git add` fails; the package stays in place then.
+or `git init` or `git add` fails; [`scaffold`](@ref) then removes the package.
 """
 function finish_package(
     package::AbstractString,
