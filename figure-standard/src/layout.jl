@@ -73,11 +73,14 @@ end
 Whether the layout settles the width (`d = 1`) or the height (`d = 2`) of the frame of
 `block`: the block is given none of its own, as a number or as `Fixed`, and not every
 column or row it spans has a fixed size. A frame made thin on purpose is not one the
-canvas has left too little.
+canvas has left too little. An `Axis` with a locked aspect counts as settled by the
+layout in both directions unless it has a size of its own: its frame is the part of its
+cell the aspect leaves, which a row of fixed height does not decide.
 """
 function sized_by_layout(block, d)
     own = d == 1 ? block.width[] : block.height[]
     (own isa Real || own isa Fixed) && return false
+    (block isa Axis && block.aspect[] !== nothing) && return true
     content = block.layoutobservables.gridcontent[]
     content === nothing && return false
     layout = content.parent
@@ -94,7 +97,8 @@ end
 Throw `ArgumentError` when the canvas of `fig` is too small for what it holds: an axis,
 of whatever kind, whose frame is left less than the padding of the standard, 10 units at
 the base size, in one of `dimensions` (1 for the width, 2 for the height) that the
-layout settles ([`sized_by_layout`](@ref)). Such a figure has no room to give, and the
+layout settles ([`sized_by_layout`](@ref)); a frame that a locked aspect leaves without
+area is refused alike. Such a figure has no room to give, and the
 layout of Makie does not always come to rest when its padding or its canvas is changed:
 the call ends in a stack overflow (MakieOrg/Makie.jl#5939). The limits are settled
 first, since the tick labels decide what is left to the frames; nothing else is changed.
@@ -111,7 +115,7 @@ function check_room(fig::Figure, dimensions)
             ArgumentError(
                 "axis $k of the figure is left $(round(panel[1]; digits = 1)) by " *
                 "$(round(panel[2]; digits = 1)) units, less than $room: the canvas is " *
-                "too small for what it holds",
+                "too small for what it holds, or the aspect of the axis leaves it no area",
             ),
         )
     end

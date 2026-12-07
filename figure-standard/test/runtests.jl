@@ -3112,6 +3112,16 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     @test fit_margins!(fig) isa Figure
                     @test minimum(last(FS.panel_sizes(fig))) == 8
                 end
+                # a locked aspect decides the frame inside its cell: under equal scales, data
+                # 10⁵ wide and 2 high leave a frame without height in a row of 300 units,
+                # which is no frame made thin on purpose
+                fig = Figure(; size = (600, 450))
+                flat = Axis(fig[1, 1]; aspect = DataAspect())
+                lines!(flat, [0, 1.0e5], [0, 2])
+                rowsize!(fig.layout, 1, Fixed(300))
+                Makie.update_state_before_display!(fig)
+                @test only(FS.panel_sizes(fig))[2] < 2
+                @test_throws ArgumentError fit_margins!(fig)
                 # size_to_panels! gives rows their height and cannot mend a width: panels
                 # left a unit high by a low canvas are what it is for, panels left
                 # without width are refused, and the figure stays as it is
