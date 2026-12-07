@@ -20,6 +20,22 @@ a change belongs to it.
 
 ### Changed
 
+- `HardwareDiagnostics` 0.5.0 runs on KernelAbstractions 0.10, with CUDA from 6.5, AMDGPU
+  from 2.9, Metal from 1.12 and oneAPI from 2.10, the releases built on it. On the CPU the
+  engines `ka` and `ka_tiled` are now compiled for PoCL and run on its threads, as many
+  as Julia's unless `JULIA_KA_CPU_THREADS` says otherwise; the sidecar and the host
+  report hold the number as `kernel_threads`. Their throughput on the CPU is not
+  comparable with records made on 0.9, where the kernels ran as Julia tasks; the
+  arithmetic is the same, and the cross-engine verification gives the same deviations.
+  Run on a host CPU and on an Intel Arc GPU through oneAPI 2.11; the CUDA, AMDGPU and
+  Metal extensions have not run on this version.
+- `hardware-diagnostics` with a GPU: the tool and the GPU package go into one
+  environment, and `julia run.jl --project ENV hardware-diagnostics ...` runs the tool
+  there; started in an environment whose `[deps]` lists `HardwareDiagnostics`, the entry
+  point no longer activates its own. The README told to put a GPU environment on the
+  load path beside the tool's: two environments stacked that way are not resolved
+  together, and on the registries of December 2026 the GPU package failed to precompile
+  against the LLVM.jl of the tool. `run.jl` takes `--project ENV` before the tool name.
 - `FigureStandard` 0.3.0: the theme pads 13 units at the top, where it padded 10. Half of
   a tick label at the upper end of a y-axis stands about 8 units above the frame, which
   the layout does not measure, and came within 2 units of the edge; `fit_margins!` then
