@@ -1827,6 +1827,68 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 )
                 @test only(FS.drawn_texts(fig)).string == "Seen"
                 @test maximum(abs.(only(FS.drawn_texts(fig)).box .- drawn_ink(fig))) <= 1.5
+                # rich text is drawn without an outline whatever stroke its plot holds, as
+                # the pixels show: a part set transparent to hold a place leaves no ink
+                # there either, and a string transparent as a whole leaves none
+                blank(fig) = all(Makie.colorbuffer(fig; px_per_unit = 1)) do c
+                    return Float64(Makie.Colors.red(c)) +
+                           Float64(Makie.Colors.green(c)) +
+                           Float64(Makie.Colors.blue(c)) >= 1.5
+                end
+                stroked(string; attributes...) = begin
+                    fig = Figure(; size = (600, 450))
+                    ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+                    hidedecorations!(ax)
+                    hidespines!(ax)
+                    text!(
+                        ax,
+                        0.5,
+                        0.5;
+                        text = string,
+                        fontsize = 40,
+                        align = (:center, :center),
+                        strokewidth = 2,
+                        strokecolor = :black,
+                        attributes...,
+                    )
+                    Makie.update_state_before_display!(fig)
+                    fig
+                end
+                fig = stroked(phantom; color = :black)
+                computed = only(FS.drawn_texts(fig)).box
+                @test maximum(abs.(computed .- drawn_ink(fig))) <= 1.0
+                @test computed[3] - computed[1] < 110
+                for attributes in ((; color = :transparent), (; color = :black, alpha = 0))
+                    fig = stroked(rich("Not seen"); attributes...)
+                    @test blank(fig)
+                    @test isempty(FS.drawn_texts(fig))
+                    @test isempty(FS.lettering_sizes(fig))
+                end
+                # the same plot draws the outline of a plain string
+                fig = stroked("Outline"; color = :transparent)
+                @test !blank(fig)
+                @test only(FS.drawn_texts(fig)).string == "Outline"
+                @test maximum(abs.(only(FS.drawn_texts(fig)).box .- drawn_ink(fig))) <= 2.0
+                # the bar of a fraction takes the colour of its string and has no
+                # outline: where the glyphs are outlined in a colour of their own, it
+                # is not drawn
+                fig = stroked(L"\frac{a}{b}"; color = :transparent, strokewidth = 1)
+                @test maximum(abs.(only(FS.drawn_texts(fig)).box .- drawn_ink(fig))) <= 1.5
+                # nor is the bar of a string drawn transparent ink of the string beside it
+                fig = Figure(; size = (600, 450))
+                ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+                hidedecorations!(ax)
+                hidespines!(ax)
+                text!(
+                    ax,
+                    [Point2f(0.2, 0.5), Point2f(0.7, 0.5)];
+                    text = [L"A", L"\frac{a}{b}"],
+                    fontsize = 40,
+                    color = [Makie.RGBAf(0, 0, 0, 1), Makie.RGBAf(0, 0, 0, 0)],
+                )
+                Makie.update_state_before_display!(fig)
+                @test only(FS.drawn_texts(fig)).string == "\$A\$"
+                @test maximum(abs.(only(FS.drawn_texts(fig)).box .- drawn_ink(fig))) <= 1.0
                 # not measurable, left out: text of a three-dimensional scene, text turned
                 # out of the plane of the canvas, text that follows the transformation of
                 # the data

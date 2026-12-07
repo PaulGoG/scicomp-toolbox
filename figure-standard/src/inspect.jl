@@ -238,15 +238,19 @@ function glyph_collections(plot)
 end
 
 """
-    outlined(plot, j) -> Bool
+    outlined(plot, j) -> Vector{Bool}
 
-Whether the text plot `plot` draws an outline about the glyphs of its string `j`: a
-stroke of some width in a colour that is seen, either of which a plot can hold once or
-per string.
+For each glyph of string `j` of the text plot `plot`, whether it is drawn with an
+outline: a stroke of some width in a colour that is seen, as the plot hands both to the
+backend glyph by glyph. A plain string and a LaTeX string take the stroke of the plot,
+which holds it once or per string; rich text is drawn without an outline whatever the
+plot says.
 """
 function outlined(plot, j)
-    any(>(0), per_element(Makie.to_value(plot.strokewidth), j)) || return false
-    return !unseen(per_element(Makie.to_value(plot.strokecolor), j))
+    block = Makie.to_value(plot.text_blocks)[j]
+    widths = Makie.to_value(plot.text_strokewidth)
+    colours = Makie.to_value(plot.text_strokecolor)
+    return Bool[per_glyph(widths, k) > 0 && !unseen(per_glyph(colours, k)) for k in block]
 end
 
 "The colour of glyph `i` of `collection`, or `nothing` where the collection holds none."
@@ -263,8 +267,8 @@ end
 Whether glyph `i` of `collection` is drawn and leaves ink: CairoMakie skips the glyph 0,
 a glyph of size 0 covers nothing, a space has an outline without area, and a glyph in a
 fully transparent colour, which the `alpha` of the plot gives every glyph and rich text
-or a colour per string gives some, shows only where the plot draws an outline about the
-glyphs of its string (`outline`, see [`outlined`](@ref)).
+or a colour per string gives some, shows only where it is drawn with an outline
+(`outline`, see [`outlined`](@ref)).
 """
 function inked(collection, i, outline::Bool)
     collection.glyphs[i] == 0 && return false
@@ -290,7 +294,7 @@ function string_sizes(plot)
         outline = outlined(plot, j)
         largest = NaN
         for i in eachindex(collection.glyphs)
-            inked(collection, i, outline) || continue
+            inked(collection, i, outline[i]) || continue
             size_i = Float64(maximum(per_glyph(collection.scales, i)))
             largest = isnan(largest) ? size_i : max(largest, size_i)
         end
@@ -307,8 +311,9 @@ Turn [rad] and rectangle of the ink of each string of the text plot `plot`, the 
 glyphs, turned back by the turn. The rectangle is the union of the outlines of the glyphs
 and of the strokes the plot draws with them (fraction bars, radicals), where Makie's own
 boxes are those of the line. A stroke belongs to the string whose glyphs it lies nearest
-to. A string without ink has a rectangle of infinite corners; a plot without a glyph has
-none.
+to; one in a fully transparent colour or of no width, as a string that is not drawn has
+them, is left out. A string without ink has a rectangle of infinite corners; a plot
+without a glyph has none.
 """
 function ink_rectangles(plot)
     collections = glyph_collections(plot)
@@ -324,7 +329,7 @@ function ink_rectangles(plot)
         outline = outlined(plot, j)
         offset = offsets isa AbstractVector{<:Number} ? offsets : offsets[min(j, end)]
         first_inked =
-            findfirst(i -> inked(collection, i, outline), eachindex(collection.glyphs))
+            findfirst(i -> inked(collection, i, outline[i]), eachindex(collection.glyphs))
         angle =
             first_inked === nothing ? 0.0 :
             turn_angle(per_glyph(collection.rotations, first_inked))
@@ -332,7 +337,7 @@ function ink_rectangles(plot)
         u1 = v1 = -Inf
         for i in eachindex(collection.glyphs)
             k += 1
-            inked(collection, i, outline) || continue
+            inked(collection, i, outline[i]) || continue
             # the placed and the relative box carry the offset of the text alike: their
             # difference is the anchor of the string without it
             anchor = minimum(placed[k]) .- minimum(relative[k])
@@ -360,10 +365,17 @@ function ink_rectangles(plot)
         Makie.to_value(child.visible) || continue
         Makie.to_value(child.space) === :pixel || continue
         points = Makie.to_value(child.positions)
-        half = 0.5 * Float64(maximum(Makie.to_value(child.linewidth); init = 0.0))
+        colours = Makie.to_value(child.color)
+        widths = Makie.to_value(child.linewidth)
         for n in 1:2:(length(points) - 1)
             p, q = points[n], points[n + 1]
             (all(isfinite, p) && all(isfinite, q)) || continue
+            # a stroke takes the colour of its string: that of a string drawn fully
+            # transparent is not drawn, and would pass to the nearest string that is
+            (unseen(per_element(colours, n)) && unseen(per_element(colours, n + 1))) &&
+                continue
+            half = 0.5 * Float64(max(per_element(widths, n), per_element(widths, n + 1)))
+            half > 0 || continue
             best, distance = 0, Inf
             for (j, (angle, ink)) in enumerate(glyph_rectangles)
                 all(isfinite, ink) || continue
@@ -494,7 +506,7 @@ function lettering(plot)
         outline = outlined(plot, j)
         scales = Float64[
             maximum(per_glyph(collection.scales, i)) for
-            i in eachindex(collection.glyphs) if inked(collection, i, outline)
+            i in eachindex(collection.glyphs) if inked(collection, i, outline[i])
         ]
         isempty(scales) && continue
         largest = maximum(scales)
