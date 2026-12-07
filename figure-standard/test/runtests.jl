@@ -3021,6 +3021,40 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test_throws ArgumentError fit_margins!(fig; least_panel = 1.5)
                 @test_throws ArgumentError fit_margins!(fig; least_panel = NaN)
                 @test_throws ArgumentError fit_margins!(fig; least_panel = true)
+                # frames stand on whole units: for the last unit of an excess an axis can
+                # lose a unit to rounding, and a string all but served is not set aside
+                # for it. The last tick label of the x-axis moves with the frame. With
+                # the floors at the sizes the axes have and the margin set 0.8 units
+                # beyond where the label ends, a widening by 0.8 from a padding of 28
+                # makes the frame a unit narrower: the pass is refused, and no string is
+                # returned to be set aside. At 3 units beyond, the label is returned
+                beyond(excess) = begin
+                    fig = Figure(; size = (600, 400))
+                    Axis(
+                        fig[1, 1];
+                        limits = (0, 1, 0, 1),
+                        xticks = [0, 1],
+                        xtickformat = values -> ["0", "1000000"],
+                    )
+                    Makie.update_state_before_display!(fig)
+                    reach = 100 - FS.margin_excess(fig, 100.0)[2]
+                    margin = reach + excess
+                    @test FS.margin_excess(fig, margin)[2] ≈ excess atol = 1.0e-6
+                    before = state(fig)
+                    returned = FS.widen_side!(
+                        fig,
+                        margin,
+                        2,
+                        400,
+                        FS.panel_sizes(fig),
+                        Set{Tuple{UInt, Int, String}}(),
+                    )
+                    @test state(fig) == before
+                    [key[3] for key in returned]
+                end
+                @test isempty(beyond(0.8))
+                @test isempty(beyond(1.0))
+                @test beyond(3.0) == ["1000000"]
                 # a canvas too small for what it holds leaves its axes a unit wide or
                 # high: there is no room to give, the figure is refused and left as it is
                 fig = Figure(; size = (320, 260))

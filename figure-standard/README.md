@@ -347,7 +347,8 @@ whatever the share. A title too long for where its panel can
 stand, or the titles of two panels side by side that are longer than their panels, would
 come inside the canvas only with the panels pressed to nothing. Such a string is set
 aside and left to the check below; the strings beside it, a tick label that ends beyond
-the edge, are still given their room. Of two strings that cannot both be served, such as
+the edge, are still given their room. A string all but served, with at most a unit left
+when a widening would press an axis, keeps what it was given. Of two strings that cannot both be served, such as
 those two titles, one is. The function goes over the figure until that changes nothing,
 so a second call finds nothing to do. A figure whose canvas is too small for what it
 holds, so that an axis is left less than 10 units wide or high at the base size, is

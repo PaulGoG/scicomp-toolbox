@@ -591,7 +591,10 @@ and the height below which no axis may be taken, in the order of
 back and, where its gain was above 1, made once more without gain, the smallest step
 that can serve its string. If that presses an axis as well, the work ends and the
 strings the pass was made for, those with the largest excess on the side, are returned.
-In every other case the result is empty.
+An excess of at most a unit, twice `LAYOUT_TOLERANCE`, is left as it is instead: frames
+stand on whole units, so an axis can lose a unit to rounding for the last unit of an
+excess, and a string all but served would be set aside for it. In every other case the
+result is empty.
 """
 function widen_side!(fig::Figure, margin, side, least_height, floors, aside)
     opposite = (2, 1, 4, 3)[side]
@@ -612,6 +615,9 @@ function widen_side!(fig::Figure, margin, side, least_height, floors, aside)
                 gain, eased = 1.0, true
                 continue
             end
+            # frames stand on whole units, so the last unit of an excess can cost an axis
+            # a unit by rounding alone: a string all but served is not set aside for it
+            excess[side] <= 2 * LAYOUT_TOLERANCE && break
             return Tuple{UInt, Int, String}[
                 key for (key, each) in found if
                 !(key in aside) && each[side] >= excess[side] - LAYOUT_TOLERANCE
@@ -718,7 +724,8 @@ the panels to nothing. A string that a widening could serve only below that shar
 aside and no longer counts on that side and the one opposite: the two get back the
 padding they had and are widened anew for the other strings, so that a tick label beside
 such a title is still given its room. Once the others are served, the strings set aside
-are tried once more from where the figure then stands. Of two strings that cannot both
+are tried once more from where the figure then stands. A string all but served, with at
+most a unit of excess left when a pass presses an axis, keeps what it was given. Of two strings that cannot both
 be served, such as the two titles, one is, and which one follows from the order of the
 passes. The figure needs shorter text or another layout there, and `layout_findings`
 reports what leaves the canvas.
