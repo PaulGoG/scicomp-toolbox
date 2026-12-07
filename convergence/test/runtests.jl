@@ -577,6 +577,11 @@ end
         )
         @test 1e-31 < published_e_ext(faint) < 1e-29
         @test faint.extrapolated_relative_error ≈ published_e_ext(faint) rtol = 1e-9
+        # and values 310 decades apart, where e_a = |ε21/φ1| leaves the range and e_ext
+        # is 1: φ_ext = φ1 − ε21 at an order of 1 on a ratio of 2
+        apart = grid_convergence([1.0, 2.0, 4.0], [1e-200, 1e110, 3e110])
+        @test published_e_ext(apart) ≈ 1 rtol = 1e-12
+        @test apart.extrapolated_relative_error ≈ published_e_ext(apart) rtol = 1e-9
         # step sizes distinct only beyond Float64 are one level
         @test_throws "as Float64" grid_convergence(
             BigFloat[1, 1 + big"1e-30", 2],

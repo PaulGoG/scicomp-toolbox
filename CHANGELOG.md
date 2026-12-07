@@ -53,10 +53,10 @@ a change belongs to it.
 
 - `Convergence` 0.2.3: the extrapolated relative error e_ext of the three-grid procedure
   was formed from the difference φ_ext − φ₁, which loses the digits of an e_ext near the
-  rounding of φ₁ and gave 0 below it; it is now taken as e_a |φ₁/φ_ext| / (r21^p − 1),
-  from the quotient φ_ext is formed with. Step sizes given in another type than `Float64` that
-  are distinct only beyond its precision, or leave its range, are refused where they
-  gave an order of ±Inf or the message that no positive order exists.
+  rounding of φ₁ and gave 0 below it; it is now taken as |ε21/φ_ext| / (r21^p − 1). Step
+  sizes given in another type than `Float64` that are distinct only beyond its precision,
+  or leave its range, are refused where they gave an order of ±Inf or the message that no
+  positive order exists.
 - `FigureStandard`: `size_to_panels!` sets the height of the canvas alone. It handed the
   canvas to `resize_to_layout!` and set the width back; on a canvas too small for what it
   holds, the layout of Makie did not always come to rest after that change of width and

@@ -373,10 +373,11 @@ equation has rᵖ + 1.
 
 The differences rᵖ - 1 are taken as expm1(p ln r) and φ_ext as φ₁ - ε₂₁ / (r₂₁ᵖ - 1), the
 same value without the product r₂₁ᵖ φ₁, so that a small order loses no digits and a large
-one does not overflow before r₂₁ᵖ does. e_ext is taken from the same quotient, as
-e_a |φ₁/φ_ext| / (r₂₁ᵖ - 1): the difference φ_ext - φ₁ would lose the digits of an e_ext
-near the rounding of φ₁ and return 0 below it, and ε₂₁ / (r₂₁ᵖ - 1) by itself can leave
-the range of a Float64 for values of the size of 10⁻³⁰⁰.
+one does not overflow before r₂₁ᵖ does. e_ext is taken as |ε₂₁/φ_ext| / (r₂₁ᵖ - 1): the
+difference φ_ext - φ₁ would lose the digits of an e_ext near the rounding of φ₁ and
+return 0 below it, and neither ε₂₁ / (r₂₁ᵖ - 1) nor e_a stays in the range of a Float64
+for every set of values (10⁻³³⁰ for values of 10⁻³⁰⁰, 10³¹⁰ for φ₁ = 10⁻²⁰⁰ beside
+φ₂ = 10¹¹⁰).
 
 References: I. B. Celik, U. Ghia, P. J. Roache, C. J. Freitas, H. Coleman and
 P. E. Raad, J. Fluids Eng. 130(7), 078001 (2008), doi:10.1115/1.2960953;
@@ -465,7 +466,7 @@ function grid_convergence(
         p,
         extrapolated,
         relative_error,
-        relative_error * abs(φ1 / extrapolated) / growth21,
+        abs(ε21 / extrapolated) / growth21,
         gci_fine,
         gci_medium,
         gci_medium / ((growth21 + 1) * gci_fine),
