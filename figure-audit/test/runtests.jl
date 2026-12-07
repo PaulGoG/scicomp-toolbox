@@ -829,6 +829,23 @@ hocr_word(
                     frame(cr, 178MM, 100MM)
                 end
                 @test status_of(audit(exact, 178), :text_size) == :pass
+                # the premise of the resolution: pdftohtml reports sizes in thirds of a
+                # point, rounded to the nearest. 8.2 pt reads 25/3, 8.5 pt reads 26/3 and
+                # 8.8 pt reads 26/3 as well, to the 0.1 % that the whole-numbered page
+                # width adds on a figure of this width
+                thirds = draw_pdf(joinpath(scratch, "thirds.pdf"), 178MM, 100MM) do cr
+                    show_label(cr, 8.2, 30, 30, "Eight point two")
+                    show_label(cr, 8.5, 30, 60, "Eight point five")
+                    show_label(cr, 8.8, 30, 90, "Eight point eight")
+                    frame(cr, 178MM, 100MM)
+                end
+                read_sizes = Dict(
+                    run.text => run.size for
+                    run in read_figure(thirds, Val(:pdf)).text_runs
+                )
+                @test read_sizes["Eight point two"] ≈ 25 / 3 rtol = 1.0e-3
+                @test read_sizes["Eight point five"] ≈ 26 / 3 rtol = 1.0e-3
+                @test read_sizes["Eight point eight"] ≈ 26 / 3 rtol = 1.0e-3
                 # printed 130 mm wide the lettering is 9 × 130 / 178 = 6.6 pt, named first
                 report = audit(scripts, 130)
                 @test status_of(report, :text_size) == :fail

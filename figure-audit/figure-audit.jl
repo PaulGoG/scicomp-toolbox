@@ -1636,8 +1636,12 @@ PDF text sizes scaled to the target width: the smallest lettering against
 [`script_flags`](@ref), against `min_script_pt`. A size is read from the file to
 `SIZE_RESOLUTION_PT` times the scale. One that reads at its minimum or above passes; one
 that reads below it by more than that resolution fails; one that reads below it by less
-may be at the minimum and gives a warning, lettering named before scripts. Skipped for
-PNG, SVG and files without text.
+may be at the minimum and gives a warning, lettering named before scripts. The benefit
+of the doubt goes one way: a size that reads at its minimum passes although it may have
+been set up to that resolution below it, so a pass holds to within the resolution. The
+width of the page, which `pdftohtml` reports as a whole number as well, adds up to 0.3 %
+to a reading on a figure 40 mm wide and is not counted. Skipped for PNG, SVG and files
+without text.
 """
 function check_text_size(figure::PdfFigure, settings::AuditSettings, target_mm::Float64)
     runs = figure.text_runs

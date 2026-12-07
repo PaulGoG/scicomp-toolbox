@@ -86,7 +86,8 @@ whole numbers of a third of a point, rounded to the nearest, so a size is known 
 ±0.17 pt, times the scale to the printed width. A size that reads at its minimum or
 above passes, one that reads below it by more than that fails, and one that reads below
 it by less may be at the minimum: it gives a warning, which `--strict` counts as a
-failure. The
+failure. A pass therefore holds to within that resolution: a size that reads at its
+minimum may have been set a sixth of a point below it. The
 resolution of an image embedded in a PDF is the one `pdfimages -list` reports for the
 page, divided by the scale factor. An SVG produced by Cairo or Makie draws glyphs as
 outlines; only live `<text>` elements are counted, and their fonts depend on where the
