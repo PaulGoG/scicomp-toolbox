@@ -19,11 +19,13 @@ Throws `ArgumentError`, before anything is changed, when no pair is given, when 
 listed twice or is not a row of the layout, when a height is not positive and finite,
 and when a row that is not listed has no height of its own.
 
-Throws as well, before anything is changed, when an axis whose width the layout settles
-is left less than the padding of the standard, 10 units at the base size, once its tick
-labels are known ([`check_room`](@ref)): the canvas is too narrow for what it holds,
-which no height mends, and the layout of Makie does not always come to rest when such a
-figure is resized (MakieOrg/Makie.jl#5939).
+Throws as well, before anything is changed, when the cell of an axis is left less than
+the padding of the standard in a width that the layout settles, 10 units at the base
+size, once the tick labels are known ([`check_room`](@ref)): the canvas is too narrow for
+what it holds, which no height mends, and the layout of Makie does not always come to
+rest when such a figure is resized (MakieOrg/Makie.jl#5939). The cell is judged, not the
+frame: under a locked aspect a frame is as narrow as its row is low, and that is what
+this function cures.
 
 # Example
 ```julia
@@ -58,7 +60,7 @@ function size_to_panels!(fig::Figure, rows::Pair{<:Integer, <:Real}...)
             ),
         )
     end
-    check_room(fig, (1,))
+    check_room(fig, (1,); frame = false)
     for (row, height) in rows
         rowsize!(layout, row, Fixed(Float64(height)))
     end
@@ -68,53 +70,65 @@ function size_to_panels!(fig::Figure, rows::Pair{<:Integer, <:Real}...)
 end
 
 """
-    sized_by_layout(block, d) -> Bool
+    sized_by_layout(block, d; frame::Bool = true) -> Bool
 
-Whether the layout settles the width (`d = 1`) or the height (`d = 2`) of the frame of
-`block`: the block is given none of its own, as a number or as `Fixed`, and not every
-column or row it spans has a fixed size. A frame made thin on purpose is not one the
-canvas has left too little. An `Axis` with a locked aspect counts as settled by the
-layout in both directions unless it has a size of its own: its frame is the part of its
-cell the aspect leaves, which a row of fixed height does not decide.
+Whether the layout settles the width (`d = 1`) or the height (`d = 2`) of `block`: the
+block is given none of its own, as a number or as `Fixed`, it stands in a layout, and at
+no level of the layouts around it does every column or row it spans have a fixed size.
+A frame made thin on purpose, by itself or by the row of a layout it is nested in, is
+not one the canvas has left too little.
+
+With `frame = true` the question is asked of the frame of an axis: under a locked aspect
+that is the part of its cell the aspect leaves, which counts as settled by the layout in
+both directions, whatever the rows and columns say. With `frame = false` it is asked of
+the cell the layout gives the block.
 """
-function sized_by_layout(block, d)
+function sized_by_layout(block, d; frame::Bool = true)
     own = d == 1 ? block.width[] : block.height[]
     (own isa Real || own isa Fixed) && return false
-    (block isa Axis && block.aspect[] !== nothing) && return true
     content = block.layoutobservables.gridcontent[]
     content === nothing && return false
-    layout = content.parent
-    layout isa Makie.GridLayout || return false
-    span = d == 1 ? content.span.cols : content.span.rows
-    sizes = d == 1 ? layout.colsizes : layout.rowsizes
-    offset = layout.offsets[d == 1 ? 2 : 1]
-    return !all(k -> sizes[k - offset] isa Fixed, span)
+    (frame && block isa Axis && block.aspect[] !== nothing) && return true
+    # the layout that holds the block, then the layouts that hold that one
+    while content !== nothing
+        layout = content.parent
+        layout isa Makie.GridLayout || return false
+        span = d == 1 ? content.span.cols : content.span.rows
+        sizes = d == 1 ? layout.colsizes : layout.rowsizes
+        offset = layout.offsets[d == 1 ? 2 : 1]
+        all(k -> sizes[k - offset] isa Fixed, span) && return false
+        content = layout.layoutobservables.gridcontent[]
+    end
+    return true
 end
 
 """
-    check_room(fig::Figure, dimensions) -> Float64
+    check_room(fig::Figure, dimensions; frame::Bool = true) -> Float64
 
 Throw `ArgumentError` when the canvas of `fig` is too small for what it holds: an axis,
-of whatever kind, whose frame is left less than the padding of the standard, 10 units at
-the base size, in one of `dimensions` (1 for the width, 2 for the height) that the
-layout settles ([`sized_by_layout`](@ref)); a frame that a locked aspect leaves without
-area is refused alike. Such a figure has no room to give, and the
-layout of Makie does not always come to rest when its padding or its canvas is changed:
-the call ends in a stack overflow (MakieOrg/Makie.jl#5939). The limits are settled
-first, since the tick labels decide what is left to the frames; nothing else is changed.
-Returns that least length.
+of whatever kind, that is left less than the padding of the standard, 10 units at the
+base size, in one of `dimensions` (1 for the width, 2 for the height) that the layout
+settles ([`sized_by_layout`](@ref)). With `frame = true` the frame of the axis is
+measured, and one that a locked aspect leaves without area is refused alike; with
+`frame = false` the cell the layout gives the axis, of which a locked aspect takes a
+part. Such a figure has no room to give, and the layout of Makie does not always come to
+rest when its padding or its canvas is changed: the call ends in a stack overflow
+(MakieOrg/Makie.jl#5939). The limits are settled first, since the tick labels decide
+what is left to the axes; nothing else is changed. Returns that least length.
 """
-function check_room(fig::Figure, dimensions)
+function check_room(fig::Figure, dimensions; frame::Bool = true)
     Makie.update_state_before_display!(fig)
     room = standard_sizes(; fontsize = figure_fontsize(fig)).padding
     axes = [block for block in fig.content if block isa Makie.AbstractAxis]
     for (k, block) in enumerate(axes)
-        panel = Float64.(block.scene.viewport[].widths)
-        any(d -> sized_by_layout(block, d) && panel[d] < room, dimensions) || continue
+        area = frame ? block.scene.viewport[] : block.layoutobservables.computedbbox[]
+        left = Float64.(area.widths)
+        any(d -> sized_by_layout(block, d; frame) && left[d] < room, dimensions) || continue
+        what = frame ? "" : "a cell of "
         throw(
             ArgumentError(
-                "axis $k of the figure is left $(round(panel[1]; digits = 1)) by " *
-                "$(round(panel[2]; digits = 1)) units, less than $room: the canvas is " *
+                "axis $k of the figure is left $(what)$(round(left[1]; digits = 1)) by " *
+                "$(round(left[2]; digits = 1)) units, less than $room: the canvas is " *
                 "too small for what it holds, or the aspect of the axis leaves it no area",
             ),
         )

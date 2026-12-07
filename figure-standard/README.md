@@ -198,10 +198,11 @@ size_to_panels!(fig, 2 => width * 4 / 6)     # the axis is in row 2
 ```
 
 The canvas has to be wide enough for what it holds: a figure in which labels and legends
-leave an axis less than 10 units wide is refused, since no height mends that. On such a
-figure the layout of Makie 0.24 can also fail to come to rest when the canvas is resized
-([Makie.jl#5939](https://github.com/MakieOrg/Makie.jl/issues/5939)), which ends the
-session. The width is chosen first, with `canvas_size`, and the rows are sized then.
+leave the cell of an axis less than 10 units wide is refused, since no height mends that.
+On such a figure the layout of Makie 0.24 can also fail to come to rest when the canvas
+is resized ([Makie.jl#5939](https://github.com/MakieOrg/Makie.jl/issues/5939)), which
+ends the session. The width is chosen first, with `canvas_size`, and the rows are sized
+then.
 
 A legend set in one row can be wider than a narrow canvas. `fit_legend!(fig, legend)`,
 called once the legend and the axes are in place, leaves a legend that fits as it is,

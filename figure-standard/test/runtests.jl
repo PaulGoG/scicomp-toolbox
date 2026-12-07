@@ -3122,6 +3122,30 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 Makie.update_state_before_display!(fig)
                 @test only(FS.panel_sizes(fig))[2] < 2
                 @test_throws ArgumentError fit_margins!(fig)
+                # a row of fixed height counts at whatever level of nested layouts it
+                # stands: two strips of 5 units in a layout of their own, in a row of 20
+                fig = Figure(; size = (600, 450))
+                Axis(fig[1, 1])
+                strips = GridLayout(fig[2, 1])
+                hidedecorations!(Axis(strips[1, 1]))
+                hidedecorations!(Axis(strips[2, 1]))
+                rowsize!(fig.layout, 2, Fixed(20))
+                Makie.update_state_before_display!(fig)
+                @test last(FS.panel_sizes(fig))[2] == 5
+                @test fit_margins!(fig) isa Figure
+                # and in a layout grown upwards and to the left, where rows are counted
+                # from 0: a legend above, a label beside, a strip in a row fixed at 8
+                fig = Figure(; size = (600, 450))
+                main = Axis(fig[1, 1])
+                lines!(main, 0:1, 0:1; label = "Series")
+                Legend(fig[0, 1], main)
+                Label(fig[1, 0], "Side"; rotation = pi / 2, tellheight = false)
+                hidedecorations!(Axis(fig[2, 1]))
+                rowsize!(fig.layout, 2, Fixed(8))
+                Makie.update_state_before_display!(fig)
+                @test fig.layout.offsets == (-1, -1)
+                @test last(FS.panel_sizes(fig))[2] == 8
+                @test fit_margins!(fig) isa Figure
                 # size_to_panels! gives rows their height and cannot mend a width: panels
                 # left a unit high by a low canvas are what it is for, panels left
                 # without width are refused, and the figure stays as it is
@@ -3146,6 +3170,22 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 before = state(fig)
                 @test_throws ArgumentError size_to_panels!(fig, 1 => 200)
                 @test state(fig) == before
+                # under a locked aspect a frame is as narrow as its row is low: the cells
+                # are judged, 74 units wide here, and the rows of 100 give frames 74 square
+                fig = Figure(; size = (320, 260))
+                for row in 1:3, column in 1:2
+                    Axis(
+                        fig[row, column];
+                        xlabel = "x",
+                        ylabel = "y",
+                        title = "Title",
+                        aspect = AxisAspect(1),
+                    )
+                end
+                Makie.update_state_before_display!(fig)
+                @test all(panel -> maximum(panel) <= 2, FS.panel_sizes(fig))
+                size_to_panels!(fig, 1 => 100, 2 => 100, 3 => 100)
+                @test all(panel -> panel[1] == panel[2] > 60, FS.panel_sizes(fig))
                 # the canvas takes the height resize_to_layout! would give it, to the unit
                 twin() = begin
                     fig = Figure(; size = canvas_size())
