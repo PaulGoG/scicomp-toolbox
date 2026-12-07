@@ -6,6 +6,25 @@ a change belongs to it.
 
 ## 2026-12-07
 
+### Added
+
+- `Convergence` 0.2.4: `--formal-order P` with `--quantity`, the key `formal_order` of
+  `[fit]` and `asymptotic_ratio(grid, formal_order)` give the ratio
+  GCI32 / (r21^p GCI21) with both indices at the formal order p_f of the scheme. It is
+  |φ₁/φ₂| r^(p − p_f) at a constant refinement ratio and 1 in the asymptotic range of a
+  scheme of that order: the form of the ratio that tests something. The report prints it
+  below the ratio at the observed order, and the three-grid CSV has two columns more,
+  `formal_order` and `formal_ratio`, `NaN` without a formal order.
+
+### Changed
+
+- `FigureStandard` 0.3.0: the theme pads 13 units at the top, where it padded 10. Half of
+  a tick label at the upper end of a y-axis stands about 8 units above the frame, which
+  the layout does not measure, and came within 2 units of the edge; `fit_margins!` then
+  raised the top padding of every such figure to 12.9. A figure of the standard now keeps
+  the margin by itself, and panels with and without a tick at the upper end have the same
+  height. The gallery images are redrawn.
+
 ### Fixed
 
 - `Convergence` 0.2.3: the extrapolated relative error e_ext of the three-grid procedure
