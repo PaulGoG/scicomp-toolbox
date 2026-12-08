@@ -80,10 +80,15 @@ never needs it, and the dispatcher does not list `standalone/` as a tool.
 Julia 1.12 or later through [juliaup](https://github.com/JuliaLang/juliaup). Every
 environment declares `julia = "1.12"` and bounds each dependency in `[compat]`. Manifests
 are not tracked: an environment is resolved on its first run by the Julia release that
-runs it, and resolved anew on the first run after its `Project.toml` has changed, as
-after a `git pull` that moved a `[compat]` bound: Julia loads what a manifest names
-whether `[compat]` still admits it or not. Linux is the primary platform and the one CI
-covers;
+runs it, and resolved again on the first run after its own `Project.toml` has changed,
+as after a `git pull` that moved a `[compat]` bound: Julia loads what a manifest names
+whether `[compat]` still admits it or not. The versions of the manifest are kept where
+the bounds admit them, which needs no network; where they do not, the environment is
+updated as a whole, which does. An environment that takes a package by path, as
+`figure-standard/gallery` takes FigureStandard, does not see a change in the project
+file of that package: `Pkg.resolve()` there after such a change. A first run writes the
+manifest, so a tool is run once before a job array starts it many times over. Linux is
+the primary platform and the one CI covers;
 `hardware-diagnostics` has also run on macOS/arm64 with the Metal backend. GPU packages
 (`CUDA`, `AMDGPU`, `Metal`, `oneAPI`) are not dependencies of any tool: the one matching
 the hardware goes into an environment of its own together with the tool, which
