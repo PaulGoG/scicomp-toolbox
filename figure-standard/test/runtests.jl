@@ -3445,27 +3445,57 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 before = state(fig)
                 @test fit_margins!(fig; margin = 40) isa Figure
                 @test state(fig) == before
-                # the floors of a widening are measured without padding, and without it
-                # a column that is an Aspect of its row grows with the row: beside one
-                # of ratio 3 the first axis, 26 units wide, was left 1 unit on the way.
-                # A figure with an Aspect size is not put through that state
+                # A figure with an Aspect size is left as it is, and no frame of it
+                # changes on the way. The floors of a widening are measured without
+                # padding, and without it a column that is an Aspect of its row grows
+                # with the row: beside one of ratio 3 the first axis, 26 units wide, was
+                # left 1 unit on the way. The frame of that axis is watched during the
+                # call; that a change of the layout reaches the watcher is shown after
+                # it, with 5 units more padding on the left
                 fig = Figure(; size = (880, 300))
                 thin = Axis(fig[1, 1])
                 Axis(fig[1, 2])
                 colsize!(fig.layout, 2, Aspect(1, 3))
                 Makie.update_state_before_display!(fig)
-                @test 20 < FS.panel_sizes(fig)[1][1] < 30
-                narrowest = Ref(Inf)
-                Makie.on(thin.scene.viewport) do frame
-                    return narrowest[] = min(narrowest[], frame.widths[1])
-                end
+                width = FS.panel_sizes(fig)[1][1]
+                @test 20 < width < 30
+                seen = Float64[]
+                Makie.on(frame -> push!(seen, frame.widths[1]), thin.scene.viewport)
                 before = state(fig)
                 @test fit_margins!(fig; margin = 40) isa Figure
                 @test state(fig) == before
-                @test narrowest[] > 20
-                # a canvas lower than its rows need still takes their height, and nothing
-                # else of the figure changes: a row that is an Aspect of a column fixed
-                # at 500 is 400 high on a canvas of 300
+                @test isempty(seen)
+                start, canvas = FS.layout_padding(fig), size(fig.scene)
+                fig.layout.alignmode =
+                    Makie.GridLayoutBase.Outside((start .+ [5, 0, 0, 0])...)
+                Makie.GridLayoutBase.update!(fig.layout)
+                @test !isempty(seen) && all(w -> abs(w - (width - 5)) <= 1, seen)
+                FS.restore_padding!(fig, start, canvas)
+                @test state(fig) == before
+                # Its canvas is not raised to the height of its rows either. Under a row
+                # fixed at 400 on a canvas 300 high a Relative row grows with the canvas,
+                # and the column that is an Aspect of it took the width of the one beside
+                # it: the call returned a canvas 886 high with two frames 1 unit wide,
+                # where they were 383
+                fig = Figure(; size = (700, 300))
+                Axis(fig[1, 1])
+                beside = Axis(fig[2, 1])
+                Axis(fig[2, 2])
+                rowsize!(fig.layout, 1, Fixed(400))
+                rowsize!(fig.layout, 2, Relative(0.5))
+                colsize!(fig.layout, 2, Aspect(2, 2))
+                Makie.update_state_before_display!(fig)
+                @test all(panel -> all(>=(100), panel), FS.panel_sizes(fig))
+                seen = Float64[]
+                Makie.on(frame -> push!(seen, frame.widths[1]), beside.scene.viewport)
+                before = state(fig)
+                for margin in (5, 40)
+                    @test fit_margins!(fig; margin) isa Figure
+                    @test state(fig) == before
+                end
+                @test isempty(seen)
+                # and a row that is an Aspect of a column fixed at 500, 400 high on a
+                # canvas of 300, stays cut off: layout_findings is there for that
                 fig = Figure(; size = (700, 300))
                 Axis(fig[1, 1])
                 colsize!(fig.layout, 1, Fixed(500))
@@ -3473,9 +3503,8 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 Makie.update_state_before_display!(fig)
                 before = state(fig)
                 @test fit_margins!(fig) isa Figure
-                @test size(fig.scene)[1] == 700
-                @test size(fig.scene)[2] > 400
-                @test (state(fig)[1], state(fig)[3]) == (before[1], before[3])
+                @test state(fig) == before
+                @test size(fig.scene) == (700, 300)
                 # a frame that fills a thin cell at the far side of a wide canvas, where
                 # the single precision of the edges of the cell is coarsest, is not taken
                 # for one its aspect holds. The cell has the ratio of the aspect, by a

@@ -365,11 +365,12 @@ refused with an `ArgumentError` and left as it is: it needs a larger canvas or f
 panels, not padding. An axis given a small size of its own, or one in a row or column
 of fixed size, is not refused; a frame that a locked aspect holds under 10 units, in the
 dimension it takes from the other one, is. No widening takes more at a time than the
-axis with the least to give could give by itself, and the padding of a figure with a row or column of
-`Aspect` size is not widened at all: on a figure whose axes are collapsed on the way the
-layout of Makie 0.24 can fail to come to rest
-([Makie.jl#5939](https://github.com/MakieOrg/Makie.jl/issues/5939)). `layout_findings`
-reports what is left out.
+axis with the least to give could give by itself: on a figure whose axes are collapsed
+on the way the layout of Makie 0.24 can fail to come to rest
+([Makie.jl#5939](https://github.com/MakieOrg/Makie.jl/issues/5939)). A figure with a row
+or column of `Aspect` size is left as it is, padding and canvas: there one size follows
+another, and a wider padding or a canvas raised to the height of its rows can leave an
+axis a unit wide. `layout_findings` reports what is left out.
 
 `layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
 `LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the
