@@ -85,9 +85,11 @@ a change belongs to it.
   positive order exists.
 - `Convergence` 0.2.4: values so large, or so far apart, that a difference between two
   of them, the extrapolated value, e_a, e_ext or an index leaves the range of a
-  `Float64` are refused. Values of the size of 10³⁰⁷ gave an extrapolated relative error
-  of 0 beside an infinite φ_ext, on which the report ended in an `InexactError`; an order
-  near 1024 gave a fine index of 0 and an infinite ratio of the indices.
+  `Float64` are refused, and so is an index, an e_ext or a ratio of the indices below
+  the smallest normal number. Values of the size of 10³⁰⁷ gave an extrapolated relative
+  error of 0 beside an infinite φ_ext, on which the report ended in an `InexactError`;
+  an order near 1024 gave a fine index of one or no digit and a ratio of the indices of
+  1.4 or infinity where it is 1.
 - `FigureStandard`: `size_to_panels!` sets the height of the canvas alone. It handed the
   canvas to `resize_to_layout!` and set the width back; on a canvas too small for what it
   holds, the layout of Makie did not always come to rest after that change of width and
@@ -104,7 +106,9 @@ a change belongs to it.
   axis with the least to give could give alone. A widening that collapses an axis was
   taken back afterwards, but the layout of Makie could overflow on the way: beside a
   column of fixed width, panels 66 units wide and a label 71 units beyond the left edge
-  ended the call in a stack overflow.
+  ended the call in a stack overflow. The padding of a figure with a row or column of
+  `Aspect` size is not widened: what follows another size can be left without room by a
+  pass that spares every axis. `layout_findings` reports what is left out there.
 
 ## 2026-12-06
 
