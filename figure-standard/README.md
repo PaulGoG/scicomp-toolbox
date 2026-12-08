@@ -197,11 +197,13 @@ width = ax.scene.viewport[].widths[1]
 size_to_panels!(fig, 2 => width * 4 / 6)     # the axis is in row 2
 ```
 
-The canvas has to be wide enough for what it holds: a figure in which the call would
-leave the frame of an axis less than 10 units wide is refused, since no height mends
-that. Under a locked aspect the frame is judged at the heights given: one that is narrow
-because its row is low is what the call cures, one whose aspect leaves it no width is
-not.
+The canvas has to be wide enough for what it holds: a figure in which labels and legends
+leave an axis less than 10 units wide is refused, since no height mends that; a column
+made narrow on purpose is not. A figure in which a locked aspect holds a frame under 10
+units, in width or in height, is refused as well. That includes an aspect in a row the
+canvas has left low, where heights would mend it: the figure is made on a canvas high
+enough for its rows, or without the aspect, since the heights given here set the shape
+of a panel as an aspect does.
 On such a figure the layout of Makie 0.24 can also fail to come to rest when the canvas
 is resized ([Makie.jl#5939](https://github.com/MakieOrg/Makie.jl/issues/5939)), which
 ends the session. The width is chosen first, with `canvas_size`, and the rows are sized
@@ -360,8 +362,8 @@ so a second call finds nothing to do. A figure whose canvas is too small for wha
 holds, so that an axis is left less than 10 units wide or high at the base size, is
 refused with an `ArgumentError` and left as it is: it needs a larger canvas or fewer
 panels, not padding. An axis given a small size of its own, or one in a row or column
-of fixed size, is not refused; a frame that a locked aspect leaves without width or
-height is.
+of fixed size, is not refused; a frame that a locked aspect holds under 10 units, in the
+dimension it takes from the other one, is.
 
 `layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
 `LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the

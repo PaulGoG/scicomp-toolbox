@@ -3130,6 +3130,23 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 Makie.update_state_before_display!(fig)
                 @test only(FS.panel_sizes(fig)) == (4, 40)
                 @test_throws ArgumentError fit_margins!(fig)
+                # and of a square under an aspect of 1 in a row fixed at 8: the width is
+                # the aspect's doing. A square strip is made with a width and a height of
+                # its own, or with a column tied to the row, as below
+                fig = thin(
+                    (2, 1),
+                    (; aspect = AxisAspect(1)),
+                    fig -> rowsize!(fig.layout, 2, Fixed(8)),
+                )
+                @test last(FS.panel_sizes(fig)) == (8, 8)
+                @test_throws ArgumentError fit_margins!(fig)
+                fig = thin(
+                    (2, 2),
+                    (; width = 8, height = 8, aspect = AxisAspect(1)),
+                    identity,
+                )
+                @test last(FS.panel_sizes(fig)) == (8, 8)
+                @test fit_margins!(fig) isa Figure
                 # while the dimension in which the frame fills a cell made small on
                 # purpose is not refused under an aspect either: a strip 32 by 8
                 fig = thin(
@@ -3205,8 +3222,11 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 before = state(fig)
                 @test_throws ArgumentError size_to_panels!(fig, 1 => 200)
                 @test state(fig) == before
-                # under a locked aspect a frame is as narrow as its row is low: the cells
-                # are judged, 74 units wide here, and the rows of 100 give frames 74 square
+                # under a locked aspect a frame is as narrow as its row is low. Heights
+                # would mend it, and the figure is refused all the same: fixing the rows
+                # of a figure whose frames an aspect has collapsed is where the layout
+                # of Makie overflows (with equal scales and data 10 wide by 2 × 10⁴ high
+                # on this canvas it did, in a process of its own)
                 fig = Figure(; size = (320, 260))
                 for row in 1:3, column in 1:2
                     Axis(
@@ -3219,12 +3239,14 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 end
                 Makie.update_state_before_display!(fig)
                 @test all(panel -> maximum(panel) <= 2, FS.panel_sizes(fig))
-                size_to_panels!(fig, 1 => 100, 2 => 100, 3 => 100)
-                @test all(panel -> panel[1] == panel[2] > 60, FS.panel_sizes(fig))
-                # the frame is judged as the call leaves it: an aspect that leaves no
-                # width at the heights given is refused, 300 × 0.02 = 6 units here, and
-                # one that does is not, 300 × 0.2 = 60. The first is a figure on which
-                # the layout of Makie overflows once its rows are fixed
+                before = state(fig)
+                @test_throws ArgumentError size_to_panels!(
+                    fig,
+                    1 => 100,
+                    2 => 100,
+                    3 => 100,
+                )
+                @test state(fig) == before
                 low(aspect) = begin
                     fig = Figure(; size = (400, 100))
                     for row in 1:2, column in 1:2
@@ -3234,22 +3256,36 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     Makie.update_state_before_display!(fig)
                     fig
                 end
-                fig = low(AxisAspect(0.02))
-                @test all(panel -> panel[1] < 10, FS.panel_sizes(fig))
-                before = state(fig)
-                @test_throws "leaves it no width" size_to_panels!(fig, 1 => 300, 2 => 300)
-                @test state(fig) == before
-                fig = low(AxisAspect(0.2))
-                @test all(panel -> panel[1] < 10, FS.panel_sizes(fig))
+                for aspect in (AxisAspect(0.02), AxisAspect(0.2), DataAspect())
+                    fig = low(aspect)
+                    before = state(fig)
+                    @test_throws ArgumentError size_to_panels!(fig, 1 => 300, 2 => 300)
+                    @test state(fig) == before
+                end
+                # without an aspect the same canvas is what the function is for
+                fig = low(nothing)
+                @test all(panel -> panel[1] > 10 && panel[2] <= 2, FS.panel_sizes(fig))
                 size_to_panels!(fig, 1 => 300, 2 => 300)
-                @test all(panel -> panel == (60, 300), FS.panel_sizes(fig))
-                # under equal scales the ratio is that of the limits: data 10 wide and
-                # 2 × 10⁴ high leave 300 × 5 × 10⁻⁴ of a unit
-                fig = low(DataAspect())
-                @test_throws "leaves it no width" size_to_panels!(fig, 1 => 300, 2 => 300)
-                # a column of fixed width does not excuse a frame the aspect leaves
-                # without width, 200 × 0.02 = 4 units in a column of 150, while a column
-                # made 8 units wide on purpose is left alone
+                @test all(panel -> panel[2] == 300, FS.panel_sizes(fig))
+                # a frame that the aspect holds without height is refused as one without
+                # width is, before anything is changed: equal scales, data 10⁵ by 2
+                fig = Figure(; size = (600, 450))
+                flat = Axis(fig[1, 1]; aspect = DataAspect())
+                lines!(flat, [0, 1.0e5], [0, 2])
+                Makie.update_state_before_display!(fig)
+                @test only(FS.panel_sizes(fig))[2] < 2
+                before = state(fig)
+                @test_throws ArgumentError size_to_panels!(fig, 1 => 300)
+                @test state(fig) == before
+                # so is one under an axis with a height of its own, 4 by 40
+                fig = Figure(; size = (600, 450))
+                Axis(fig[1, 1]; height = 40, aspect = AxisAspect(0.1))
+                Makie.update_state_before_display!(fig)
+                @test only(FS.panel_sizes(fig)) == (4, 40)
+                @test_throws ArgumentError size_to_panels!(fig, 1 => 300)
+                # a column of fixed width does not excuse a frame the aspect holds at 150
+                # × 0.02-th of its height, while a column made 8 units wide on purpose is
+                # left alone
                 narrow(width, aspect) = begin
                     fig = Figure(; size = (600, 450))
                     Axis(fig[1, 1]; aspect)
@@ -3258,43 +3294,55 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     Makie.update_state_before_display!(fig)
                     fig
                 end
-                @test_throws "leaves it no width" size_to_panels!(
+                @test_throws ArgumentError size_to_panels!(
                     narrow(150, AxisAspect(0.02)),
                     1 => 200,
                 )
                 fig = narrow(8, nothing)
                 size_to_panels!(fig, 1 => 200)
                 @test first(FS.panel_sizes(fig)) == (8, 200)
-                # in a nested layout the height a row gives the axis is not told from the
-                # rows of the figure: the frame is judged as it stands
-                fig = Figure(; size = (400, 100))
-                inner = GridLayout(fig[1, 1])
-                for row in 1:2
-                    Axis(inner[row, 1]; xlabel = "x", ylabel = "y", aspect = AxisAspect(1))
-                end
+                # a column tied to a listed row by an Aspect size is as narrow as that
+                # row is low and follows it: not a width the canvas has left too little
+                fig = Figure(; size = (600, 60))
+                Axis(fig[1, 1]; xlabel = "x", ylabel = "y")
+                Axis(fig[1, 2]; xlabel = "x", ylabel = "y")
+                colsize!(fig.layout, 1, Aspect(1, 1.0))
                 Makie.update_state_before_display!(fig)
-                @test all(panel -> panel[1] < 10, FS.panel_sizes(fig))
-                @test_throws ArgumentError size_to_panels!(fig, 1 => 300)
-                # the pieces: the ratio as Makie reads the aspect, the height the rows give
+                @test first(FS.panel_sizes(fig))[1] < 10
+                size_to_panels!(fig, 1 => 300)
+                @test first(FS.panel_sizes(fig)) == (300, 300)
+                # the pieces: the ratio as Makie reads the aspect, and the frame it leaves
+                # in the cell, which is the frame Makie draws to within its rounding
                 fig = Figure(; size = (600, 450))
                 plain = Axis(fig[1, 1])
                 locked = Axis(fig[2, 1]; aspect = AxisAspect(2.5))
                 equal = Axis(fig[3, 1]; aspect = DataAspect(), limits = (0, 6, 0, 4))
                 number = Axis(fig[1:3, 2]; aspect = 0.5)
+                decades = Axis(
+                    fig[4, 1:2];
+                    aspect = DataAspect(),
+                    xscale = log10,
+                    limits = (1, 1000, 0, 400),
+                )
                 Makie.update_state_before_display!(fig)
                 @test FS.locked_ratio(plain) === nothing
                 @test FS.locked_ratio(locked) == 2.5
                 @test FS.locked_ratio(equal) == 1.5
                 @test FS.locked_ratio(number) == 0.5
-                rowsize!(fig.layout, 3, Fixed(50))
-                rowgap!(fig.layout, 1, 7)
-                rowgap!(fig.layout, 2, 9)
-                heights = Dict(1 => 100.0, 2 => 30.0)
-                @test FS.given_height(plain, fig.layout, heights) == 100
-                @test FS.given_height(equal, fig.layout, heights) == 50
-                @test FS.given_height(number, fig.layout, heights) == 100 + 7 + 30 + 9 + 50
-                @test FS.given_height(locked, fig.layout, Dict(1 => 100.0)) === nothing
-                @test FS.given_height(plain, GridLayout(), heights) === nothing
+                for axis in (plain, locked, equal, number, decades)
+                    frame, cell, held = FS.frame_in_cell(axis)
+                    drawn = Float64.(axis.scene.viewport[].widths)
+                    @test all(abs.(frame .- drawn) .<= 1)
+                    @test all(frame .<= cell)
+                    @test held == (frame[1] < cell[1] - 1.0e-6, frame[2] < cell[2] - 1.0e-6)
+                end
+                @test FS.frame_in_cell(plain)[3] == (false, false)
+                @test count(FS.frame_in_cell(locked)[3]) == 1
+                # a polar axis is taken as it stands
+                fig = Figure(; size = (600, 450))
+                polar = PolarAxis(fig[1, 1])
+                Makie.update_state_before_display!(fig)
+                @test FS.frame_in_cell(polar)[3] == (false, false)
                 # the canvas takes the height resize_to_layout! would give it, to the unit
                 twin() = begin
                     fig = Figure(; size = canvas_size())
