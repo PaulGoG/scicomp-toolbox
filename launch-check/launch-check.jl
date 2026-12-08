@@ -17,9 +17,7 @@
 
 # a failure to set up the environment of the tool is no verdict on the repository
 try
-    using Pkg
-    Pkg.activate(@__DIR__; io = devnull)
-    Pkg.instantiate(; io = devnull)
+    include(joinpath(@__DIR__, "activate.jl"))
     using CommonMark: CommonMark
     using Logging: NullLogger, with_logger
     using Printf: @sprintf

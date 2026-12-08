@@ -7,9 +7,7 @@
 #   julia run.jl figure-audit PATH ... [--column single|double | --width MM] [--strict]
 #                                      [--verbose] [--no-ocr] [--csv FILE] [--config PATH]
 
-using Pkg
-Pkg.activate(@__DIR__; io = devnull)
-Pkg.instantiate(; io = devnull)
+include(joinpath(@__DIR__, "activate.jl"))
 
 using Cairo: Cairo
 using Poppler_jll: Poppler_jll

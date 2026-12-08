@@ -9,6 +9,14 @@ if Pkg.is_manifest_current(@__DIR__) === false
         Pkg.resolve(; io = devnull)
     catch err
         err isa InterruptException && rethrow()
+        println(
+            stderr,
+            "activate: the manifest of ",
+            basename(@__DIR__),
+            " does not resolve at its versions (",
+            first(split(sprint(showerror, err), '\n')),
+            "); updating the environment",
+        )
         Pkg.update(; io = devnull)
     end
 end

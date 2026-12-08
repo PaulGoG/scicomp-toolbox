@@ -83,8 +83,9 @@ are not tracked: an environment is resolved on its first run by the Julia releas
 runs it, and resolved again on the first run after its own `Project.toml` has changed,
 as after a `git pull` that moved a `[compat]` bound: Julia loads what a manifest names
 whether `[compat]` still admits it or not. The versions of the manifest are kept where
-the bounds admit them, which needs no network; where they do not, the environment is
-updated as a whole, which does. An environment that takes a package by path, as
+it still resolves at them, which a changed bound that admits them does without network;
+where it does not, the environment is updated as a whole, with one line on stderr that
+says why. An environment that takes a package by path, as
 `figure-standard/gallery` takes FigureStandard, does not see a change in the project
 file of that package: `Pkg.resolve()` there after such a change. A first run writes the
 manifest, so a tool is run once before a job array starts it many times over. Linux is

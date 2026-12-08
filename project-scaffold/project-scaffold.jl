@@ -14,9 +14,7 @@
 # Return values: 0 when the package was generated, 2 for invalid arguments or an invalid
 # configuration, 1 when the generation itself fails.
 
-using Pkg
-Pkg.activate(@__DIR__; io = devnull)
-Pkg.instantiate(; io = devnull)
+include(joinpath(@__DIR__, "activate.jl"))
 
 using Dates: Dates
 using Pkg: Pkg

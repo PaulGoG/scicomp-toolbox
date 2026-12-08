@@ -6,9 +6,7 @@
 #   julia run.jl slurm-launch [generate|submit] [--payload julia|launcher] [options]
 #   julia run.jl slurm-launch status|cancel|fetch RECORD ...
 
-using Pkg
-Pkg.activate(@__DIR__; io = devnull)
-Pkg.instantiate(; io = devnull)
+include(joinpath(@__DIR__, "activate.jl"))
 
 using Dates: Dates, DateTime, now
 using Printf: @sprintf

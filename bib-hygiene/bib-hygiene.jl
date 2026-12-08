@@ -7,9 +7,7 @@
 #   julia run.jl bib-hygiene BIB [--tex PATH ...] [--online] [--refresh] [--strict]
 #                            [--fixed FILE] [--csv FILE] [--config PATH]
 
-using Pkg
-Pkg.activate(@__DIR__; io = devnull)
-Pkg.instantiate(; io = devnull)
+include(joinpath(@__DIR__, "activate.jl"))
 
 using Dates: Dates, DateTime, now
 using HTTP: HTTP

@@ -7,9 +7,7 @@
 #   julia run.jl run-index [ROOT ...] [--flagged] [--depth N] [--csv FILE | --no-csv]
 #                          [--config PATH]
 
-using Pkg
-Pkg.activate(@__DIR__; io = devnull)
-Pkg.instantiate(; io = devnull)
+include(joinpath(@__DIR__, "activate.jl"))
 
 using Dates: Dates, Date, DateTime, @dateformat_str, now
 using PrettyTables: PrettyTables, TextTableFormat, pretty_table, text_table_borders__compact
