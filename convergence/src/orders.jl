@@ -379,7 +379,8 @@ return 0 below it, and ε₂₁ / (r₂₁ᵖ - 1) by itself underflows for valu
 10⁻³⁰⁰. Nothing is rescaled: values so large, or so far apart, that a difference, φ_ext,
 e_a, e_ext or an index leaves the range of a Float64 are refused, since the results that
 stay finite would be wrong beside them (10³⁰⁷ at a small order, φ₁ = 10⁻²⁰⁰ beside
-φ₂ = 10¹¹⁰). e_ext is infinite where φ_ext is 0, which is no fault of the range.
+φ₂ = 10¹¹⁰; an index that underflows at an order near 1024, which leaves their ratio
+infinite). e_ext is infinite where φ_ext is 0, which is no fault of the range.
 
 References: I. B. Celik, U. Ghia, P. J. Roache, C. J. Freitas, H. Coleman and
 P. E. Raad, J. Fluids Eng. 130(7), 078001 (2008), doi:10.1115/1.2960953;
@@ -427,7 +428,7 @@ function grid_convergence(
     ε32 = φ3 - φ2
     (isfinite(ε21) && isfinite(ε32)) || throw(
         ArgumentError(
-            "the difference between the values of two grids leaves the range of a Float64; give the quantity in a unit that brings the values to ordinary size",
+            "the difference between the values of two grids leaves the range of a Float64; the values are too large for the procedure in double precision",
         ),
     )
     (iszero(ε21) || iszero(ε32)) &&
@@ -468,15 +469,19 @@ function grid_convergence(
     extrapolated_relative_error = abs(ε21 / extrapolated) / growth21
     gci_fine = safety_factor * relative_error / growth21
     gci_medium = safety_factor * abs((φ2 - φ3) / φ2) / growth32
+    ratio_of_indices = gci_medium / ((growth21 + 1) * gci_fine)
     # values of the size of 10³⁰⁷, or 300 decades apart, take ε21 / (r21^p - 1), e_a or an
-    # index out of the range: the other results would then be wrong without a sign of it.
-    # e_ext alone may be infinite, where the series tends to 0
+    # index out of the range, and an order near 1024 takes the fine index below it: the
+    # other results would then be wrong without a sign of it. e_ext alone may be
+    # infinite, where the series tends to 0
     in_range =
-        all(isfinite, (extrapolated, relative_error, gci_fine, gci_medium)) &&
-        (isfinite(extrapolated_relative_error) || iszero(extrapolated))
+        all(
+            isfinite,
+            (extrapolated, relative_error, gci_fine, gci_medium, ratio_of_indices),
+        ) && (isfinite(extrapolated_relative_error) || iszero(extrapolated))
     in_range || throw(
         ArgumentError(
-            "a result of the three-grid procedure leaves the range of a Float64 (φ_ext = $extrapolated, e_a = $relative_error, GCI = $gci_fine and $gci_medium); give the quantity in a unit that brings the values to ordinary size",
+            "a result of the three-grid procedure leaves the range of a Float64 (φ_ext = $extrapolated, e_a = $relative_error, GCI = $gci_fine and $gci_medium, their ratio $ratio_of_indices); the values are too large, or their differences too far apart, for the procedure in double precision",
         ),
     )
     return GridConvergence(
@@ -489,7 +494,7 @@ function grid_convergence(
         extrapolated_relative_error,
         gci_fine,
         gci_medium,
-        gci_medium / ((growth21 + 1) * gci_fine),
+        ratio_of_indices,
         s < 0,
     )
 end
@@ -543,7 +548,13 @@ function asymptotic_ratio(grid::GridConvergence, formal_order::Real)
     growth32 = expm1(formal_order * log(r32))
     isfinite(growth32) ||
         throw(ArgumentError("r32^p overflows at the formal order $formal_order"))
-    return Float64(abs(φ1 / φ2) * abs(ε32 / ε21) * shrink21 / growth32)
+    ratio = Float64(abs(φ1 / φ2) * abs(ε32 / ε21) * shrink21 / growth32)
+    isfinite(ratio) || throw(
+        ArgumentError(
+            "the ratio of the indices at the formal order $formal_order leaves the range of a Float64",
+        ),
+    )
+    return ratio
 end
 
 """

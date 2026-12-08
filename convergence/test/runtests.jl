@@ -590,6 +590,13 @@ end
             [1.0, 2.0, 4.0],
             [1e307, 3e307, 3e307 + 2e307 * exp2(1e-10)],
         )
+        # two values a unit in the last place apart beside one of 3 × 10²⁹²: an order
+        # of 1023.6, at which the fine index is 2 × 10⁻³²⁴ and rounds to 0, so that the
+        # ratio of the indices came out infinite where it is |φ1/φ2| = 1
+        @test_throws "leaves the range of a Float64" grid_convergence(
+            [1.0, 2.0, 4.0],
+            [1.0, nextfloat(1.0), 3.0e292],
+        )
         # a difference of 2 × 10³⁰⁸, which was refused as leaving no positive order
         @test_throws "difference between the values of two grids leaves the range" grid_convergence(
             [1.0, 1e6, 2e6],
