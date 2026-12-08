@@ -551,10 +551,10 @@ end
         julia = `$(Base.julia_cmd()) --startup-file=no`
         # the children see the load path of a session started by hand, without the default
         # environment of the user, which may hold a copy of the package of its own
-        function outcome(command; offline = false)
+        function outcome(command; offline = false, load_path = "@:@stdlib")
             out, err = IOBuffer(), IOBuffer()
             process = withenv(
-                "JULIA_LOAD_PATH" => "@:@stdlib",
+                "JULIA_LOAD_PATH" => load_path,
                 "JULIA_PROJECT" => nothing,
                 "JULIA_PKG_OFFLINE" => offline ? "true" : nothing,
             ) do
@@ -624,6 +624,14 @@ end
             @test status == 2
             @test occursin("lists HardwareDiagnostics and holds no copy of it", said)
             @test one_line(said)
+            # a copy that an environment further along the load path holds, this one
+            # even, is not the project's own: the run would take its versions from there
+            status, _, said = outcome(
+                `$julia --project=$listed $entry --help`;
+                load_path = "@:$held:@stdlib",
+            )
+            @test status == 2
+            @test occursin("lists HardwareDiagnostics and holds no copy of it", said)
 
             # an environment that does not hold the package: the entry point activates the
             # tool's own, and the dispatcher, asked to hand such an environment on, stops

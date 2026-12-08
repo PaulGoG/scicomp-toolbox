@@ -26,7 +26,9 @@ end
 function check_held_copy(project)
     remedy = "develop this one into it with Pkg.develop(path = \"$(@__DIR__)\"), or run the tool in its own environment with `julia run.jl hardware-diagnostics`"
     id = Base.identify_package("HardwareDiagnostics")
-    held = id === nothing ? nothing : Base.locate_package(id)
+    # the copy of this project, not one that an environment further along the load path
+    # holds under the same name
+    held = id === nothing ? nothing : Base.locate_package(id, project)
     if held === nothing
         println(
             stderr,
