@@ -85,19 +85,26 @@ a change belongs to it.
   positive order exists.
 - `Convergence` 0.2.4: values so large, or so far apart, that a difference between two
   of them, the extrapolated value, e_a, e_ext or an index leaves the range of a
-  `Float64` are refused, with the advice to give the quantity in another unit. Values of
-  the size of 10³⁰⁷ gave an extrapolated relative error of 0 beside an infinite φ_ext,
-  on which the report ended in an `InexactError`.
+  `Float64` are refused. Values of the size of 10³⁰⁷ gave an extrapolated relative error
+  of 0 beside an infinite φ_ext, on which the report ended in an `InexactError`; an order
+  near 1024 gave a fine index of 0 and an infinite ratio of the indices.
 - `FigureStandard`: `size_to_panels!` sets the height of the canvas alone. It handed the
   canvas to `resize_to_layout!` and set the width back; on a canvas too small for what it
   holds, the layout of Makie did not always come to rest after that change of width and
-  the call ended in a stack overflow. A figure in which an axis is left less than 10
-  units wide, or in which a locked aspect holds a frame under 10 units in width or in
-  height, is refused before anything is changed: fixing the rows of such a figure is
-  where the layout of Makie overflows. That includes a locked aspect in a row the canvas
-  has left low; rows left low without an aspect are what the function mends. A canvas
-  whose panels are left a few tens of units can still fail in Makie when it is resized,
-  which the README now says.
+  the call ended in a stack overflow. The function now refuses, before anything is
+  changed, a figure in which an axis is left less than 10 units wide or a locked aspect
+  holds a frame under 10 units; a listed row that holds an axis with a locked aspect,
+  whose frame would follow the height in width as well; and a figure with a row or
+  column of `Aspect` size. Fixing rows where the size of one thing follows the height of
+  another is where the layout of Makie overflows, and the heights given here set the
+  shape of a panel as an aspect does. Rows left low by the canvas, without an aspect,
+  are what the function mends. A canvas whose panels are left a few tens of units can
+  still fail in Makie when it is resized, which the README now says.
+- `FigureStandard` 0.3.0: no pass of `fit_margins!` widens the padding by more than the
+  axis with the least to give could give alone. A widening that collapses an axis was
+  taken back afterwards, but the layout of Makie could overflow on the way: beside a
+  column of fixed width, panels 66 units wide and a label 71 units beyond the left edge
+  ended the call in a stack overflow.
 
 ## 2026-12-06
 
