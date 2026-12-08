@@ -582,6 +582,66 @@ end
         apart = grid_convergence([1.0, 2.0, 4.0], [1e-200, 1e110, 3e110])
         @test published_e_ext(apart) ≈ 1 rtol = 1e-12
         @test apart.extrapolated_relative_error ≈ published_e_ext(apart) rtol = 1e-9
+        # The procedure is homogeneous in the values: a common factor changes φ_ext by
+        # that factor and nothing else. With a power of two the results are the same to
+        # the last bit, for values of 10⁻²⁷⁰ as for values of 10²⁷⁰.
+        for factor in (exp2(-900), exp2(900))
+            moved = grid_convergence(
+                collect(reattachment.h),
+                collect(reattachment.values) .* factor,
+            )
+            @test moved.extrapolated == reattachment.extrapolated * factor
+            for field in (
+                :order,
+                :relative_error,
+                :extrapolated_relative_error,
+                :gci_fine,
+                :gci_medium,
+                :asymptotic_ratio,
+            )
+                @test getfield(moved, field) === getfield(reattachment, field)
+            end
+            @test asymptotic_ratio(moved, 2) === asymptotic_ratio(reattachment, 2)
+        end
+        # Values of 10³⁰⁷ at an order of 10⁻¹⁰: ε21 / (r21^p − 1) is 3 × 10³¹⁷, so φ_ext
+        # is beyond a Float64, and e_ext = |ε21| / |(r21^p − 1) φ1 − ε21| is 1 + 3.5 × 10⁻¹¹
+        large =
+            grid_convergence([1.0, 2.0, 4.0], [1e307, 3e307, 3e307 + 2e307 * exp2(1e-10)])
+        reference = setprecision(BigFloat, 512) do
+            φ1, φ2 = big(large.values[1]), big(large.values[2])
+            growth = big(2.0)^big(large.order) - 1
+            Float64(abs(φ2 - φ1) / abs(growth * φ1 - (φ2 - φ1)))
+        end
+        @test large.order ≈ 1e-10 rtol = 1e-5
+        @test large.extrapolated == -Inf
+        @test 1 < reference < 1 + 1e-10
+        @test large.extrapolated_relative_error ≈ reference rtol = 1e-12
+        # Values whose difference is beyond a Float64: ε21 = 2 × 10³⁰⁸. The ratio of the
+        # differences is 0.35, above the least a monotone series can have on these grids,
+        # ln 2 / ln 10⁶ = 0.05, so a positive order exists: the root of
+        # r21^p (r32^p − 1) / (r21^p − 1) = 0.35, found here by bisection
+        wide = grid_convergence([1.0, 1e6, 2e6], [-1e308, 1e308, 1.7e308])
+        root = setprecision(BigFloat, 256) do
+            f(p) = big(1e6)^p * (big(2.0)^p - 1) / (big(1e6)^p - 1) - big(35) / 100
+            low, high = big(0.1), big(1.0)
+            @assert f(low) < 0 < f(high)
+            for _ in 1:200
+                middle = (low + high) / 2
+                f(middle) < 0 ? (low = middle) : (high = middle)
+            end
+            Float64(low)
+        end
+        @test 0.43 < root < 0.44
+        @test wide.order ≈ root rtol = 1e-12
+        @test !wide.oscillatory
+        @test asymptotic_ratio(wide, 1) ≈ 0.35 * (1 - 1e-6) / (2 - 1) rtol = 1e-12
+        # the scale: the largest magnitude to [1, 2), unless that takes the smallest
+        # below the normal numbers, which then goes to their lower end, 2^-1022
+        @test Convergence.binary_scale((0.0, 0.0)) == 0
+        @test Convergence.binary_scale((3.0, -9.0, 0.0)) == 3
+        @test Convergence.binary_scale((3.0, -9.0, 5e-324)) == -1074 + 1022
+        @test Convergence.binary_scale((1e300, 1e-300)) == exponent(1e-300) + 1022
+        @test Convergence.binary_scale((floatmax(), 5e-324)) == 0
         # step sizes distinct only beyond Float64 are one level
         @test_throws "as Float64" grid_convergence(
             BigFloat[1, 1 + big"1e-30", 2],
