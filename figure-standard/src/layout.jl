@@ -145,6 +145,12 @@ function locked_ratio(block)
     return aspect isa Real ? Float64(aspect) : nothing
 end
 
+"""
+Length [canvas units] by which a frame has to stay below its cell to count as held there
+by a locked aspect ([`frame_in_cell`](@ref)).
+"""
+const HELD_TOLERANCE = 0.01
+
 "The axes of `fig`, of whatever kind, in the order of its blocks."
 figure_axes(fig::Figure) = [block for block in fig.content if block isa Makie.AbstractAxis]
 
@@ -156,10 +162,11 @@ it, and whether a locked aspect holds the frame below its cell in each of the tw
 an `Axis` the frame is the one Makie derives from the cell, the largest of the locked
 ratio inside it ([`locked_ratio`](@ref)) or the cell itself, before it is set on whole
 units, so that the answer does not turn on where the cell lies within a unit; it counts
-as held where it is below the cell by more than the single precision the layout keeps
-its cells in. Under a ratio that is no positive number the frame is taken as it stands,
-held where it is more than a unit below the cell. The other kinds of axis have no locked
-ratio: their frame is taken as it stands and is never held.
+as held where it is below the cell by more than `HELD_TOLERANCE`, a hundredth of a unit,
+which is beyond the single precision the layout keeps the edges of its cells in and far
+below anything drawn. Under a ratio that is no positive number the frame is taken as it
+stands, held where it is more than a unit below the cell. The other kinds of axis have
+no locked ratio: their frame is taken as it stands and is never held.
 """
 function frame_in_cell(block)
     cell = Tuple(Float64.(block.layoutobservables.computedbbox[].widths))
@@ -170,8 +177,9 @@ function frame_in_cell(block)
     (isfinite(ratio) && ratio > 0) ||
         return drawn, cell, (drawn[1] < cell[1] - 1, drawn[2] < cell[2] - 1)
     frame = (min(cell[1], cell[2] * ratio), min(cell[2], cell[1] / ratio))
-    # the cell is a Float32: a frame within its rounding of the cell fills it
-    held = (frame[1] < cell[1] * (1 - 1.0e-5), frame[2] < cell[2] * (1 - 1.0e-5))
+    # the layout keeps the edges of a cell in single precision, to about a thousandth of
+    # a unit on a canvas of some thousand units: a frame that near its cell fills it
+    held = (frame[1] < cell[1] - HELD_TOLERANCE, frame[2] < cell[2] - HELD_TOLERANCE)
     return frame, cell, held
 end
 
@@ -789,8 +797,14 @@ in height. Only axes whose cell the layout settles in that direction are counted
 follows, so that such an axis keeps `max(1, ratio)` times that length in width, or
 `max(1, 1 / ratio)` times in height. `Inf` when no axis is counted, 0 when one has
 nothing to give.
+
+0 as well for a figure in which a row or a column has an `Aspect` size, at any depth
+([`aspect_sized`](@ref)): such a row or column follows another one, by a ratio this
+bound does not know, and can be left without height or width by a pass that leaves
+every axis counted here its 10 units. The padding of such a figure is not widened.
 """
 function spare_room(fig::Figure, side)
+    aspect_sized(fig.layout) && return 0.0
     d = side <= 2 ? 1 : 2
     room = standard_sizes(; fontsize = figure_fontsize(fig)).padding
     spare = Inf
@@ -829,7 +843,8 @@ that can serve its string. If that presses an axis as well, the work ends and th
 strings the pass was made for, those with the largest excess on the side, are returned.
 No pass takes more than the axis with the least to give could give alone
 ([`spare_room`](@ref)), so that none is collapsed on the way; a pass that could take
-nothing counts as one that presses an axis.
+nothing counts as one that presses an axis, and in a figure with a row or column of
+`Aspect` size no pass takes anything.
 An excess of at most a unit, twice `LAYOUT_TOLERANCE`, is left as it is instead: frames
 stand on whole units, so an axis can lose a unit to rounding for the last unit of an
 excess, and a string all but served would be set aside for it. In every other case the
@@ -981,6 +996,13 @@ at the bound is left as the last pass made it, and another call goes on from the
 Markers, lines and annotations are not looked at: the frame of the axis cuts them, and
 `layout_findings` reports them as well. The limits are settled first, as an export does,
 and are left settled.
+
+No widening takes more in one pass than the axis with the least to give could give alone
+([`spare_room`](@ref)): a pass that collapsed an axis would be taken back, but the layout
+of Makie does not always come to rest on the way (MakieOrg/Makie.jl#5939). For the same
+reason the padding of a figure with a row or a column of `Aspect` size is not widened at
+all: what follows another size can be left without room by a pass that spares every
+axis. `layout_findings` reports what is left out there.
 
 Throws `ArgumentError` when `margin` is negative, not finite or a `Bool`, when
 `least_panel` is not a number from 0 to 1 or is a `Bool`, when the padding is to be

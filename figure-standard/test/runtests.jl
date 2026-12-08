@@ -3391,7 +3391,10 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     drawn = Float64.(axis.scene.viewport[].widths)
                     @test all(abs.(frame .- drawn) .<= 1)
                     @test all(frame .<= cell)
-                    @test held == (frame[1] < cell[1] - 1.0e-6, frame[2] < cell[2] - 1.0e-6)
+                    @test held == (
+                        frame[1] < cell[1] - FS.HELD_TOLERANCE,
+                        frame[2] < cell[2] - FS.HELD_TOLERANCE,
+                    )
                 end
                 @test FS.frame_in_cell(plain)[3] == (false, false)
                 @test count(FS.frame_in_cell(locked)[3]) == 1
@@ -3426,6 +3429,25 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test FS.spare_room(fig, 1) ≈ cell[1] - 40
                 @test FS.spare_room(fig, 3) ≈ cell[2] - 10
                 @test FS.spare_room(Figure(), 1) == Inf
+                # a row tied to a column by an Aspect size follows it by a ratio the
+                # bound does not know: a pass of the whole spare of the column would
+                # leave the row 4 units high (16 before). Such a figure is not widened
+                fig = Figure(; size = (700, 450))
+                Axis(fig[1, 1])
+                Axis(fig[1, 2])
+                colsize!(fig.layout, 1, Fixed(560))
+                Makie.update_state_before_display!(fig)
+                @test FS.spare_room(fig, 1) > 10
+                rowsize!(fig.layout, 1, Aspect(2, 0.4))
+                Makie.update_state_before_display!(fig)
+                @test all(panel -> panel[2] >= 10, FS.panel_sizes(fig))
+                @test all(side -> FS.spare_room(fig, side) == 0, 1:4)
+                before = state(fig)
+                @test fit_margins!(fig; margin = 40) isa Figure
+                @test state(fig) == before
+                # a frame that fills a thin cell at the far side of a wide canvas, where
+                # single precision is coarsest, is not taken for one its aspect holds
+                @test FS.HELD_TOLERANCE > 16 * eps(Float32(4096))
                 # tick labels far wider than the space they are given stand 100 units
                 # and more beyond the left edge, and the column beside the fixed one has
                 # less than that to give: the call takes what that column can spare,
