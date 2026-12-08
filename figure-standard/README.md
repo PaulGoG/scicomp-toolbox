@@ -199,11 +199,12 @@ size_to_panels!(fig, 2 => width * 4 / 6)     # the axis is in row 2
 
 The canvas has to be wide enough for what it holds: a figure in which labels and legends
 leave an axis less than 10 units wide is refused, since no height mends that; a column
-made narrow on purpose is not. A figure in which a locked aspect holds a frame under 10
-units, in width or in height, is refused as well. That includes an aspect in a row the
-canvas has left low, where heights would mend it: the figure is made on a canvas high
-enough for its rows, or without the aspect, since the heights given here set the shape
-of a panel as an aspect does.
+made narrow on purpose is not. The heights given here set the shape of a panel as an
+aspect does, and the two are not combined: a row that is given a height holds no axis
+with a locked aspect, whose frame would follow the height in width as well, and no row
+or column of the figure has an `Aspect` size. A panel with a locked aspect stands in a
+row of its own with a height of its own, which is left out of the call. A figure in which
+a locked aspect holds a frame under 10 units is refused wherever the axis stands.
 On such a figure the layout of Makie 0.24 can also fail to come to rest when the canvas
 is resized ([Makie.jl#5939](https://github.com/MakieOrg/Makie.jl/issues/5939)), which
 ends the session. The width is chosen first, with `canvas_size`, and the rows are sized

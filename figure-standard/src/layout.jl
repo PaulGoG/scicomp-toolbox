@@ -19,16 +19,23 @@ Throws `ArgumentError`, before anything is changed, when no pair is given, when 
 listed twice or is not a row of the layout, when a height is not positive and finite,
 and when a row that is not listed has no height of its own.
 
-Throws as well, before anything is changed, when an axis is left less than the padding
-of the standard wide, 10 units at the base size, in a width that the layout settles, and
-when a locked aspect holds the frame of an axis under that in width or in height
-([`check_room`](@ref)): the layout of Makie does not always come to rest when the rows
-of such a figure are fixed and its canvas resized (MakieOrg/Makie.jl#5939). A canvas too
-narrow for what it holds is mended by no height. Under a locked aspect a frame is as
-narrow as its row is low, and such a figure is refused although heights would mend it:
-the figure is made on a canvas high enough for its rows, or without the aspect, since
-the heights given here set the shape of a panel as an aspect does. Rows left low by the
-canvas without an aspect are what the function is for.
+Throws as well, before anything is changed, in three cases in which fixing rows can
+leave an axis without a frame, where the layout of Makie does not always come to rest
+(MakieOrg/Makie.jl#5939):
+
+- an axis is left less than the padding of the standard wide, 10 units at the base size,
+  in a width that the layout settles, or a locked aspect holds a frame under that in
+  width or in height ([`check_room`](@ref)). A canvas too narrow for what it holds is
+  mended by no height;
+- a listed row holds an axis with a locked aspect, by itself or in a layout nested in
+  it ([`check_rows`](@ref)). The frame of such an axis follows the height of its row, in
+  width as well. The heights given here set the shape of a panel as an aspect does: the
+  axis goes without the aspect, or its row is left out of the call with a height of its
+  own;
+- a row or a column of the figure, at any depth, has an `Aspect` size: it follows
+  another one and takes its room from its neighbours.
+
+Rows left low by the canvas, without an aspect, are what the function is for.
 
 # Example
 ```julia
@@ -63,7 +70,8 @@ function size_to_panels!(fig::Figure, rows::Pair{<:Integer, <:Real}...)
             ),
         )
     end
-    check_room(fig; heights = false, fixing = (layout, listed))
+    check_room(fig; heights = false)
+    check_rows(fig, listed)
     for (row, height) in rows
         rowsize!(layout, row, Fixed(Float64(height)))
     end
@@ -73,36 +81,34 @@ function size_to_panels!(fig::Figure, rows::Pair{<:Integer, <:Real}...)
 end
 
 """
-    fixed_size(layout, d, k; fixing = nothing) -> Bool
+    fixed_size(layout, d, k) -> Bool
 
 Whether column (`d = 1`) or row (`d = 2`) `k` of `layout`, counted as in `layout[row,
 column]`, has a size set on purpose: `Fixed`, or an `Aspect` of a row or column that is
-`Fixed`. `fixing = (layout, rows)` names rows that are about to be fixed and count as
-fixed already, for a column tied to one of them.
+`Fixed`.
 """
-function fixed_size(layout, d, k; fixing = nothing)
+function fixed_size(layout, d, k)
     row_offset, column_offset = layout.offsets
     sizes, others, offset, other_offset =
         d == 1 ? (layout.colsizes, layout.rowsizes, column_offset, row_offset) :
         (layout.rowsizes, layout.colsizes, row_offset, column_offset)
     size = sizes[k - offset]
     size isa Fixed && return true
-    size isa Makie.Aspect || return false
-    get(others, size.index - other_offset, nothing) isa Fixed && return true
-    return d == 1 && fixing !== nothing && layout === fixing[1] && size.index in fixing[2]
+    return size isa Makie.Aspect &&
+           get(others, size.index - other_offset, nothing) isa Fixed
 end
 
 """
-    settled_by_layout(block, d; fixing = nothing) -> Bool
+    settled_by_layout(block, d) -> Bool
 
 Whether the layout settles the width (`d = 1`) or the height (`d = 2`) of the cell of
 `block`: the block is given none of its own, as a number or as `Fixed`, it stands in a
 layout, and at no level of the layouts around it is that size set on purpose, by a fixed
-size of every column or row it spans ([`fixed_size`](@ref), which takes `fixing`) or by
-a width or height of the layout itself. A cell made small on purpose is not one the
-canvas has left too little.
+size of every column or row it spans ([`fixed_size`](@ref)) or by a width or height of
+the layout itself. A cell made small on purpose is not one the canvas has left too
+little.
 """
-function settled_by_layout(block, d; fixing = nothing)
+function settled_by_layout(block, d)
     own = d == 1 ? block.width[] : block.height[]
     (own isa Real || own isa Fixed) && return false
     content = block.layoutobservables.gridcontent[]
@@ -112,7 +118,7 @@ function settled_by_layout(block, d; fixing = nothing)
         layout = content.parent
         layout isa Makie.GridLayout || return false
         span = d == 1 ? content.span.cols : content.span.rows
-        all(k -> fixed_size(layout, d, k; fixing), span) && return false
+        all(k -> fixed_size(layout, d, k), span) && return false
         own = d == 1 ? layout.width[] : layout.height[]
         (own isa Real || own isa Fixed) && return false
         content = layout.layoutobservables.gridcontent[]
@@ -149,9 +155,11 @@ Width and height [canvas units] of the frame of an axis and of the cell the layo
 it, and whether a locked aspect holds the frame below its cell in each of the two. For
 an `Axis` the frame is the one Makie derives from the cell, the largest of the locked
 ratio inside it ([`locked_ratio`](@ref)) or the cell itself, before it is set on whole
-units, so that the answer does not turn on where the cell lies within a unit. For the
-other kinds of axis, and under a ratio that is no positive number, it is the frame as it
-stands, and held means more than a unit below the cell.
+units, so that the answer does not turn on where the cell lies within a unit; it counts
+as held where it is below the cell by more than the single precision the layout keeps
+its cells in. Under a ratio that is no positive number the frame is taken as it stands,
+held where it is more than a unit below the cell. The other kinds of axis have no locked
+ratio: their frame is taken as it stands and is never held.
 """
 function frame_in_cell(block)
     cell = Tuple(Float64.(block.layoutobservables.computedbbox[].widths))
@@ -162,14 +170,13 @@ function frame_in_cell(block)
     (isfinite(ratio) && ratio > 0) ||
         return drawn, cell, (drawn[1] < cell[1] - 1, drawn[2] < cell[2] - 1)
     frame = (min(cell[1], cell[2] * ratio), min(cell[2], cell[1] / ratio))
-    # held: below the cell by more than the rounding of the product
-    return frame,
-    cell,
-    (frame[1] < cell[1] * (1 - 1.0e-9), frame[2] < cell[2] * (1 - 1.0e-9))
+    # the cell is a Float32: a frame within its rounding of the cell fills it
+    held = (frame[1] < cell[1] * (1 - 1.0e-5), frame[2] < cell[2] * (1 - 1.0e-5))
+    return frame, cell, held
 end
 
 """
-    check_room(fig::Figure; heights::Bool = true, fixing = nothing) -> Float64
+    check_room(fig::Figure; heights::Bool = true) -> Float64
 
 Throw `ArgumentError` when the canvas of `fig` is too small for what it holds: an axis,
 of whatever kind, whose frame ([`frame_in_cell`](@ref)) is left less than the padding of
@@ -181,30 +188,88 @@ when its padding, its rows or its canvas are changed: the call ends in a stack o
 (MakieOrg/Makie.jl#5939).
 
 With `heights = false` a height the layout settles is not judged: rows left low by the
-canvas are what [`size_to_panels!`](@ref) mends, and `fixing = (layout, rows)` names
-the rows it is about to fix. The limits are settled first, since the tick labels decide
-what is left to the axes; nothing else is changed. Returns that least length.
+canvas are what [`size_to_panels!`](@ref) mends. The limits are settled first, since the
+tick labels decide what is left to the axes; nothing else is changed. Returns that least
+length.
 """
-function check_room(fig::Figure; heights::Bool = true, fixing = nothing)
+function check_room(fig::Figure; heights::Bool = true)
     Makie.update_state_before_display!(fig)
     room = standard_sizes(; fontsize = figure_fontsize(fig)).padding
     for (k, block) in enumerate(figure_axes(fig))
         frame, _, held = frame_in_cell(block)
         for d in 1:2
             frame[d] < room || continue
-            judged = held[d] || ((d == 1 || heights) && settled_by_layout(block, d; fixing))
-            judged || continue
+            settled = (d == 1 || heights) && settled_by_layout(block, d)
+            (held[d] || settled) || continue
+            cause =
+                held[d] ? "the aspect of the axis leaves it less" :
+                "the canvas is too small for what it holds"
             throw(
                 ArgumentError(
                     "axis $k of the figure is left $(round(frame[1]; digits = 1)) by " *
-                    "$(round(frame[2]; digits = 1)) units, less than $room: the canvas " *
-                    "is too small for what it holds, or the aspect of the axis leaves " *
-                    "it less",
+                    "$(round(frame[2]; digits = 1)) units, less than $room: $cause",
                 ),
             )
         end
     end
     return room
+end
+
+"""
+    aspect_sized(layout) -> Bool
+
+Whether a row or a column of `layout`, or of a layout nested in it at any depth, has an
+`Aspect` size.
+"""
+function aspect_sized(layout)
+    any(size -> size isa Makie.Aspect, layout.rowsizes) && return true
+    any(size -> size isa Makie.Aspect, layout.colsizes) && return true
+    return any(
+        item -> item.content isa Makie.GridLayout && aspect_sized(item.content),
+        layout.content,
+    )
+end
+
+"""
+    check_rows(fig::Figure, rows) -> Nothing
+
+Throw `ArgumentError` when fixing the heights of `rows`, counted as in `fig[row,
+column]`, could change the width of a frame: an `Axis` with a locked aspect
+([`locked_ratio`](@ref)) stands in one of them, by itself or in a layout nested there,
+whatever else it spans; or a row or a column of the figure has an `Aspect` size, at any
+depth ([`aspect_sized`](@ref)). In both the size of one thing follows the height of a
+row, and an axis can be left without a frame by a call that found every frame in order.
+Nothing is changed.
+"""
+function check_rows(fig::Figure, rows)
+    layout = fig.layout
+    aspect_sized(layout) && throw(
+        ArgumentError(
+            "a row or a column of the figure has an Aspect size, which follows another " *
+            "one: give it a size of its own before the rows are fixed",
+        ),
+    )
+    for (k, block) in enumerate(figure_axes(fig))
+        locked_ratio(block) === nothing && continue
+        # the place of the block in the layout of the figure, through the layouts it is
+        # nested in; a block outside that layout is not moved by its rows
+        content = block.layoutobservables.gridcontent[]
+        while content !== nothing && content.parent !== layout
+            parent = content.parent
+            content =
+                parent isa Makie.GridLayout ? parent.layoutobservables.gridcontent[] :
+                nothing
+        end
+        (content !== nothing && any(in(rows), content.span.rows)) || continue
+        throw(
+            ArgumentError(
+                "axis $k of the figure has a locked aspect and stands in a row that is " *
+                "given a height: its frame would follow that height in width as well. " *
+                "Leave out the aspect, which the height replaces, or the row",
+            ),
+        )
+    end
+    return nothing
 end
 
 """
@@ -714,6 +779,34 @@ function pressed(now, before, floors)
 end
 
 """
+    spare_room(fig::Figure, side) -> Float64
+
+Most that the padding of `side`, 1 to 4 for left, right, bottom and top, may take in one
+pass of [`fit_margins!`](@ref): what the axis with the least to give could give alone
+and keep a frame of the padding of the standard, 10 units at the base size, in width and
+in height. Only axes whose cell the layout settles in that direction are counted
+([`settled_by_layout`](@ref)); under a locked ratio the other dimension of the frame
+follows, so that such an axis keeps `max(1, ratio)` times that length in width, or
+`max(1, 1 / ratio)` times in height. `Inf` when no axis is counted, 0 when one has
+nothing to give.
+"""
+function spare_room(fig::Figure, side)
+    d = side <= 2 ? 1 : 2
+    room = standard_sizes(; fontsize = figure_fontsize(fig)).padding
+    spare = Inf
+    for block in figure_axes(fig)
+        settled_by_layout(block, d) || continue
+        cell = Float64(block.layoutobservables.computedbbox[].widths[d])
+        ratio = locked_ratio(block)
+        follows =
+            (ratio === nothing || !(isfinite(ratio) && ratio > 0)) ? 1.0 :
+            max(1.0, d == 1 ? ratio : 1 / ratio)
+        spare = min(spare, cell - room * follows)
+    end
+    return max(spare, 0.0)
+end
+
+"""
     widen_side!(fig::Figure, margin, side, least_height, floors, aside)
         -> Vector{Tuple{UInt, Int, String}}
 
@@ -734,6 +827,9 @@ and the height below which no axis may be taken, in the order of
 back and, where its gain was above 1, made once more without gain, the smallest step
 that can serve its string. If that presses an axis as well, the work ends and the
 strings the pass was made for, those with the largest excess on the side, are returned.
+No pass takes more than the axis with the least to give could give alone
+([`spare_room`](@ref)), so that none is collapsed on the way; a pass that could take
+nothing counts as one that presses an axis.
 An excess of at most a unit, twice `LAYOUT_TOLERANCE`, is left as it is instead: frames
 stand on whole units, so an axis can lose a unit to rounding for the last unit of an
 excess, and a string all but served would be set aside for it. In every other case the
@@ -749,11 +845,15 @@ function widen_side!(fig::Figure, margin, side, least_height, floors, aside)
         padding, canvas = layout_padding(fig), size(fig.scene)
         panels = panel_sizes(fig)
         by = zeros(4)
-        by[side] = gain * excess[side]
-        set_padding!(fig, padding .+ by, least_height)
+        # no pass takes more than the narrowest axis could give alone: a widening that
+        # collapses an axis is taken back below, but the layout of Makie may not come to
+        # rest on the way there
+        by[side] = min(gain * excess[side], spare_room(fig, side))
+        made = by[side] > LAYOUT_TOLERANCE
+        made && set_padding!(fig, padding .+ by, least_height)
         # room for the text is not bought with the panels
-        if pressed(panel_sizes(fig), panels, floors)
-            restore_padding!(fig, padding, canvas)
+        if !made || pressed(panel_sizes(fig), panels, floors)
+            made && restore_padding!(fig, padding, canvas)
             if gain > 1 && !eased
                 gain, eased = 1.0, true
                 continue

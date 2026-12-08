@@ -3165,6 +3165,19 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 end)
                 @test last(FS.panel_sizes(fig)) == (8, 8)
                 @test fit_margins!(fig) isa Figure
+                # the same with a ratio that is no power of two, for the strip and for
+                # its column: the layout keeps the cell in single precision, 8.80000019
+                # wide, and the frame of 8.8 fills it
+                fig = thin(
+                    (2, 1),
+                    (; aspect = AxisAspect(1.1)),
+                    fig -> begin
+                        rowsize!(fig.layout, 2, Fixed(8))
+                        colsize!(fig.layout, 1, Aspect(2, 1.1))
+                    end,
+                )
+                @test FS.frame_in_cell(last(FS.figure_axes(fig)))[3] == (false, false)
+                @test fit_margins!(fig) isa Figure
                 # and so is a layout with a height of its own: two strips of 5 units
                 fig = Figure(; size = (600, 450))
                 Axis(fig[1, 1])
@@ -3301,16 +3314,60 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 fig = narrow(8, nothing)
                 size_to_panels!(fig, 1 => 200)
                 @test first(FS.panel_sizes(fig)) == (8, 200)
-                # a column tied to a listed row by an Aspect size is as narrow as that
-                # row is low and follows it: not a width the canvas has left too little
-                fig = Figure(; size = (600, 60))
-                Axis(fig[1, 1]; xlabel = "x", ylabel = "y")
-                Axis(fig[1, 2]; xlabel = "x", ylabel = "y")
-                colsize!(fig.layout, 1, Aspect(1, 1.0))
+                # a row given a height holds no axis with a locked aspect: its frame
+                # follows the height in width as well. Frames in order at the call, 40 by
+                # 400, would be 4 by 40 after it
+                fig = Figure(; size = (600, 450))
+                Axis(fig[1, 1]; aspect = AxisAspect(0.1))
                 Makie.update_state_before_display!(fig)
-                @test first(FS.panel_sizes(fig))[1] < 10
-                size_to_panels!(fig, 1 => 300)
-                @test first(FS.panel_sizes(fig)) == (300, 300)
+                @test all(>=(10), only(FS.panel_sizes(fig)))
+                before = state(fig)
+                @test_throws "locked aspect" size_to_panels!(fig, 1 => 40)
+                @test state(fig) == before
+                # the same through a layout nested in the row, and for an axis that
+                # spans a listed row among others
+                fig = Figure(; size = (600, 450))
+                inner = GridLayout(fig[1, 1])
+                Axis(inner[1, 1])
+                Axis(inner[1, 2]; aspect = DataAspect())
+                Axis(fig[2, 1])
+                @test_throws "locked aspect" size_to_panels!(fig, 1 => 200, 2 => 100)
+                fig = Figure(; size = (600, 450))
+                Axis(fig[1:2, 1]; aspect = AxisAspect(1))
+                Axis(fig[1, 2])
+                Axis(fig[2, 2])
+                rowsize!(fig.layout, 1, Fixed(150))
+                @test_throws "locked aspect" size_to_panels!(fig, 2 => 150)
+                # an aspect in a row that is left out, with a height of its own, stays
+                # as it is while the other rows are sized
+                fig = Figure(; size = (600, 450))
+                Axis(fig[1, 1]; aspect = AxisAspect(2))
+                Axis(fig[2, 1])
+                rowsize!(fig.layout, 1, Fixed(120))
+                Makie.update_state_before_display!(fig)
+                held = first(FS.panel_sizes(fig))
+                @test held == (240, 120)
+                size_to_panels!(fig, 2 => 90)
+                @test FS.panel_sizes(fig) == [held, (last(FS.panel_sizes(fig))[1], 90)]
+                # a row or column that follows another through an Aspect size takes its
+                # room from its neighbours when a row is raised: refused at any depth
+                fig = Figure(; size = (900, 450))
+                Axis(fig[1, 1])
+                Axis(fig[1, 2])
+                colsize!(fig.layout, 1, Aspect(1, 0.5))
+                Makie.update_state_before_display!(fig)
+                @test all(panel -> minimum(panel) > 100, FS.panel_sizes(fig))
+                before = state(fig)
+                @test_throws "Aspect size" size_to_panels!(fig, 1 => 1700)
+                @test state(fig) == before
+                fig = Figure(; size = (600, 450))
+                inner = GridLayout(fig[1, 1])
+                Axis(inner[1, 1])
+                Axis(inner[1, 2])
+                colsize!(inner, 1, Aspect(1, 0.5))
+                @test FS.aspect_sized(fig.layout)
+                @test_throws "Aspect size" size_to_panels!(fig, 1 => 200)
+                @test !FS.aspect_sized(Figure().layout)
                 # the pieces: the ratio as Makie reads the aspect, and the frame it leaves
                 # in the cell, which is the frame Makie draws to within its rounding
                 fig = Figure(; size = (600, 450))
@@ -3343,6 +3400,54 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 polar = PolarAxis(fig[1, 1])
                 Makie.update_state_before_display!(fig)
                 @test FS.frame_in_cell(polar)[3] == (false, false)
+                # No pass of fit_margins! takes more than the axis with the least to give
+                # could give alone: a widening that collapses an axis is taken back, but
+                # the layout of Makie may not come to rest on the way there. Beside a
+                # column fixed at 560 the other one is all there is to take from
+                fig = Figure(; size = (700, 450))
+                wide = Axis(fig[1, 1])
+                slim = Axis(fig[1, 2])
+                colsize!(fig.layout, 1, Fixed(560))
+                Makie.update_state_before_display!(fig)
+                slim_width, slim_height = FS.frame_in_cell(slim)[2]
+                @test 20 < slim_width < 120
+                @test FS.spare_room(fig, 1) ≈ slim_width - 10
+                @test FS.spare_room(fig, 2) ≈ slim_width - 10
+                @test FS.spare_room(fig, 3) ≈ slim_height - 10
+                # rows of fixed height are not counted: the canvas grows instead
+                rowsize!(fig.layout, 1, Fixed(200))
+                @test FS.spare_room(fig, 4) == Inf
+                # under a locked ratio of 4 the height follows the width, so the axis
+                # keeps 40 units of width for 10 of height
+                fig = Figure(; size = (700, 450))
+                locked = Axis(fig[1, 1]; aspect = AxisAspect(4))
+                Makie.update_state_before_display!(fig)
+                cell = FS.frame_in_cell(locked)[2]
+                @test FS.spare_room(fig, 1) ≈ cell[1] - 40
+                @test FS.spare_room(fig, 3) ≈ cell[2] - 10
+                @test FS.spare_room(Figure(), 1) == Inf
+                # tick labels far wider than the space they are given stand 100 units
+                # and more beyond the left edge, and the column beside the fixed one has
+                # less than that to give: the call takes what that column can spare,
+                # finds the axis pressed, puts the padding back and leaves the labels to
+                # layout_findings. No frame is collapsed on the way
+                fig = Figure(; size = (700, 450))
+                wide = Axis(
+                    fig[1, 1];
+                    yticklabelspace = 20.0,
+                    ytickformat = values ->
+                        ["tick label $(round(v; digits = 2))" for v in values],
+                )
+                slim = Axis(fig[1, 2])
+                colsize!(fig.layout, 1, Fixed(560))
+                Makie.update_state_before_display!(fig)
+                @test FS.margin_excess(fig, 5.0)[1] > FS.spare_room(fig, 1) > 10
+                before = state(fig)
+                @test fit_margins!(fig) isa Figure
+                after = state(fig)
+                @test after[1].left == before[1].left
+                @test (after[2], after[3]) == (before[2], before[3])
+                @test FS.margin_excess(fig, 5.0)[1] > 50
                 # the canvas takes the height resize_to_layout! would give it, to the unit
                 twin() = begin
                     fig = Figure(; size = canvas_size())
