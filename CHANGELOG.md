@@ -67,10 +67,12 @@ a change belongs to it.
 
 ### Fixed
 
-- Every tool: the activation script resolves a manifest anew when the project file has
-  changed since it was resolved. `Pkg.instantiate` only warns about such a manifest, and
-  Julia loads the versions it names whether `[compat]` admits them or not: a clone that
-  had run `hardware-diagnostics` 0.4.4 and was updated to 0.5.0 went on running on
+- Every tool: the activation script resolves a manifest again when the project file of
+  its environment has changed since it was resolved, at the versions it holds where the
+  bounds admit them and with every package free to move where they do not.
+  `Pkg.instantiate` only warns about such a manifest, and Julia loads the versions it
+  names whether `[compat]` admits them or not: a clone that had run
+  `hardware-diagnostics` 0.4.4 and was updated to 0.5.0 went on running on
   KernelAbstractions 0.9. `HardwareDiagnostics` checks the KernelAbstractions of the
   session against its `[compat]` as well and stops in one line outside it, which also
   covers an environment of the user's own that holds the tool.
@@ -80,11 +82,20 @@ a change belongs to it.
   sizes given in another type than `Float64` that are distinct only beyond its precision,
   or leave its range, are refused where they gave an order of ±Inf or the message that no
   positive order exists.
+- `Convergence` 0.2.4: the three-grid procedure scales the values by a power of two
+  before it forms their differences. Every result but φ_ext is a ratio of the values, so
+  nothing changes for values of ordinary size, to the last bit; values of the size of
+  10³⁰⁷ gave an extrapolated relative error of 0 and an infinite φ_ext where the error
+  is finite, and two values whose difference leaves the range of a `Float64` were
+  refused as having no positive order.
 - `FigureStandard`: `size_to_panels!` sets the height of the canvas alone. It handed the
   canvas to `resize_to_layout!` and set the width back; on a canvas too small for what it
   holds, the layout of Makie did not always come to rest after that change of width and
-  the call ended in a stack overflow. A canvas whose panels are left a few tens of units
-  can still fail in Makie when it is resized, which the README now says.
+  the call ended in a stack overflow. A figure in which the call would leave the frame of
+  an axis less than 10 units wide is refused: under a locked aspect the frame is judged
+  at the heights the call gives, so that panels left a unit high by a low canvas are
+  cured and an aspect that leaves no width is not. A canvas whose panels are left a few
+  tens of units can still fail in Makie when it is resized, which the README now says.
 
 ## 2026-12-06
 
