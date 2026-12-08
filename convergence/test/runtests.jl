@@ -659,16 +659,25 @@ end
         @test crossing.extrapolated ≈ 4.5
         # the distances from φ_ext that extrapolated_estimate forms are exact differences
         # of the values and may lie below the normal numbers: values of 10⁻³⁰⁰ that are
-        # 3 × 10⁻³¹⁰ and 9 × 10⁻³¹⁰ above the finest, an order of 1. A value given
-        # below them, here on a fourth level, is refused
+        # 3 × 10⁻³¹⁰ and 9 × 10⁻³¹⁰ above the finest, an order of 1, on step sizes of
+        # 10⁻³, where the constant of the power law, 3 × 10⁻³⁰⁷, is a normal number. On
+        # step sizes of 1 the constant is the distance itself, and on 10¹⁵ it is
+        # 3 × 10⁻³²⁵ and came out as 0: both are refused. A value given below the normal
+        # numbers, here on a fourth level, is refused as well
         low = [1.0e-300, 1.0e-300 + 3.0e-310, 1.0e-300 + 9.0e-310]
-        distances = extrapolated_estimate(
-            [1.0, 2.0, 4.0],
-            low,
-            grid_convergence([1.0, 2.0, 4.0], low),
-        )
+        fine = [1.0e-3, 2.0e-3, 4.0e-3]
+        distances = extrapolated_estimate(fine, low, grid_convergence(fine, low))
         @test all(level -> issubnormal(level.error), distances.levels)
         @test [level.order for level in distances.levels[2:end]] ≈ [1, 1] rtol = 1e-4
+        @test distances.constant ≈ 3.0e-307 rtol = 1e-4
+        for scale in (1.0, 1.0e15)
+            coarse = scale .* [1.0, 2.0, 4.0]
+            @test_throws "constant of the power law" extrapolated_estimate(
+                coarse,
+                low,
+                grid_convergence(coarse, low),
+            )
+        end
         @test_throws "below the smallest normal Float64" extrapolated_estimate(
             [1.0, 2.0, 4.0, 8.0],
             [4.0, 3.0, 0.0, 3unit],
@@ -692,6 +701,13 @@ end
         square = grid_convergence([1.0, 2.0, 4.0], [1.0, 4.0, 16.0])
         @test asymptotic_ratio(square, 2) ≈ 0.25
         @test_throws "leaves the range of a Float64" asymptotic_ratio(square, 1023.5)
+        # p_f ln r below the normal numbers for one of the two ratios only: a formal
+        # order of 10⁻³⁰⁷ on ratios of 1.1 and 4, in either order
+        for h in ([1.0, 1.1, 4.4], [1.0, 4.0, 4.4])
+            uneven = grid_convergence(h, 1 .+ h .^ 2)
+            @test uneven.order ≈ 2 rtol = 1e-6
+            @test_throws "leaves the range of a Float64" asymptotic_ratio(uneven, 1.0e-307)
+        end
         # a difference of 2 × 10³⁰⁸, which was refused as leaving no positive order
         @test_throws "difference between the values of two grids leaves the range" grid_convergence(
             [1.0, 1e6, 2e6],

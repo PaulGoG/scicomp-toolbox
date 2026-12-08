@@ -271,7 +271,9 @@ of order `p` on grids with refinement ratio `r` = h_coarse / h_fine. `fine` and
 `coarse` are two numbers or two arrays of equal size, extrapolated entry by entry.
 
 Returns a number or an array. Throws `ArgumentError` unless r > 1 and p > 0, and
-`DimensionMismatch` for arrays of different size.
+`DimensionMismatch` for arrays of different size. The range of the values is not
+checked, as [`grid_convergence`](@ref) checks it: entries below the smallest normal
+number, which a field can hold, give a result rounded to the few digits they keep.
 
 # Example
 ```julia
@@ -412,9 +414,10 @@ none, and the ratio of the indices is then 1.4 or infinite where it is 1. The va
 themselves have to be normal numbers or 0 for the same reason: with φ₁ of a few units of
 the smallest subnormal the correction ε₂₁ / (r₂₁ᵖ - 1) is rounded to such a unit, and
 φ_ext and e_ext are wrong in their first digit. A difference or a φ_ext below the normal
-numbers is admitted beside normal values, where it is exact or wrong by less than half a
-unit in the last place of φ₁. e_ext is infinite where φ_ext is 0, which is no fault of
-the range.
+numbers is admitted beside normal values: the subtraction that gives it is exact, and a
+correction below them is rounded by less than half a unit in the last place of φ₁, so
+that nothing more is lost there than φ_ext loses to rounding anywhere. e_ext is infinite
+where φ_ext is 0, which is no fault of the range.
 
 References: I. B. Celik, U. Ghia, P. J. Roache, C. J. Freitas, H. Coleman and
 P. E. Raad, J. Fluids Eng. 130(7), 078001 (2008), doi:10.1115/1.2960953;
@@ -565,7 +568,9 @@ the way is not a normal number, infinite or below the smallest one: as for an ob
 order of 10 against a formal order of 0.01 on values 305 decades apart, and for a formal
 order so small that p_f ln r lies below the normal numbers. A product that goes below
 them keeps only some of its digits, and the next factor can bring it back among the
-normal numbers with those digits wrong. The formal order is taken as a `Float64`.
+normal numbers with those digits wrong. A formal order of some hundreds, at which the
+quotient of the powers is below them, is refused as well, also where the ratio itself
+would not be. The formal order is taken as a `Float64`.
 (r₂₁^p_f - 1) / r₂₁^p_f is taken as -expm1(-p_f ln r₂₁) and divided by r₃₂^p_f - 1 before
 the values enter, so that the product of the two powers is never formed.
 
@@ -618,7 +623,9 @@ law by construction, so no least-squares fit is made and the estimate carries no
 Throws `ArgumentError` for oscillatory convergence, where the distances from the
 extrapolated value are not errors; when the three finest levels of `h` and `values` are
 not those of `grid`; for a value below the smallest normal number
-([`check_normal`](@ref)); and under the conditions of the level validation.
+([`check_normal`](@ref)); when the constant is not a normal number, as for distances
+below the normal numbers over a step size of 1 and more; and under the conditions of the
+level validation.
 """
 function extrapolated_estimate(
     h::AbstractVector{<:Real},
@@ -651,6 +658,13 @@ function extrapolated_estimate(
         ConvergenceLevel(hs[k], es[k], k == 1 ? nothing : orders[k - 1], hs[k] in grid.h) for k in 1:n
     ]
     constant = es[n] / hs[n]^grid.order
+    # a distance below the normal numbers over a large h^p, or any distance over a tiny
+    # one, takes the constant out of the range, to a few digits, to 0 or to infinity
+    normal(constant) || throw(
+        ArgumentError(
+            "the constant of the power law through the finest level, $constant, leaves the range of a Float64",
+        ),
+    )
     return OrderEstimate(grid.order, NaN, (NaN, NaN), NaN, constant, levels)
 end
 
