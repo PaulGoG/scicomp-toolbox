@@ -87,7 +87,9 @@ whole numbers of a third of a point, rounded to the nearest, so a size is known 
 above passes, one that reads below it by more than that fails, and one that reads below
 it by less may be at the minimum: it gives a warning, which `--strict` counts as a
 failure. A pass therefore holds to within that resolution: a size that reads at its
-minimum may have been set a sixth of a point below it. The
+minimum may have been set a sixth of a point, times the scale, below it. The page width
+`pdftohtml` reports is cut to a whole number as well, which raises a reading by up to
+0.3 % on a figure 40 mm wide and is not counted. The
 resolution of an image embedded in a PDF is the one `pdfimages -list` reports for the
 page, divided by the scale factor. An SVG produced by Cairo or Makie draws glyphs as
 outlines; only live `<text>` elements are counted, and their fonts depend on where the
