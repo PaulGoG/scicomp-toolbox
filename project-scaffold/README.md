@@ -124,6 +124,14 @@ temporary copy of the test environment, since a package developed into
 `test/Manifest.toml` makes `Pkg.test` refuse to merge the projects on Julia 1.10. No
 manifest is written, and none is tracked.
 
+Every `activate.jl` resolves the manifest of its environment again when the project file
+has changed since it was resolved, after a raised `[compat]` bound for instance: at the
+versions the manifest holds where the bounds still admit them, and with every package
+free to move, and one line on stderr, where a bound excludes one. `Pkg.instantiate` only
+warns about such a manifest, and Julia loads the versions it names whether `[compat]`
+admits them or not. Before Julia 1.11 `Pkg.is_manifest_current` takes no path, hence the
+branch on `VERSION` in the scripts.
+
 ## Before the launch
 
 Every job of `CI.yml` and `Format.yml` carries

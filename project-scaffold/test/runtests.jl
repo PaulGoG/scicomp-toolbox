@@ -128,6 +128,84 @@ spaces included, or else a command line split at whitespace (`julia +lts`).
 floor_command(spec::AbstractString) =
     isfile(spec) ? Cmd([String(spec)]) : Cmd(String.(split(spec)))
 
+"""
+    activation(dir; julia, activate = true) -> Tuple{Int, String, String}
+
+Exit status of a Julia child started in the generated package `dir` that includes its
+`activate.jl`, what `Pkg.is_manifest_current` answers for the root environment afterwards
+(`true`, `false` or `nothing`, as printed), and the standard error of the child. With
+`activate = false` the environment is only activated, so that the answer is the state
+`activate.jl` would find.
+"""
+function activation(
+    dir::AbstractString;
+    julia::Cmd = Base.julia_cmd(),
+    activate::Bool = true,
+)
+    first_line =
+        activate ? "include(\"activate.jl\")" :
+        "using Pkg; Pkg.activate(pwd(); io = devnull)"
+    # before Julia 1.11 the function takes no path and reads the active project
+    current = "VERSION < v\"1.11\" ? Pkg.is_manifest_current() : Pkg.is_manifest_current(pwd())"
+    code = "$first_line\nprint($current)\n"
+    command = ignorestatus(Cmd(`$julia --startup-file=no -e $code`; dir))
+    out, err = IOBuffer(), IOBuffer()
+    process = run(pipeline(command; stdin = devnull, stdout = out, stderr = err))
+    return process.exitcode, String(take!(out)), String(take!(err))
+end
+
+"Version of the dependency `name` in the manifest of the environment `dir`."
+held_version(dir::AbstractString, name::AbstractString) =
+    only(TOML.parsefile(joinpath(dir, "Manifest.toml"))["deps"][name])["version"]
+
+"""
+    stale_manifest_checks(dir, bound; julia) -> Nothing
+
+Tests of the root `activate.jl` of the generated package `dir` on a manifest older than
+its project file, made in a copy of `dir` that keeps its manifests. `bound` is the
+`[compat]` entry of DrWatson as generated. First the manifest is made to hold a version
+of DrWatson that a narrowed bound excludes: the environment has to be resolved anew, with
+one line on stderr. Then the project file is set back: the versions held are admitted
+again, and the manifest has to be resolved at them without a word.
+"""
+function stale_manifest_checks(
+    dir::AbstractString,
+    bound::AbstractString;
+    julia::Cmd = Base.julia_cmd(),
+)
+    copy = joinpath(mktempdir(), basename(dir))
+    cp(dir, copy)
+    project_path = joinpath(copy, "Project.toml")
+    manifest_path = joinpath(copy, "Manifest.toml")
+    generated = read(project_path, String)
+    entry = "DrWatson = \"$bound\""
+    @test count(entry, generated) == 1
+    @test activation(copy; julia, activate = false)[2] == "true"
+    held = held_version(copy, "DrWatson")
+    record = r"(\[\[deps\.DrWatson\]\]\n(?:[^\[\n][^\n]*\n)*?version = \")[^\"\n]+\""
+    manifest = read(manifest_path, String)
+    @test count(record, manifest) == 1
+    write(manifest_path, replace(manifest, record => s"\g<1>0.0.1\""))
+    write(project_path, replace(generated, entry => "DrWatson = \"=$held\""))
+    @test held_version(copy, "DrWatson") == "0.0.1"
+    @test activation(copy; julia, activate = false)[2] == "false"
+    status, current, err = activation(copy; julia)
+    @test (status, current) == (0, "true")
+    @test occursin(
+        "activate: the manifest of $(basename(dir)) does not resolve at its versions (",
+        err,
+    )
+    @test occursin("); updating the environment\n", err)
+    @test held_version(copy, "DrWatson") == held
+    write(project_path, generated)
+    @test activation(copy; julia, activate = false)[2] == "false"
+    status, current, err = activation(copy; julia)
+    @test (status, current) == (0, "true")
+    @test !occursin("activate:", err)
+    @test held_version(copy, "DrWatson") == held
+    return nothing
+end
+
 "Statuses of the launch check of `dir`: check id => `ok`, `FAIL`, `note` or `waived`."
 function launch_statuses(dir::AbstractString, slug::AbstractString)
     script = joinpath(TOOLBOX, "launch-check", "launch-check.jl")
@@ -624,6 +702,13 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
         @test julia_status(dir, ["bench/benchmarks.jl"]) == 0
         @test julia_status(dir, ["docs/make.jl"]) == 0
         @test isfile(joinpath(dir, "docs", "build", "index.html"))
+        # a manifest older than its project file is resolved again by every activation
+        # script; the root one is run on such a manifest
+        @test all(
+            occursin("Pkg.is_manifest_current", texts[path]) for path in
+            ("activate.jl", "bench/activate.jl", "docs/activate.jl", "test/activate.jl")
+        )
+        stale_manifest_checks(dir, root["compat"]["DrWatson"])
         # the compat floor, when PROJECT_SCAFFOLD_FLOOR_JULIA names a Julia of its series:
         # the path of an executable (spaces allowed) or a command line such as `julia +lts`
         floor_julia = strip(get(ENV, "PROJECT_SCAFFOLD_FLOOR_JULIA", ""))
@@ -647,6 +732,9 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
             )
                 @test julia_status(floor_dir, args; julia) == 0
             end
+            # before Julia 1.11 the activation script asks for the state of the manifest
+            # in another way
+            stale_manifest_checks(floor_dir, root["compat"]["DrWatson"]; julia)
         end
         # manifests and the built site are ignored: the tree is still clean
         @test isfile(joinpath(dir, "Manifest.toml"))
