@@ -365,7 +365,7 @@ refused with an `ArgumentError` and left as it is: it needs a larger canvas or f
 panels, not padding. An axis given a small size of its own, or one in a row or column
 of fixed size, is not refused; a frame that a locked aspect holds under 10 units, in the
 dimension it takes from the other one, is. No widening takes more at a time than the
-narrowest axis could give by itself, and the padding of a figure with a row or column of
+axis with the least to give could give by itself, and the padding of a figure with a row or column of
 `Aspect` size is not widened at all: on a figure whose axes are collapsed on the way the
 layout of Makie 0.24 can fail to come to rest
 ([Makie.jl#5939](https://github.com/MakieOrg/Makie.jl/issues/5939)). `layout_findings`

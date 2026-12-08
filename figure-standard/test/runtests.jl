@@ -3445,9 +3445,55 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 before = state(fig)
                 @test fit_margins!(fig; margin = 40) isa Figure
                 @test state(fig) == before
+                # the floors of a widening are measured without padding, and without it
+                # a column that is an Aspect of its row grows with the row: beside one
+                # of ratio 3 the first axis, 26 units wide, was left 1 unit on the way.
+                # A figure with an Aspect size is not put through that state
+                fig = Figure(; size = (880, 300))
+                thin = Axis(fig[1, 1])
+                Axis(fig[1, 2])
+                colsize!(fig.layout, 2, Aspect(1, 3))
+                Makie.update_state_before_display!(fig)
+                @test 20 < FS.panel_sizes(fig)[1][1] < 30
+                narrowest = Ref(Inf)
+                Makie.on(thin.scene.viewport) do frame
+                    return narrowest[] = min(narrowest[], frame.widths[1])
+                end
+                before = state(fig)
+                @test fit_margins!(fig; margin = 40) isa Figure
+                @test state(fig) == before
+                @test narrowest[] > 20
+                # a canvas lower than its rows need still takes their height, and nothing
+                # else of the figure changes: a row that is an Aspect of a column fixed
+                # at 500 is 400 high on a canvas of 300
+                fig = Figure(; size = (700, 300))
+                Axis(fig[1, 1])
+                colsize!(fig.layout, 1, Fixed(500))
+                rowsize!(fig.layout, 1, Aspect(1, 0.8))
+                Makie.update_state_before_display!(fig)
+                before = state(fig)
+                @test fit_margins!(fig) isa Figure
+                @test size(fig.scene)[1] == 700
+                @test size(fig.scene)[2] > 400
+                @test (state(fig)[1], state(fig)[3]) == (before[1], before[3])
                 # a frame that fills a thin cell at the far side of a wide canvas, where
-                # single precision is coarsest, is not taken for one its aspect holds
-                @test FS.HELD_TOLERANCE > 16 * eps(Float32(4096))
+                # the single precision of the edges of the cell is coarsest, is not taken
+                # for one its aspect holds. The cell has the ratio of the aspect, by a
+                # row of fixed height and a column that is an Aspect of it; the rule of
+                # before, relative to the cell, read each of these as held
+                for height in (13.06, 16.02, 22.31)
+                    fig = Figure(; size = (8000, 400))
+                    Axis(fig[1, 1])
+                    far = Axis(fig[1, 2]; aspect = AxisAspect(0.5))
+                    rowsize!(fig.layout, 1, Fixed(height))
+                    colsize!(fig.layout, 2, Aspect(1, 0.5))
+                    Makie.update_state_before_display!(fig)
+                    frame, cell, held = FS.frame_in_cell(far)
+                    below = cell .- frame
+                    @test held == (false, false)
+                    @test any(below .> cell .* 1.0e-5)
+                    @test maximum(below) < FS.HELD_TOLERANCE / 10
+                end
                 # tick labels far wider than the space they are given stand 100 units
                 # and more beyond the left edge, and the column beside the fixed one has
                 # less than that to give: the call takes what that column can spare,

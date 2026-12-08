@@ -163,8 +163,10 @@ an `Axis` the frame is the one Makie derives from the cell, the largest of the l
 ratio inside it ([`locked_ratio`](@ref)) or the cell itself, before it is set on whole
 units, so that the answer does not turn on where the cell lies within a unit; it counts
 as held where it is below the cell by more than `HELD_TOLERANCE`, a hundredth of a unit,
-which is beyond the single precision the layout keeps the edges of its cells in and far
-below anything drawn. Under a ratio that is no positive number the frame is taken as it
+far below anything drawn. The layout keeps the edges of its cells in single precision,
+which leaves a frame that fills its cell up to 8 × 10⁻⁴ of a unit below it on a canvas
+8000 units wide, for ratios from 1/4 to 16; the error grows with the ratio and with the
+width of the canvas. Under a ratio that is no positive number the frame is taken as it
 stands, held where it is more than a unit below the cell. The other kinds of axis have
 no locked ratio: their frame is taken as it stands and is never held.
 """
@@ -1002,7 +1004,9 @@ No widening takes more in one pass than the axis with the least to give could gi
 of Makie does not always come to rest on the way (MakieOrg/Makie.jl#5939). For the same
 reason the padding of a figure with a row or a column of `Aspect` size is not widened at
 all: what follows another size can be left without room by a pass that spares every
-axis. `layout_findings` reports what is left out there.
+axis. Such a figure is not measured without its padding either, and only a canvas lower
+than its rows need is changed, in height. `layout_findings` reports what is left out
+there.
 
 Throws `ArgumentError` when `margin` is negative, not finite or a `Bool`, when
 `least_panel` is not a number from 0 to 1 or is a `Bool`, when the padding is to be
@@ -1046,8 +1050,12 @@ function fit_margins!(
     # what a widening may take is measured on the axes as they are without any padding,
     # which does not move with the padding already given: a second call has the same
     # floors as the first. No share takes an axis below what a figure must leave it to
-    # be gone into at all, or a second call would refuse what the first has made
-    if outside
+    # be gone into at all, or a second call would refuse what the first has made.
+    # A figure with a row or column of Aspect size is not put through that state: its
+    # padding is not widened (spare_room), so the floors are not read, and without
+    # padding a column that follows a row grows with it and can leave the one beside it
+    # a unit wide, which is where the layout of Makie does not always come to rest
+    if outside && !aspect_sized(fig.layout)
         padding, canvas = layout_padding(fig), size(fig.scene)
         set_padding!(fig, zeros(4), least_height)
         Makie.update_state_before_display!(fig)
