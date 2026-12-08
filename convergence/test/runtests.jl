@@ -597,6 +597,19 @@ end
             [1.0, 2.0, 4.0],
             [1.0, nextfloat(1.0), 3.0e292],
         )
+        # a little nearer, the fine index is one unit of the subnormal numbers, 5 × 10⁻³²⁴
+        # for 7 × 10⁻³²⁴: finite, and the ratio of the indices was 1.42 where it is 1
+        @test_throws "leaves the range of a Float64" grid_convergence(
+            [1.0, 2.0, 4.0],
+            [1.0, nextfloat(1.0), 8.8e291],
+        )
+        # a grid within the range whose ratio at a formal order is not: an observed order
+        # of 10 on values 305 decades apart, asked for a formal order of 0.01
+        distant = grid_convergence([1.0, 100.0, 200.0], [1.0, 1e-305, 1e-305 - 1023])
+        @test distant.order ≈ 10 rtol = 1e-6
+        @test isfinite(distant.asymptotic_ratio)
+        @test_throws "leaves the range of a Float64" asymptotic_ratio(distant, 0.01)
+        @test asymptotic_ratio(distant, 10) ≈ distant.asymptotic_ratio rtol = 1e-9
         # a difference of 2 × 10³⁰⁸, which was refused as leaving no positive order
         @test_throws "difference between the values of two grids leaves the range" grid_convergence(
             [1.0, 1e6, 2e6],

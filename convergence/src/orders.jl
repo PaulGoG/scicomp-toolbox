@@ -379,8 +379,10 @@ return 0 below it, and ε₂₁ / (r₂₁ᵖ - 1) by itself underflows for valu
 10⁻³⁰⁰. Nothing is rescaled: values so large, or so far apart, that a difference, φ_ext,
 e_a, e_ext or an index leaves the range of a Float64 are refused, since the results that
 stay finite would be wrong beside them (10³⁰⁷ at a small order, φ₁ = 10⁻²⁰⁰ beside
-φ₂ = 10¹¹⁰; an index that underflows at an order near 1024, which leaves their ratio
-infinite). e_ext is infinite where φ_ext is 0, which is no fault of the range.
+φ₂ = 10¹¹⁰). The range ends at the smallest normal number: an index or an e_ext below it,
+as at an order near 1024, keeps a digit or none, and the ratio of the indices is then
+1.4 or infinite where it is 1. e_ext is infinite where φ_ext is 0, which is no fault of
+the range.
 
 References: I. B. Celik, U. Ghia, P. J. Roache, C. J. Freitas, H. Coleman and
 P. E. Raad, J. Fluids Eng. 130(7), 078001 (2008), doi:10.1115/1.2960953;
@@ -471,17 +473,18 @@ function grid_convergence(
     gci_medium = safety_factor * abs((φ2 - φ3) / φ2) / growth32
     ratio_of_indices = gci_medium / ((growth21 + 1) * gci_fine)
     # values of the size of 10³⁰⁷, or 300 decades apart, take ε21 / (r21^p - 1), e_a or an
-    # index out of the range, and an order near 1024 takes the fine index below it: the
-    # other results would then be wrong without a sign of it. e_ext alone may be
-    # infinite, where the series tends to 0
+    # index out of the range, and an order near 1024 takes the fine index and e_ext below
+    # the normal numbers, where they keep a digit or none: the other results would then
+    # be wrong without a sign of it. e_ext alone may be infinite, where the series tends
+    # to 0
+    normal(x) = isfinite(x) && abs(x) >= floatmin(Float64)
     in_range =
-        all(
-            isfinite,
-            (extrapolated, relative_error, gci_fine, gci_medium, ratio_of_indices),
-        ) && (isfinite(extrapolated_relative_error) || iszero(extrapolated))
+        isfinite(extrapolated) &&
+        all(normal, (relative_error, gci_fine, gci_medium, ratio_of_indices)) &&
+        (normal(extrapolated_relative_error) || iszero(extrapolated))
     in_range || throw(
         ArgumentError(
-            "a result of the three-grid procedure leaves the range of a Float64 (φ_ext = $extrapolated, e_a = $relative_error, GCI = $gci_fine and $gci_medium, their ratio $ratio_of_indices); the values are too large, or their differences too far apart, for the procedure in double precision",
+            "a result of the three-grid procedure leaves the range of a Float64 (φ_ext = $extrapolated, e_a = $relative_error, e_ext = $extrapolated_relative_error, GCI = $gci_fine and $gci_medium, their ratio $ratio_of_indices); the values are too large, or their differences too far apart, for the procedure in double precision",
         ),
     )
     return GridConvergence(
@@ -524,7 +527,9 @@ these values identically and so is no test.
 Reference: P. J. Roache, J. Fluids Eng. 116(3), 405–413 (1994), doi:10.1115/1.2910291.
 
 Throws `ArgumentError` for a formal order that is a `Bool`, not finite or not positive,
-and when r₃₂^p_f overflows. (r₂₁^p_f - 1) / r₂₁^p_f is taken as -expm1(-p_f ln r₂₁), so
+when r₃₂^p_f overflows, and when the ratio itself is not a normal number, infinite or
+below the smallest one, as for an observed order of 10 against a formal order of 0.01 on
+values 305 decades apart. (r₂₁^p_f - 1) / r₂₁^p_f is taken as -expm1(-p_f ln r₂₁), so
 that the product of the two powers is never formed.
 
 # Example
@@ -549,7 +554,7 @@ function asymptotic_ratio(grid::GridConvergence, formal_order::Real)
     isfinite(growth32) ||
         throw(ArgumentError("r32^p overflows at the formal order $formal_order"))
     ratio = Float64(abs(φ1 / φ2) * abs(ε32 / ε21) * shrink21 / growth32)
-    isfinite(ratio) || throw(
+    (isfinite(ratio) && ratio >= floatmin(Float64)) || throw(
         ArgumentError(
             "the ratio of the indices at the formal order $formal_order leaves the range of a Float64",
         ),
