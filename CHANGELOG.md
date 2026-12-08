@@ -4,6 +4,36 @@ Notable changes to the workbench. The repository itself carries no version; the
 `HardwareDiagnostics` package follows semantic versioning and its version is given where
 a change belongs to it.
 
+## 2026-12-08
+
+### Changed
+
+- `project-scaffold`: the `activate.jl` of a generated package, and those of its `test/`,
+  `docs/` and `bench/` environments, resolve a manifest again when the project file has
+  changed since it was resolved, as the activation scripts of this workbench do: at the
+  versions the manifest holds where the bounds still admit them, and with every package
+  free to move, and one line on stderr, where a bound excludes one. Before Julia 1.11
+  `Pkg.is_manifest_current` takes no path, so the scripts ask by the release they run
+  on; a package generated for a floor of 1.10 is tested on it.
+
+### Fixed
+
+- `Convergence` 0.2.4: a step size or a value below the smallest normal number is
+  refused, a value of 0 excepted. Such a number keeps only some of its digits: with
+  values of 10, 32 and 164 units of the smallest subnormal the extrapolated value came
+  out as 6 units where it is 5.6, and e_ext as 0.73 for 0.79.
+- `Convergence` 0.2.4: `asymptotic_ratio` divides the two powers first and refuses a
+  factor, or a product on the way, that is not a normal number. At a formal order of
+  2 × 10⁻²⁴ on values 300 decades apart a product went below the normal numbers and the
+  ratio came out as 3.6 × 10⁻³⁰⁰ for 2 × 10⁻³⁰⁰; a formal order of 10⁻³²³ gave 1 on the
+  reattachment length of Celik et al., where the ratio tends to 1.71.
+- `FigureStandard` 0.3.0: `fit_margins!` measured what a widening may take on the figure
+  without its padding, also where a row or column has an `Aspect` size, which it does not
+  widen. Without padding a column that is an `Aspect` of its row grows with the row, and
+  an axis 26 units wide beside one of ratio 3 was left 1 unit on the way, the state in
+  which the layout of Makie can fail to come to rest. Such a figure is no longer put
+  through it.
+
 ## 2026-12-07
 
 ### Added
