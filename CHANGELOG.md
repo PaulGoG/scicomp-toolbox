@@ -14,7 +14,11 @@ a change belongs to it.
   versions the manifest holds where the bounds still admit them, and with every package
   free to move, and one line on stderr, where a bound excludes one. Before Julia 1.11
   `Pkg.is_manifest_current` takes no path, so the scripts ask by the release they run
-  on; a package generated for a floor of 1.10 is tested on it.
+  on; a package generated for a floor of 1.10 is tested on it. The README says what
+  this does not cover: from Julia 1.11 on, `test/`, `docs/` and `bench/` do not see a
+  change in the project file of the package they take by path; a manifest written by
+  another Julia minor can count as stale without a change; and processes started in
+  parallel on a stale tree each write the manifest.
 
 ### Fixed
 
@@ -27,12 +31,20 @@ a change belongs to it.
   2 × 10⁻²⁴ on values 300 decades apart a product went below the normal numbers and the
   ratio came out as 3.6 × 10⁻³⁰⁰ for 2 × 10⁻³⁰⁰; a formal order of 10⁻³²³ gave 1 on the
   reattachment length of Celik et al., where the ratio tends to 1.71.
-- `FigureStandard` 0.3.0: `fit_margins!` measured what a widening may take on the figure
-  without its padding, also where a row or column has an `Aspect` size, which it does not
-  widen. Without padding a column that is an `Aspect` of its row grows with the row, and
-  an axis 26 units wide beside one of ratio 3 was left 1 unit on the way, the state in
-  which the layout of Makie can fail to come to rest. Such a figure is no longer put
-  through it.
+- `Convergence` 0.2.4: `extrapolated_estimate` refuses a constant of the power law that
+  is not a normal number. For distances from the extrapolated value below the normal
+  numbers on step sizes of 10¹⁵ it came out as 0.
+- `FigureStandard` 0.3.0: `fit_margins!` leaves a figure with a row or column of `Aspect`
+  size as it is, padding and canvas, where it only left the padding alone. Two things it
+  still did there could leave an axis a unit wide. The room for a widening was measured
+  on the figure without its padding, and a column that is an `Aspect` of its row grows
+  with the row: an axis 26 units wide beside one of ratio 3 was left 1 unit on the way,
+  the state in which the layout of Makie can fail to come to rest. And a canvas lower
+  than its rows was raised to their height, under which a `Relative` row grows and the
+  column that is an `Aspect` of it takes the width of the one beside it: with rows of
+  `Fixed(400)` and `Relative(0.5)` on a canvas 300 high the call returned a canvas 886
+  high and frames 1 unit wide where they were 383. `layout_findings` reports what is
+  left out on such a figure.
 
 ## 2026-12-07
 
