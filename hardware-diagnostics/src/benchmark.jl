@@ -358,11 +358,15 @@ function reference_time_ms(
 end
 
 """
-    run_point(point, budget_bytes, previous, records, config, host) -> BenchmarkRecord
+    run_point(point, budget_bytes, previous, records, config, host;
+              unverified = Dict{Tuple{String, String}, String}()) -> BenchmarkRecord
 
 Measure `point` unless [`skip_reason`](@ref) applies and build its record. `previous`
 maps each series to its last measured `(N, minimum time [s])` and is updated; `records`
-holds the points measured so far, against which the speedups are taken.
+holds the points measured so far, against which the speedups are taken. `unverified`
+maps a backend label and an element type to the reason the cross-engine verification
+could not run on them: a kernel engine is not measured there, and its record carries the
+reason.
 """
 function run_point(
     point::BenchmarkPoint,
@@ -370,18 +374,24 @@ function run_point(
     previous::AbstractDict,
     records::AbstractVector{BenchmarkRecord},
     config::BenchmarkConfig,
-    host::HostInfo,
+    host::HostInfo;
+    unverified::AbstractDict = Dict{Tuple{String, String}, String}(),
 )
     T, N, t = point.element_type, point.matrix_dim, point.blas_threads
     on_host = point.device === nothing
     backend = on_host ? CPU() : point.device.backend
     key = series_key(point)
-    reason = skip_reason(
-        point,
-        budget_bytes,
-        get(previous, key, nothing),
-        config.sampling.max_point_seconds,
-    )
+    unchecked = get(unverified, (backend_label(backend), string(T)), nothing)
+    reason = if point.engine in KERNEL_ENGINES && unchecked !== nothing
+        "skipped: not verified ($unchecked)"
+    else
+        skip_reason(
+            point,
+            budget_bytes,
+            get(previous, key, nothing),
+            config.sampling.max_point_seconds,
+        )
+    end
     if reason === nothing
         t > 0 && BLAS.set_num_threads(t)
         rng = operand_rng(config.seed, T, N)
@@ -486,8 +496,8 @@ function sweep_row(record::BenchmarkRecord)
     )
 end
 
-function type_row(record::BenchmarkRecord)
-    threads = record.engine == "blas" ? thread_label(record) : string(record.julia_threads)
+function type_row(record::BenchmarkRecord, host::HostInfo)
+    threads = record.engine == "blas" ? thread_label(record) : string(host.kernel_threads)
     footprint = format_bytes(footprint_bytes(record.matrix_dim, element_type(record)))
     record.status == "ok" || return @sprintf(
         "  %-10s %-8s %-24s %8s %10s %s",
@@ -539,13 +549,14 @@ function device_row(record::BenchmarkRecord)
 end
 
 """
-    report_row(record::BenchmarkRecord) -> String
+    report_row(record::BenchmarkRecord, host::HostInfo) -> String
 
-Table line of `record` in the layout of its stage.
+Table line of `record` in the layout of its stage. In the element-type stage the thread
+column of a kernel engine holds the most threads a launch runs on (`host.kernel_threads`).
 """
-function report_row(record::BenchmarkRecord)
+function report_row(record::BenchmarkRecord, host::HostInfo)
     record.stage == "thread_sweep" && return sweep_row(record)
-    record.stage == "element_types" && return type_row(record)
+    record.stage == "element_types" && return type_row(record, host)
     return device_row(record)
 end
 
@@ -568,7 +579,7 @@ function stage_banner(point::BenchmarkPoint, config::BenchmarkConfig, host::Host
         return "CPU thread scaling: Float32, engine blas ($library), threads $(join(counts, ", "))$note"
     elseif point.stage === :element_types
         blas_counts = join(reference_thread_counts(host, config), ", ")
-        return "CPU element types: engines $(join(config.engines, ", ")); blas threads $blas_counts; kernels on $(host.kernel_threads) PoCL threads"
+        return "CPU element types: engines $(join(config.engines, ", ")); blas threads $blas_counts; kernels on at most $(host.kernel_threads) Julia threads"
     end
     device = point.device
     max_threads = last(reference_thread_counts(host, config))
@@ -596,7 +607,8 @@ function point_label(point::BenchmarkPoint)
 end
 
 """
-    run_benchmark_plan(plan, config, host, reporter; on_record = Returns(nothing))
+    run_benchmark_plan(plan, config, host, reporter; on_record = Returns(nothing),
+                       unverified = Dict{Tuple{String, String}, String}())
         -> Vector{BenchmarkRecord}
 
 Execute `plan` in order, one record per point ([`run_point`](@ref)). The host memory
@@ -604,7 +616,8 @@ budget is taken when a stage begins. Thread-sweep rows carry the speedup and par
 efficiency against the one-thread point of their size; accelerator rows carry the
 speedup against the library points of the element-type stage at one thread and at the
 sweep ceiling. `on_record` is called with every record as it is produced; the BLAS
-thread count is restored on return.
+thread count is restored on return. The kernel engines are not measured on a backend and
+element type listed in `unverified` ([`run_point`](@ref)).
 """
 function run_benchmark_plan(
     plan::AbstractVector{BenchmarkPoint},
@@ -612,6 +625,7 @@ function run_benchmark_plan(
     host::HostInfo,
     reporter::Reporter;
     on_record = Returns(nothing),
+    unverified::AbstractDict = Dict{Tuple{String, String}, String}(),
 )
     records = BenchmarkRecord[]
     previous = Dict{SeriesKey, Tuple{Int, Float64}}()
@@ -634,10 +648,10 @@ function run_benchmark_plan(
                 foreach(line -> emit(reporter, line), size_header(point))
             end
             advance!(reporter, point_label(point))
-            record = run_point(point, budget, previous, records, config, host)
+            record = run_point(point, budget, previous, records, config, host; unverified)
             push!(records, record)
             on_record(record)
-            emit(reporter, report_row(record))
+            emit(reporter, report_row(record, host))
         end
     finally
         BLAS.set_num_threads(original_threads)

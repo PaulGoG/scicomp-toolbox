@@ -65,15 +65,26 @@ With these constants the bound holds for any summation order; the kernels `ka` a
 for the libraries, whose order of summation is not documented. Two correct results therefore
 differ by at most twice the bound, and the log reports the largest deviation as a
 fraction of it; integers must agree exactly. A deviation above the bound aborts the run.
-The bound is a worst case. Observed deviations are about 1 % of it at N = 72. For
+The bound is a worst case. Observed deviations are about 1 % of it at N = 88. For
 `Float16` it is comparable to the entries of D themselves, so there the check detects
 only gross errors, and it grows faster with N than they do: at N = 96 a result of zeros
 is still rejected with a margin of about 2, from N ≈ 150 on it would pass. With `Float16`
-configured, `verification_size` is therefore at most 96. Element types the library
-cannot multiply on a device are reported as unverifiable and fail as individual points.
-The default `verification_size = 72` is not a multiple of the 16 × 16 tile, so the
-padded edge tiles of the tiled kernel and the partial work-groups of the naive kernel
-are part of the check.
+configured, `verification_size` is therefore at most 96. A backend and element type on
+which the check cannot run, a type the device has no arithmetic for or a kernel that
+throws, is reported as unverifiable: the kernel engines are not measured there, their
+points carry the reason as `skipped: not verified (...)`, and the library point fails or
+runs by itself.
+
+The check has to run a kernel the way the benchmark does. The CPU backend of
+KernelAbstractions 0.10.9 keeps a launch of at most 32 work-groups on the launching task
+until it has timed that grid twice, and hands it to the thread team from the third
+launch on; a larger grid goes to the team at once. Each kernel engine is therefore
+launched three times, into an array filled with NaN, or with the largest value of an
+integer type, so that an entry left unwritten cannot pass for the result of the launch
+before; the largest deviation of the three is reported. The default
+`verification_size = 88` gives 36 work-groups, so that all three launches run on the
+team, and it is not a multiple of the 16 × 16 tile, so that the padded edge tiles of the
+tiled kernel and the partial work-groups of the naive kernel are part of the check.
 
 **Sampling.** Each point is evaluated once for compilation and first touch, then
 repeatedly until at least `min_samples` evaluations have consumed `min_sampling_time_s`
@@ -112,13 +123,17 @@ column of the dataset names the stage of each row (`thread_sweep`, `element_type
    threads, refer to the one-thread point of the same size and are empty when that
    point was not measured.
 2. *CPU element types*: every configured type, the library engine at one thread and at
-   the sweep ceiling, the kernel engines on PoCL. On the CPU, KernelAbstractions compiles
-   the kernels `ka` and `ka_tiled` for PoCL and runs them on its threads, as many as
-   Julia's, whose number is fixed at process start (`julia run.jl --threads N ...`) and
-   recorded in `julia_threads`; the environment variable `JULIA_KA_CPU_THREADS`
-   overrides it, and the sidecar holds the number in effect as `kernel_threads`.
-   Throughput of these engines on the CPU is not comparable with records made on
-   KernelAbstractions 0.9, where the kernels ran as Julia tasks.
+   the sweep ceiling, the kernel engines on the threads of Julia. On the CPU,
+   KernelAbstractions compiles the kernels `ka` and `ka_tiled` through PoCL and runs
+   them on Julia's default thread pool, whose size is fixed at process start
+   (`julia run.jl --threads N ...`) and recorded in `julia_threads`. A launch uses at
+   most as many threads as the backend reports, which the sidecar holds as
+   `kernel_threads` and the table shows in the thread column of these engines: the size
+   of the pool, or less where the processors of the host, the environment variable
+   `JULIA_KA_CPU_THREADS` or a limit of PoCL allow fewer. The variable cannot raise the
+   count above the pool, and a value the backend does not accept stops the run before
+   anything is written. Throughput of these engines on the CPU is not comparable with
+   records made on KernelAbstractions 0.9, where Julia compiled the kernels itself.
 3. *Accelerators*: every functional device, every configured engine, with speedups
    against the CPU library points of stage 2 at one thread and at the sweep ceiling.
 
@@ -126,12 +141,12 @@ column of the dataset names the stage of each row (`thread_sweep`, `element_type
 
 `Project.toml` lists `CUDA`, `AMDGPU`, `Metal` and `oneAPI` as weak dependencies. The
 tool and the GPU package matching the hardware go into one environment, which the
-dispatcher then hands to the tool. From the repository root, with `gpu-env` standing for
-any directory outside the repository or a shared environment written `@name`:
+dispatcher then hands to the tool. From the repository root, with a shared environment
+of any name, or a directory outside the repository in its place:
 
 ```bash
-julia --project=gpu-env -e 'using Pkg; Pkg.develop(path = "hardware-diagnostics"); Pkg.add("oneAPI")'
-julia run.jl --project gpu-env hardware-diagnostics --gpu-backend oneapi
+julia --project=@hardware-diagnostics-gpu -e 'using Pkg; Pkg.develop(path = "hardware-diagnostics"); Pkg.add("oneAPI")'
+julia run.jl --project @hardware-diagnostics-gpu hardware-diagnostics --gpu-backend oneapi
 ```
 
 Two environments stacked on the load path are not resolved together, so a GPU package
@@ -140,8 +155,19 @@ resolved with and fail to precompile. One environment that holds the tool and th
 package is resolved as a whole, and the `[compat]` entries of the tool then bound the GPU
 package by themselves. Started in an environment whose `[deps]` lists
 `HardwareDiagnostics`, the entry point runs there instead of activating its own; it stops
-with exit status 2 when that environment holds another copy of the package than the one
-beside it.
+with exit status 2, before anything is loaded, when that environment holds another copy
+of the package than the one beside it, or none. This holds for the default environment
+of Julia as well, which is the active one when the entry point is started without
+`--project`. The dispatcher checks the environment it is given before it starts the
+tool: `--project ENV` with an `ENV` that has no project file, or whose `[deps]` does not
+list the package, ends with one line and exit status 1.
+
+Up to version 0.4 the GPU package was taken from wherever the load path had it, the
+default environment as a rule. A package found that way still loads, with a warning that
+it was not resolved together with the tool, and stops the run when its version is not
+one of those below: the series on KernelAbstractions 0.9 do not run with this version.
+`--gpu-backend none` leaves the device out; the environment above replaces the old
+arrangement.
 
 The entry point loads the packages selected by `gpu_backend` when they are present in the
 load path (`auto` tries every backend applicable to the operating system), the
@@ -153,7 +179,11 @@ loaded package, under `loaded_packages`, together with the package's `versioninf
 output. The tool runs on KernelAbstractions 0.10, with CUDA from 6.5, AMDGPU from 2.9,
 Metal from 1.12 and oneAPI from 2.10. The entry point checks the loaded GPU package
 against the same bounds, wherever on the load path it was found: a version outside them
-stops the run with one line on stderr and exit status 2.
+stops the run with one line on stderr and exit status 2. The KernelAbstractions of the
+session is checked the same way, since Julia loads what the manifest of an environment
+names: an environment of one's own that held version 0.4 of the tool names the 0.9
+series until it is updated (`Pkg.update()` in that environment). The tool's own
+environment is resolved anew by its activation script when its project file has changed.
 
 | Backend | Package | Status |
 | :--- | :--- | :--- |
@@ -164,8 +194,9 @@ stops the run with one line on stderr and exit status 2.
 
 Every backend has run `--stress` with all three engines, and the cross-engine
 verification passed on every device: 158 comparisons, none failed. All five element types
-were covered except `Float64` on Metal, which carries no double precision; a `Float64`
-point there fails with the framework's own message and the remaining stages continue.
+were covered except `Float64` on Metal, which carries no double precision; in those runs
+a `Float64` point there failed with the framework's own message and the remaining stages
+continued.
 The datasets are in `reference-runs/`, whose README records the hardware, the
 configuration and the outcome of each run. These runs were made with version 0.3, on
 KernelAbstractions 0.9. Version 0.5.0, on KernelAbstractions 0.10, has run on a host CPU
@@ -218,7 +249,7 @@ run_cpu = true  # boolean; false needs a gpu_backend other than "none"
 gpu_backend = "auto"  # one of: "none" | "auto" | "oneapi" | "cuda" | "amdgpu" | "metal"; case and surrounding spaces ignored
 thread_sweep_ceiling = "physical"  # one of: "physical" | "logical"; case and surrounding spaces ignored
 verify_kernels = true  # boolean; cross-engine check against mul! before benchmarking
-verification_size = 72  # integer in [8, 1024]; at most 96 when Float16 is verified
+verification_size = 88  # integer in [8, 1024]; at most 96 when Float16 is verified
 
 [safety]
 memory_safety_fraction = 0.75  # number in (0, 0.95]; usable fraction of free host memory or of device memory
@@ -261,8 +292,9 @@ not against a loss of power, since nothing is synchronised to disk before the re
   `dispersion_pct` are empty for single-sample points.
 - `.toml`: provenance sidecar with the package version, the host fingerprint (CPU model,
   physical and logical counts, thread pools, BLAS library, memory, ISA flags, Julia and
-  KernelAbstractions versions, the thread count of the KernelAbstractions CPU backend as
-  `kernel_threads`, toolbox commit), the `versioninfo()` report of Julia, the
+  KernelAbstractions versions, the most threads a launch of the KernelAbstractions CPU
+  backend runs on as `kernel_threads`, 0 in a run without kernel engines on the host,
+  toolbox commit), the `versioninfo()` report of Julia, the
   effective configuration, the accelerator inventory including the GPU package's
   `versioninfo` report, the file name of the manifest copy (`manifest`) and its SHA-256
   (`manifest_sha256`), both `"unavailable"` without a manifest, and the table

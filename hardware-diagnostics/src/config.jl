@@ -304,7 +304,7 @@ function validate_config(raw::AbstractDict; preset::String = "config")
     )
     verify_kernels = get_boolean(hardware, "verify_kernels", true, "hardware")
     verification_size =
-        get_integer(hardware, "verification_size", 72, "hardware"; low = 8, high = 1024)
+        get_integer(hardware, "verification_size", 88, "hardware"; low = 8, high = 1024)
     for T in target_types
         (!verify_kernels || T <: Integer) && continue
         constant = T <: Complex ? "(4N + 2)·u" : "(2N + 2)·u"

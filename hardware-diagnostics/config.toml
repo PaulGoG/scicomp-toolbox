@@ -17,7 +17,7 @@ run_cpu = true  # boolean; false needs a gpu_backend other than "none"
 gpu_backend = "auto"  # one of: "none" | "auto" | "oneapi" | "cuda" | "amdgpu" | "metal"; case and surrounding spaces ignored
 thread_sweep_ceiling = "physical"  # one of: "physical" | "logical"; case and surrounding spaces ignored
 verify_kernels = true  # boolean; cross-engine check against mul! before benchmarking
-verification_size = 72  # integer in [8, 1024]; at most 96 when Float16 is verified
+verification_size = 88  # integer in [8, 1024]; at most 96 when Float16 is verified
 
 [safety]
 memory_safety_fraction = 0.75  # number in (0, 0.95]; usable fraction of free host memory or of device memory

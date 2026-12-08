@@ -29,6 +29,14 @@ The KernelAbstractions engines, verified against the `mul!` reference before a r
 const KERNEL_ENGINES = (:ka, :ka_tiled)
 
 """
+Launches of each kernel engine in the cross-engine verification. A backend can run the
+first launches of a grid differently from the later ones: the CPU backend of
+KernelAbstractions 0.10.9 keeps a grid of at most 32 work-groups on the launching task
+until it has timed it twice and hands it to the thread team from the third launch on.
+"""
+const VERIFICATION_LAUNCHES = 3
+
+"""
     dual_gemm_kernel!(D, @Const(A), @Const(B), @Const(C))
 
 KernelAbstractions kernel computing `D[i, j] = Σₖ A[i, k]·B[k, j] + Σₖ A[i, k]·C[k, j]`
@@ -287,7 +295,10 @@ rounding_error_bound(::Type{T}, N::Integer) where {T <: Integer} = 0.0
         -> Vector{@NamedTuple{engine, bound_ratio, max_relative_deviation, passed}}
 
 Run the `mul!` reference and every kernel engine in `engines` on the same operands and
-compare each result with the reference on the host. Each result lies within
+compare each result with the reference on the host. A kernel engine is launched
+[`VERIFICATION_LAUNCHES`](@ref) times, each time into an array filled with a value no
+result holds ([`unwritten`](@ref)), and the largest deviation of the launches is
+reported. Each result lies within
 c·|A|(|B| + |C|) of the exact D, entry by entry ([`rounding_error_bound`](@ref), with
 m = 2N + 2 for real and m = 4N + 2 for complex types, which covers a vendor library that
 accumulates the real and imaginary parts separately with fused multiply-adds), so the
@@ -324,14 +335,20 @@ function verify_engines(
                 ),
             )
             D = track!(allocated, similar(A))
-            result = Array(evaluate_engine!(engine, backend, D, A, B, C))
-            ratio = bound_ratio(result, reference, tolerance)
+            ratio = deviation = 0.0
+            for _ in 1:VERIFICATION_LAUNCHES
+                # an entry a launch leaves unwritten must not keep the value of the last
+                fill!(D, unwritten(T))
+                result = Array(evaluate_engine!(engine, backend, D, A, B, C))
+                ratio = worse(ratio, bound_ratio(result, reference, tolerance))
+                deviation = worse(deviation, relative_deviation(result, reference))
+            end
             push!(
                 results,
                 (;
                     engine,
                     bound_ratio = ratio,
-                    max_relative_deviation = relative_deviation(result, reference),
+                    max_relative_deviation = deviation,
                     passed = ratio <= 1,
                 ),
             )
@@ -342,6 +359,21 @@ function verify_engines(
     end
     return results
 end
+
+"""
+    unwritten(::Type{T}) -> T
+
+Value the result array holds before a launch of the verification: NaN for floating-point
+and complex types, the largest value for integers, which no entry of D reaches
+([`integer_accumulation_bound`](@ref)). An entry a kernel does not write then differs
+from the reference.
+"""
+unwritten(::Type{T}) where {T <: AbstractFloat} = T(NaN)
+unwritten(::Type{Complex{T}}) where {T <: AbstractFloat} = Complex{T}(T(NaN), T(NaN))
+unwritten(::Type{T}) where {T <: Integer} = typemax(T)
+
+# the larger of two deviations, NaN counting as the largest
+worse(a::Float64, b::Float64) = (isnan(a) || isnan(b)) ? NaN : max(a, b)
 
 widen_entry(x::Real) = Float64(x)
 widen_entry(x::Complex) = ComplexF64(x)

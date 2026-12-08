@@ -80,7 +80,10 @@ never needs it, and the dispatcher does not list `standalone/` as a tool.
 Julia 1.12 or later through [juliaup](https://github.com/JuliaLang/juliaup). Every
 environment declares `julia = "1.12"` and bounds each dependency in `[compat]`. Manifests
 are not tracked: an environment is resolved on its first run by the Julia release that
-runs it. Linux is the primary platform and the one CI covers;
+runs it, and resolved anew on the first run after its `Project.toml` has changed, as
+after a `git pull` that moved a `[compat]` bound: Julia loads what a manifest names
+whether `[compat]` still admits it or not. Linux is the primary platform and the one CI
+covers;
 `hardware-diagnostics` has also run on macOS/arm64 with the Metal backend. GPU packages
 (`CUDA`, `AMDGPU`, `Metal`, `oneAPI`) are not dependencies of any tool: the one matching
 the hardware goes into an environment of its own together with the tool, which
@@ -111,7 +114,7 @@ julia run.jl run-provenance --input data/catalogue.csv  # host, environment, com
 julia run.jl project-scaffold Spectra --dir ~/projects/spectra --user USER --authors "Name"  # new package
 julia run.jl figure-standard --out-dir plots/gallery    # the gallery of the figure theme
 julia run.jl --threads 8 hardware-diagnostics           # Julia threads of the child process
-julia run.jl --project gpu-env hardware-diagnostics     # environment of the child: the tool with a GPU package
+julia run.jl --project @hardware-diagnostics-gpu hardware-diagnostics  # environment that holds the tool and a GPU package
 julia test.jl                                           # every test suite
 julia test.jl hardware-diagnostics                      # one suite
 julia check.jl                                          # format in place, then test

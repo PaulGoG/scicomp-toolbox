@@ -69,17 +69,36 @@ end
 
 """
 Backend of the tests: the arrays of the host, the engines of the host, and a tiled kernel
-whose first entry is wrong. It reaches `run_diagnostics` through the probe of a backend
-whose package the suite never loads; the probe answers `nothing`, as the fallback does,
-unless a test sets a device in `STAND_IN_DEVICE` for it to answer with.
+whose first entry is wrong or, with `FAULT[] = :throws`, that throws. It reaches
+`run_diagnostics` through the probe of a backend whose package the suite never loads; the
+probe answers `nothing`, as the fallback does, unless a test sets a device in
+`STAND_IN_DEVICE` for it to answer with.
 """
 struct FaultyBackend <: KernelAbstractions.Backend end
 const STAND_IN_DEVICE = Ref{Union{Nothing, AcceleratorDevice}}(nothing)
+const FAULT = Ref(:wrong)
 HD.to_device(x::AbstractArray, ::FaultyBackend) = Array(x)
 HD.dual_gemm_blas!(::FaultyBackend, D, A, B, C) = HD.dual_gemm_blas!(CPU(), D, A, B, C)
+HD.vendor_blas_label(::FaultyBackend) = "library of the host"
 function HD.evaluate_engine!(engine::Symbol, ::FaultyBackend, D, A, B, C)
+    (engine === :ka_tiled && FAULT[] === :throws) &&
+        error("the tiled kernel does not build")
     HD.evaluate_engine!(engine, CPU(), D, A, B, C)
     engine === :ka_tiled && (D[1, 1] += one(eltype(D)))
+    return D
+end
+
+"""
+Backend of the tests whose kernels write their result on the first launch only: every
+later launch returns the array as it was handed over. `LAUNCHES` counts them.
+"""
+struct OnceBackend <: KernelAbstractions.Backend end
+const LAUNCHES = Ref(0)
+HD.to_device(x::AbstractArray, ::OnceBackend) = Array(x)
+HD.dual_gemm_blas!(::OnceBackend, D, A, B, C) = HD.dual_gemm_blas!(CPU(), D, A, B, C)
+function HD.evaluate_engine!(engine::Symbol, ::OnceBackend, D, A, B, C)
+    LAUNCHES[] += 1
+    LAUNCHES[] == 1 && HD.evaluate_engine!(engine, CPU(), D, A, B, C)
     return D
 end
 faulty_device() = AcceleratorDevice(
@@ -201,6 +220,25 @@ end
             zeros(2, 2),
         )
         @test length(verify_engines(cpu, Float64, 40, rng; engines = (:ka_tiled,))) == 1
+        # every launch of an engine is compared, each into an array that holds no result:
+        # a kernel that writes on its first launch alone fails, in every element type
+        @test HD.VERIFICATION_LAUNCHES == 3
+        for T in (Float16, Float32, Float64, ComplexF32, ComplexF64, Int16, Int32, Int64)
+            LAUNCHES[] = 0
+            once = only(verify_engines(OnceBackend(), T, 24, rng; engines = (:ka,)))
+            @test LAUNCHES[] == HD.VERIFICATION_LAUNCHES
+            @test !once.passed
+            @test !(once.bound_ratio <= 1)
+            filled = HD.unwritten(T)
+            @test filled isa T
+            @test T <: Integer ? filled == typemax(T) :
+                  (isnan(real(filled)) && (T <: Real || isnan(imag(filled))))
+            # no entry of D holds the value the array is filled with: the sums of 2N
+            # terms ±1 are even, the largest value of a signed integer type is odd
+            T <: Integer && @test isodd(filled) && iseven(HD.integer_accumulation_bound(24))
+        end
+        @test isnan(HD.worse(0.5, NaN)) && isnan(HD.worse(NaN, 0.5))
+        @test HD.worse(0.5, 2.0) == 2.0 && HD.worse(2.0, 0.5) == 2.0
         @test HD.rounding_error_bound(Float64, 72) ≈ 1.6209256159527547e-14 rtol = 1e-15
         @test HD.rounding_error_bound(Float32, 72) ≈ 8.702353867510834e-6 rtol = 1e-15
         @test HD.rounding_error_bound(Float16, 1022) == 1023.0
@@ -504,22 +542,53 @@ end
 
     @testset "Entry point in an environment that holds the package" begin
         # An environment whose [deps] lists HardwareDiagnostics runs the tool: the entry
-        # point does not activate its own. Shown with a stand-in of the same name and
-        # uuid: started there, the entry point finds a copy that is not the one beside it
-        # and stops with status 2, where its own environment would have printed the help
+        # point does not activate its own, and the copy held there has to be the one
+        # beside the entry point, which is asked before anything is loaded.
         tool = pkgdir(HardwareDiagnostics)
         entry = joinpath(tool, "hardware-diagnostics.jl")
         dispatcher = joinpath(dirname(tool), "run.jl")
         uuid = TOML.parsefile(joinpath(tool, "Project.toml"))["uuid"]
         julia = `$(Base.julia_cmd()) --startup-file=no`
-        function outcome(command)
+        # the children see the load path of a session started by hand, without the default
+        # environment of the user, which may hold a copy of the package of its own
+        function outcome(command; offline = false)
             out, err = IOBuffer(), IOBuffer()
-            process = withenv("JULIA_LOAD_PATH" => nothing, "JULIA_PROJECT" => nothing) do
+            process = withenv(
+                "JULIA_LOAD_PATH" => "@:@stdlib",
+                "JULIA_PROJECT" => nothing,
+                "JULIA_PKG_OFFLINE" => offline ? "true" : nothing,
+            ) do
                 return run(pipeline(ignorestatus(command); stdout = out, stderr = err))
             end
             return process.exitcode, String(take!(out)), String(take!(err))
         end
+        one_line(text) = count(==('\n'), text) == 1 && endswith(text, '\n')
         mktempdir() do dir
+            # this copy, developed into an environment of its own: the route of the
+            # README. The versions installed for this suite serve it, so nothing is fetched
+            held = joinpath(dir, "held")
+            develop = "using Pkg; Pkg.develop(path = $(repr(tool)); io = devnull)"
+            @test first(outcome(`$julia --project=$held -e $develop`; offline = true)) == 0
+            for command in (
+                `$julia --project=$held $entry --help`,
+                `$julia $dispatcher --threads 2 --project $held hardware-diagnostics --help`,
+                `$julia $dispatcher --project $held --threads 2 hardware-diagnostics --help`,
+                `$julia $dispatcher --project=$held hardware-diagnostics --help`,
+            )
+                status, help, said = outcome(command)
+                @test status == 0
+                @test occursin("--gpu-backend", help)
+                @test !occursin("another copy", said)
+            end
+            # a directory relative to where the dispatcher is called
+            status, help, _ = outcome(
+                Cmd(`$julia $dispatcher --project held hardware-diagnostics --help`; dir),
+            )
+            @test status == 0
+            @test occursin("--gpu-backend", help)
+
+            # a stand-in of the same name and uuid: another copy, refused without being
+            # loaded, so that its source, which throws, never runs
             stub = joinpath(dir, "HardwareDiagnostics")
             mkpath(joinpath(stub, "src"))
             write(
@@ -528,35 +597,86 @@ end
             )
             write(
                 joinpath(stub, "src", "HardwareDiagnostics.jl"),
-                "module HardwareDiagnostics\nend\n",
+                "module HardwareDiagnostics\nerror(\"the other copy was loaded\")\nend\n",
             )
             holding = joinpath(dir, "holding")
             develop = "using Pkg; Pkg.develop(path = $(repr(stub)); io = devnull)"
-            @test first(outcome(`$julia --project=$holding -e $develop`)) == 0
-            status, _, said = outcome(`$julia --project=$holding $entry --help`)
+            @test first(outcome(`$julia --project=$holding -e $develop`; offline = true)) ==
+                  0
+            for command in (
+                `$julia --project=$holding $entry --help`,
+                `$julia $dispatcher --project $holding hardware-diagnostics --help`,
+            )
+                status, _, said = outcome(command)
+                @test status == 2
+                @test occursin("holds another copy of HardwareDiagnostics, at $stub", said)
+                @test !occursin("the other copy was loaded", said)
+                @test one_line(said)
+            end
+            # listed, and no copy behind it: a project file without a manifest
+            listed = joinpath(dir, "listed")
+            mkpath(listed)
+            write(
+                joinpath(listed, "Project.toml"),
+                "[deps]\nHardwareDiagnostics = \"$uuid\"\n",
+            )
+            status, _, said = outcome(`$julia --project=$listed $entry --help`)
             @test status == 2
-            @test occursin("holds another copy of HardwareDiagnostics", said)
-            # the dispatcher hands the environment on
-            status, _, said =
-                outcome(`$julia $dispatcher --project $holding hardware-diagnostics --help`)
-            @test status == 2
-            @test occursin("holds another copy of HardwareDiagnostics", said)
-            # an environment that does not hold the package: the tool's own is activated
+            @test occursin("lists HardwareDiagnostics and holds no copy of it", said)
+            @test one_line(said)
+
+            # an environment that does not hold the package: the entry point activates the
+            # tool's own, and the dispatcher, asked to hand such an environment on, stops
             bare = joinpath(dir, "bare")
             mkpath(bare)
             write(joinpath(bare, "Project.toml"), "")
             status, help, _ = outcome(`$julia --project=$bare $entry --help`)
             @test status == 0
             @test occursin("--gpu-backend", help)
+            for environment in
+                (bare, joinpath(dir, "absent"), "@no-such-environment-of-the-suite")
+                status, printed, said = outcome(
+                    `$julia $dispatcher --project $environment hardware-diagnostics --help`,
+                )
+                @test status == 1
+                @test isempty(printed)
+                @test occursin("does not hold hardware-diagnostics", said)
+                @test one_line(said)
+            end
             # and through the dispatcher without --project, as before
             status, help, _ = outcome(`$julia $dispatcher hardware-diagnostics --help`)
             @test status == 0
             @test occursin("--gpu-backend", help)
+
+            # what the dispatcher refuses in its own options, one line each
+            for (arguments, message) in (
+                (["--project"], "--project requires an environment"),
+                (["--project="], "--project requires an environment"),
+                (
+                    ["--project", "--threads", "8", "hardware-diagnostics"],
+                    "--project requires an environment",
+                ),
+                (
+                    ["--project", held, "--project", holding, "hardware-diagnostics"],
+                    "--project is given twice",
+                ),
+                (["--threads"], "--threads requires a thread count"),
+                (
+                    ["--threads", "--project", held, "sysinfo"],
+                    "--threads requires a thread count",
+                ),
+                (
+                    ["--project", held, "convergence", "--help"],
+                    "--project does not apply to convergence",
+                ),
+            )
+                status, printed, said = outcome(`$julia $dispatcher $arguments`)
+                @test status == 1
+                @test isempty(printed)
+                @test occursin(message, said)
+                @test one_line(said)
+            end
         end
-        # --project wants a value
-        status, _, said = outcome(`$julia $dispatcher --project`)
-        @test status == 1
-        @test occursin("--project requires an environment", said)
     end
 
     @testset "Host" begin
@@ -604,21 +724,47 @@ end
         @test host.julia_threads == Threads.nthreads()
         @test host.total_memory_bytes > 0
         @test host.kernel_abstractions_version == string(pkgversion(KernelAbstractions))
-        # the CPU backend of KernelAbstractions runs kernels on as many threads as Julia
-        # has, unless JULIA_KA_CPU_THREADS names another number
-        withenv("JULIA_KA_CPU_THREADS" => nothing) do
-            @test HD.kernel_thread_count() == Threads.nthreads()
-            @test host_info().kernel_threads == Threads.nthreads()
-        end
-        @test withenv(HD.kernel_thread_count, "JULIA_KA_CPU_THREADS" => "3") == 3
-        @test withenv(HD.kernel_thread_count, "JULIA_KA_CPU_THREADS" => " 5 ") == 5
-        @test withenv(() -> host_info().kernel_threads, "JULIA_KA_CPU_THREADS" => "3") == 3
-        for value in ("0", "-2", "many", "", "1.5")
-            @test withenv(HD.kernel_thread_count, "JULIA_KA_CPU_THREADS" => value) ==
-                  Threads.nthreads()
-        end
+        # the record holds the thread count the CPU backend of KernelAbstractions reports,
+        # which is at most the size of Julia's default pool; 0 when it is not asked
+        reported = KernelAbstractions.KernelInterface.multiprocessor_count(CPU())
+        @test HD.kernel_thread_count() == reported
+        @test host.kernel_threads == reported
+        @test 1 <= host.kernel_threads <= Threads.nthreads(:default)
+        unasked = host_info(; record_hostname = false, kernels = false)
+        @test unasked.kernel_threads == 0
+        @test occursin("not asked", sprint(HD.print_host_report, unasked))
+        # The backend reads its settings once, when it starts, so each is a process of its
+        # own, with a pool of two threads. JULIA_KA_CPU_THREADS lowers the count and
+        # cannot raise it above the pool (KernelAbstractions.jl#906, the API page of the
+        # documentation); a value outside 1 and above is refused by the backend, which
+        # the tool reports as an ArgumentError.
+        asked(value) =
+            let script = "using HardwareDiagnostics; print(HardwareDiagnostics.kernel_thread_count())",
+                command = `$(Base.julia_cmd()) --startup-file=no --threads=2 --project=$(Base.active_project()) -e $script`,
+                out = IOBuffer(),
+                err = IOBuffer()
+
+                process = run(
+                    pipeline(
+                        ignorestatus(addenv(command, "JULIA_KA_CPU_THREADS" => value));
+                        stdout = out,
+                        stderr = err,
+                    ),
+                )
+                (process.exitcode, String(take!(out)), String(take!(err)))
+            end
+        status, count, _ = asked("1")
+        @test status == 0 && count == "1"
+        status, count, _ = asked("16")
+        @test status == 0 && 1 <= parse(Int, count) <= 2
+        status, _, said = asked("0")
+        @test status != 0
+        @test occursin(
+            "ArgumentError: the CPU backend of KernelAbstractions does not start",
+            said,
+        )
         report = sprint(HD.print_host_report, host)
-        @test occursin("Kernel threads (CPU)", report)
+        @test occursin("Kernel threads (CPU)  : at most $reported", report)
         @test occursin("Physical cores", report)
         @test occursin("BLAS", report)
         @test !occursin("Hostname", report)
@@ -663,6 +809,24 @@ end
             @test all(v -> admitted(name, v) == (v in spec), vcat(versions, early))
         end
         @test !admitted(:cuda, v"7.0.0-rc.1") && !admitted(:oneapi, v"3.0.0-DEV")
+        # KernelAbstractions itself: Julia loads what the manifest names, whatever
+        # [compat] says, so the session is checked against the same interval
+        spec = Pkg.Types.semver_spec(compat["KernelAbstractions"])
+        low, high = HD.KERNEL_ABSTRACTIONS_VERSIONS
+        for version in [VersionNumber(0, b, c) for b in 8:12 for c in 0:12]
+            runs = try
+                HD.check_kernel_abstractions_version(version) === nothing
+            catch err
+                err isa ArgumentError || rethrow()
+                false
+            end
+            @test runs == (version in spec) == (low <= version < high)
+        end
+        @test HD.check_kernel_abstractions_version() === nothing
+        @test HD.check_kernel_abstractions_version(nothing) === nothing
+        @test_throws "KernelAbstractions 0.9.48 is loaded, outside the versions" HD.check_kernel_abstractions_version(
+            v"0.9.48",
+        )
         @test admitted(:cuda, v"6.5.0-rc.1")
         # the series built on KernelAbstractions 0.10 begin at CUDA 6.5, AMDGPU 2.9,
         # Metal 1.12 and oneAPI 2.10 (General registry, 2026-12-07); the last releases
@@ -779,14 +943,22 @@ end
                 )
                 push!(LOAD_PATH, admitted)
                 try
-                    @test load_accelerator_packages(name) == [name]
+                    # the active project does not list the package: it loads, and the
+                    # warning says that it was not resolved together with the tool
+                    @test !HD.listed_in_active_project(package)
+                    stacked = r"further along the load path"
+                    @test (@test_logs (:warn, stacked) load_accelerator_packages(name)) ==
+                          [name]
                     pushfirst!(LOAD_PATH, ahead)
-                    @test load_accelerator_packages(name) == [name]
+                    @test (@test_logs (:warn, stacked) load_accelerator_packages(name)) ==
+                          [name]
                 finally
                     filter!(path -> path != admitted && path != ahead, LOAD_PATH)
                 end
             end
         end
+        @test HD.listed_in_active_project("HardwareDiagnostics")
+        @test !HD.listed_in_active_project("NoSuchPackage")
         @test HD.backend_label(CPU()) == "CPU"
         @test occursin("(", HD.blas_library_label())
         @test HD.library_label(:ka, CPU(), Float32) == "KernelAbstractions naive"
@@ -1443,6 +1615,78 @@ end
             )
             @test isempty(readdir(dir))
         end
+    end
+
+    @testset "An engine the verification cannot run is not measured (N = 32)" begin
+        # the tiled kernel of the mock device throws: the backend and type are reported
+        # as unverifiable, the kernel engines are skipped there with the reason, and the
+        # library engine is measured by itself
+        mktempdir() do dir
+            raw = base_config_dict()
+            raw["output"]["output_directory"] = dir
+            raw["benchmark"]["target_types"] = ["Float32"]
+            raw["hardware"]["run_cpu"] = false
+            raw["hardware"]["gpu_backend"] = "metal"
+            config = validate_config(raw)
+            STAND_IN_DEVICE[] = faulty_device()
+            FAULT[] = :throws
+            records, console = try
+                capture_stdout() do
+                    run_diagnostics(config; base_dir = TOOL_DIR, loaded_backends = [:metal])
+                end
+            finally
+                STAND_IN_DEVICE[] = nothing
+                FAULT[] = :wrong
+            end
+            @test occursin("unavailable: the tiled kernel does not build", console)
+            @test occursin("Completed in", console)
+            @test !isempty(records)
+            kernels = filter(r -> r.engine in ("ka", "ka_tiled"), records)
+            library = filter(r -> r.engine == "blas", records)
+            @test !isempty(kernels) && !isempty(library)
+            @test all(
+                r ->
+                    r.status == "skipped: not verified (the tiled kernel does not build)" &&
+                    r.samples == 0,
+                kernels,
+            )
+            @test all(r -> r.status == "ok" && r.samples > 0, library)
+            sidecar = only(
+                filter(
+                    f -> endswith(f, ".toml") && !endswith(f, "_Manifest.toml"),
+                    readdir(dir),
+                ),
+            )
+            verification = TOML.parsefile(joinpath(dir, sidecar))["verification"]
+            @test [(v["backend"], v["type"], v["status"]) for v in verification] == [("FaultyBackend", "Float32", "unavailable")]
+            # a run without kernel engines on the host does not ask the CPU backend
+            @test TOML.parsefile(joinpath(dir, sidecar))["provenance"]["kernel_threads"] ==
+                  0
+        end
+        # the reason reaches the record of a point through run_point alone as well
+        unverified = Dict(("CPU", "Float32") => "no such arithmetic")
+        point = only(
+            filter(
+                p ->
+                    p.engine === :ka && p.element_type === Float32 && p.matrix_dim == 32,
+                HD.benchmark_plan(
+                    validate_config(base_config_dict()),
+                    host_info(),
+                    AcceleratorDevice[],
+                ),
+            ),
+        )
+        skipped = HD.run_point(
+            point,
+            Inf,
+            Dict{HD.SeriesKey, Tuple{Int, Float64}}(),
+            BenchmarkRecord[],
+            validate_config(base_config_dict()),
+            host_info();
+            unverified,
+        )
+        @test skipped.status == "skipped: not verified (no such arithmetic)"
+        @test skipped.samples == 0
     end
 
     @testset "A failed verification ends the run and stays on record (N = 32)" begin

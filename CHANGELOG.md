@@ -20,22 +20,38 @@ a change belongs to it.
 
 ### Changed
 
-- `HardwareDiagnostics` 0.5.0 runs on KernelAbstractions 0.10, with CUDA from 6.5, AMDGPU
-  from 2.9, Metal from 1.12 and oneAPI from 2.10, the releases built on it. On the CPU the
-  engines `ka` and `ka_tiled` are now compiled for PoCL and run on its threads, as many
-  as Julia's unless `JULIA_KA_CPU_THREADS` says otherwise; the sidecar and the host
-  report hold the number as `kernel_threads`. Their throughput on the CPU is not
-  comparable with records made on 0.9, where the kernels ran as Julia tasks; the
-  arithmetic is the same, and the cross-engine verification gives the same deviations.
-  Run on a host CPU and on an Intel Arc GPU through oneAPI 2.11; the CUDA, AMDGPU and
-  Metal extensions have not run on this version.
+- `HardwareDiagnostics` 0.5.0 runs on KernelAbstractions 0.10, from 0.10.9, with CUDA
+  from 6.5, AMDGPU from 2.9, Metal from 1.12 and oneAPI from 2.10, the releases built on
+  it. On the CPU the engines `ka` and `ka_tiled` are now compiled through PoCL and run on
+  Julia's default thread pool. A launch uses at most the threads the backend reports,
+  which the sidecar, the host report and the thread column of these engines hold as
+  `kernel_threads`: the size of the pool, or less where the processors of the host,
+  `JULIA_KA_CPU_THREADS` or a limit of PoCL allow fewer. A value of the variable the
+  backend does not accept stops the run in one line before anything is written. Their
+  throughput on the CPU is not comparable with records made on 0.9, where Julia compiled
+  the kernels itself; the arithmetic is the same. Run on a host CPU and on an Intel Arc
+  GPU through oneAPI 2.11; the CUDA, AMDGPU and Metal extensions have not run on this
+  version.
+- `HardwareDiagnostics` 0.5.0, cross-engine verification: each kernel engine is launched
+  three times, into an array filled with NaN or with the largest value of an integer
+  type, and the default `verification_size` is 88, where it was 72. The CPU backend of
+  KernelAbstractions 0.10.9 keeps a launch of at most 32 work-groups on the launching
+  task until it has timed the grid twice; one launch at N = 72, 25 work-groups, verified
+  a kernel on one thread and left the thread team of the benchmark unchecked. At N = 88
+  all three launches run on the team. A backend and element type on which the check
+  cannot run, a kernel that throws included, no longer has its kernel engines measured:
+  their points are `skipped: not verified (...)` with the reason, where they were
+  attempted and a kernel that threw only in the check went on to be measured.
 - `hardware-diagnostics` with a GPU: the tool and the GPU package go into one
   environment, and `julia run.jl --project ENV hardware-diagnostics ...` runs the tool
   there; started in an environment whose `[deps]` lists `HardwareDiagnostics`, the entry
-  point no longer activates its own. The README told to put a GPU environment on the
-  load path beside the tool's: two environments stacked that way are not resolved
-  together, and on the registries of December 2026 the GPU package failed to precompile
-  against the LLVM.jl of the tool. `run.jl` takes `--project ENV` before the tool name.
+  point no longer activates its own, and stops before anything is loaded when the copy
+  held there is another one. The README told to put a GPU environment on the load path
+  beside the tool's: two environments stacked that way are not resolved together, and on
+  the registries of December 2026 the GPU package failed to precompile against the
+  LLVM.jl of the tool. A GPU package found that way still loads, with a warning.
+  `run.jl` takes `--project ENV` or `--project=ENV` before the tool name, for this tool
+  alone, and ends with one line when `ENV` does not hold the package of the tool.
 - `figure-audit`: a text size is read from a PDF to a sixth of a point, times the scale
   to the printed width, since `pdftohtml` rounds sizes to thirds of a point. The check
   `text_size` compared the reading, rounded to 0.1 pt, with the minimum and failed below
@@ -51,6 +67,13 @@ a change belongs to it.
 
 ### Fixed
 
+- Every tool: the activation script resolves a manifest anew when the project file has
+  changed since it was resolved. `Pkg.instantiate` only warns about such a manifest, and
+  Julia loads the versions it names whether `[compat]` admits them or not: a clone that
+  had run `hardware-diagnostics` 0.4.4 and was updated to 0.5.0 went on running on
+  KernelAbstractions 0.9. `HardwareDiagnostics` checks the KernelAbstractions of the
+  session against its `[compat]` as well and stops in one line outside it, which also
+  covers an environment of the user's own that holds the tool.
 - `Convergence` 0.2.3: the extrapolated relative error e_ext of the three-grid procedure
   was formed from the difference φ_ext − φ₁, which loses the digits of an e_ext near the
   rounding of φ₁ and gave 0 below it; it is now taken as |ε21/φ_ext| / (r21^p − 1). Step

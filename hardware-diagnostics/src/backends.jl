@@ -27,6 +27,37 @@ const ACCELERATOR_VERSIONS = Dict(
 )
 
 """
+Versions of KernelAbstractions this tool runs on, as the half-open interval
+`[low, high)`, repeating the `[compat]` entry of `Project.toml`. Julia does not hold a
+package it loads to `[compat]`: a manifest resolved for an earlier version of the tool
+still loads the KernelAbstractions it names. The test suite compares the two.
+"""
+const KERNEL_ABSTRACTIONS_VERSIONS = (v"0.10.9", v"0.11")
+
+"""
+    check_kernel_abstractions_version(version = pkgversion(KernelAbstractions)) -> Nothing
+
+Throw an `ArgumentError` when the KernelAbstractions of the session lies outside
+[`KERNEL_ABSTRACTIONS_VERSIONS`](@ref): the CPU backend of the 0.9 series runs the
+kernels in another way, and what this tool records about their threads would not hold.
+A version counts by its release, as `[compat]` reads it; a package without a version
+(`nothing`) passes.
+"""
+function check_kernel_abstractions_version(
+    version::Union{VersionNumber, Nothing} = pkgversion(KernelAbstractions),
+)
+    version === nothing && return nothing
+    low, high = KERNEL_ABSTRACTIONS_VERSIONS
+    release = VersionNumber(version.major, version.minor, version.patch)
+    low <= release < high && return nothing
+    throw(
+        ArgumentError(
+            "KernelAbstractions $version is loaded, outside the versions this tool runs on ($low up to, not including, $high): the manifest of the environment was resolved for another version of the tool; bring it up to date with Pkg.update() in that environment",
+        ),
+    )
+end
+
+"""
 Allowed values of the `gpu_backend` setting.
 """
 const BACKEND_NAMES = (:none, :auto, :cuda, :amdgpu, :metal, :oneapi)
@@ -87,7 +118,7 @@ function check_accelerator_version(
     package = ACCELERATOR_PACKAGES[name]
     throw(
         ArgumentError(
-            "$package $version, found at $(without_home(path)), lies outside the versions this tool runs on ($low up to, not including, $high: the series on KernelAbstractions 0.10); install such a version in the environment the tool runs in",
+            "$package $version, found at $(without_home(path)), lies outside the versions this tool runs on ($low up to, not including, $high: the series on KernelAbstractions 0.10); install such a version in the environment the tool runs in, or leave the device out with --gpu-backend none",
         ),
     )
 end
@@ -132,7 +163,9 @@ load raises the underlying error; a package whose version lies outside
 directory it was found in. The version is read from the project file of the package
 before it is loaded, since a series built on another KernelAbstractions may not load at
 all and would say less; it is checked again once the package is loaded. A package the
-session holds already is judged by the version it was loaded at.
+session holds already is judged by the version it was loaded at. A package that loads
+without being listed in the active project produces a warning
+([`listed_in_active_project`](@ref)).
 """
 function load_accelerator_packages(requested::Symbol)
     requested in BACKEND_NAMES || throw(
@@ -165,9 +198,27 @@ function load_accelerator_packages(requested::Symbol)
             pkgversion(loaded_module),
             something(pkgdir(loaded_module), "an unknown path"),
         )
+        listed_in_active_project(String(package)) ||
+            @warn "$package comes from further along the load path, not from the environment the tool runs in: the two are not resolved together, and the [compat] bounds of the tool do not reach it. Put the tool and $package into one environment (README, Accelerator backends)."
         push!(loaded, name)
     end
     return loaded
+end
+
+"""
+    listed_in_active_project(package::AbstractString) -> Bool
+
+Whether the `[deps]` of the active project list `package`. A package that loads without
+being listed there was found further along the load path, in an environment that was
+not resolved together with the active one.
+"""
+function listed_in_active_project(package::AbstractString)
+    project = Base.active_project()
+    (project === nothing || !isfile(project)) && return false
+    parsed = TOML.tryparsefile(project)
+    parsed isa TOML.ParserError && return false
+    deps = get(parsed, "deps", nothing)
+    return deps isa AbstractDict && haskey(deps, package)
 end
 
 """

@@ -6,9 +6,9 @@
 
 Platform fingerprint of the host. `hostname` is empty when recording it was disabled.
 `topology_source` names where the physical core count came from. `kernel_threads` is the
-number of threads the CPU backend of KernelAbstractions runs kernels on
-([`kernel_thread_count`](@ref)): on the CPU the kernels are compiled for PoCL and run on
-its threads, as many as Julia's unless `JULIA_KA_CPU_THREADS` says otherwise.
+most threads a launch of the CPU backend of KernelAbstractions runs on
+([`kernel_thread_count`](@ref)), or 0 when the record was made without asking the
+backend.
 """
 struct HostInfo
     hostname::String
@@ -37,15 +37,29 @@ end
 """
     kernel_thread_count() -> Int
 
-Number of threads the CPU backend of KernelAbstractions runs kernels on: the value of
-`JULIA_KA_CPU_THREADS` when it parses as an integer >= 1, surrounding spaces ignored,
-otherwise `Threads.nthreads()`.
+Most threads a launch of the CPU backend of KernelAbstractions runs on, as the backend
+reports it. The backend compiles a kernel through PoCL and runs it on the threads of
+Julia's default pool: the count is the size of that pool, or less where the processors
+of the host, `JULIA_KA_CPU_THREADS` or a limit of PoCL (`POCL_CPU_MAX_CU_COUNT`) allow
+fewer. A launch of few work-groups stays on the launching task. The backend settles the
+count when it starts, once per process.
+
+Throws `ArgumentError` when the backend does not start, as with a `JULIA_KA_CPU_THREADS`
+it does not accept.
 """
 function kernel_thread_count()
-    value = get(ENV, "JULIA_KA_CPU_THREADS", nothing)
-    value === nothing && return Threads.nthreads()
-    threads = tryparse(Int, strip(value))
-    return (threads !== nothing && threads >= 1) ? threads : Threads.nthreads()
+    count = try
+        KernelAbstractions.KernelInterface.multiprocessor_count(CPU())
+    catch err
+        err isa InterruptException && rethrow()
+        throw(
+            ArgumentError(
+                "the CPU backend of KernelAbstractions does not start: " *
+                first_line(sprint(showerror, err)),
+            ),
+        )
+    end
+    return Int(count)
 end
 
 """
@@ -106,12 +120,14 @@ function cpu_isa_features()
 end
 
 """
-    host_info(; record_hostname::Bool = true) -> HostInfo
+    host_info(; record_hostname::Bool = true, kernels::Bool = true) -> HostInfo
 
 Collect the platform fingerprint of the current process, including the thread count of
-the KernelAbstractions CPU backend ([`kernel_thread_count`](@ref)).
+the KernelAbstractions CPU backend ([`kernel_thread_count`](@ref)). With
+`kernels = false` the backend is not asked, and so not started, and the count is
+recorded as 0: a run without kernel engines on the host does not depend on it.
 """
-function host_info(; record_hostname::Bool = true)
+function host_info(; record_hostname::Bool = true, kernels::Bool = true)
     cpu = Sys.cpu_info()
     model = isempty(cpu) ? "unknown" : String(strip(cpu[1].model))
     speeds = [Int(c.speed) for c in cpu if c.speed > 0]
@@ -137,7 +153,7 @@ function host_info(; record_hostname::Bool = true)
         cpu_isa_features(),
         isempty(speeds) ? (0, 0) : (minimum(speeds), maximum(speeds)),
         string(pkgversion(KernelAbstractions)),
-        kernel_thread_count(),
+        kernels ? kernel_thread_count() : 0,
     )
 end
 
@@ -239,6 +255,12 @@ function print_host_report(io::IO, host::HostInfo)
         " threads",
     )
     println(io, "  KernelAbstractions    : v", host.kernel_abstractions_version)
-    println(io, "  Kernel threads (CPU)  : ", host.kernel_threads)
+    println(
+        io,
+        "  Kernel threads (CPU)  : ",
+        host.kernel_threads > 0 ?
+        "at most $(host.kernel_threads), of Julia's default pool" :
+        "not asked, no kernel engine runs on the host",
+    )
     return nothing
 end

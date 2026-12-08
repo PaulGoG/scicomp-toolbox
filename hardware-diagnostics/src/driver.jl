@@ -186,14 +186,28 @@ it, and written again with the verification outcome when verification ends, also
 it fails; the CSV dataset grows by one row per completed point, so an interrupted run
 keeps its provenance and its measured points. Report lines go to the console and, when
 enabled, to a log file free of terminal escape sequences. Throws `ArgumentError` before
-any file is created when the plan is empty (host disabled, no functional accelerator).
+any file is created when the plan is empty (host disabled, no functional accelerator),
+when kernel engines are to run on the host and the CPU backend of KernelAbstractions
+does not start ([`kernel_thread_count`](@ref)), and when the KernelAbstractions of the
+session is not a version the tool runs on
+([`check_kernel_abstractions_version`](@ref)).
+
+A backend and element type on which the verification cannot run, a type the device has
+no arithmetic for or a kernel that throws, is reported as unverifiable; the kernel
+engines are not measured there, and their records carry the reason as `skipped: not
+verified (...)`.
 """
 function run_diagnostics(
     config::BenchmarkConfig;
     base_dir::AbstractString = pwd(),
     loaded_backends::AbstractVector{Symbol} = Symbol[],
 )
-    host = host_info(; record_hostname = config.record_hostname)
+    check_kernel_abstractions_version()
+    # the CPU backend is asked for its threads only when kernels run on it
+    host = host_info(;
+        record_hostname = config.record_hostname,
+        kernels = config.run_cpu && any(in(KERNEL_ENGINES), config.engines),
+    )
     devices = discover_accelerators(config.gpu_backend)
     plan = benchmark_plan(config, host, devices)
     isempty(plan) && throw(
@@ -221,6 +235,7 @@ function run_diagnostics(
     commit = "unavailable"
     manifest = "unavailable"
     manifest_sha256 = "unavailable"
+    unverified = Dict{Tuple{String, String}, String}()
     try
         if config.log_to_file
             log_io = open(log_path, "w")
@@ -315,6 +330,10 @@ function run_diagnostics(
                     timestamp = started,
                 )
             end
+            for outcome in outcomes
+                outcome.status == "unavailable" &&
+                    (unverified[(outcome.backend, outcome.type)] = outcome.reason)
+            end
             failed = findfirst(outcome -> outcome.status == "failed", outcomes)
             if failed !== nothing
                 outcome = outcomes[failed]
@@ -323,7 +342,10 @@ function run_diagnostics(
                 )
             end
         end
-        append!(records, run_benchmark_plan(plan, config, host, reporter; on_record))
+        append!(
+            records,
+            run_benchmark_plan(plan, config, host, reporter; on_record, unverified),
+        )
 
         measured = count(record -> record.status == "ok", records)
         emit(reporter, "")

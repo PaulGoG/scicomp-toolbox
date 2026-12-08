@@ -264,7 +264,7 @@ end
     ) -> filepath
 
 Write the provenance sidecar: host fingerprint, including the KernelAbstractions version
-and the number of threads its CPU backend runs kernels on (`kernel_threads`), the
+and the most threads a launch of its CPU backend runs on (`kernel_threads`), the
 `versioninfo()` report of Julia
 (without its list of environment variables when `config.record_hostname` is `false`, as
 the report of a GPU package then is),
