@@ -125,12 +125,28 @@ temporary copy of the test environment, since a package developed into
 manifest is written, and none is tracked.
 
 Every `activate.jl` resolves the manifest of its environment again when the project file
-has changed since it was resolved, after a raised `[compat]` bound for instance: at the
-versions the manifest holds where the bounds still admit them, and with every package
-free to move, and one line on stderr, where a bound excludes one. `Pkg.instantiate` only
-warns about such a manifest, and Julia loads the versions it names whether `[compat]`
-admits them or not. Before Julia 1.11 `Pkg.is_manifest_current` takes no path, hence the
-branch on `VERSION` in the scripts.
+of that environment has changed since it was resolved, after a raised `[compat]` bound
+for instance: at the versions the manifest holds where the bounds still admit them, and
+with every package free to move, and one line on stderr, where that fails, as it does
+when a bound excludes one. `Pkg.instantiate` only warns about such a manifest, and Julia
+loads the versions it names whether `[compat]` admits them or not. Before Julia 1.11
+`Pkg.is_manifest_current` takes no path, hence the branch on `VERSION` in the scripts.
+
+What this does not cover:
+
+- `test/`, `docs/` and `bench/` take the package by path, and Pkg judges their manifests
+  by their own project files. From Julia 1.11 on, a dependency added to the package or
+  a bound changed in its `Project.toml` does not reach them: the scripts go on with the
+  old manifest, and a new dependency ends in "does not have ... in its dependencies".
+  `Pkg.resolve()` in that environment, or removing its manifest, follows the package.
+  On Julia 1.10 their scripts develop the package at every run, which resolves the
+  environment each time, without a line on stderr.
+- A manifest written by another Julia minor can count as stale without any change: one
+  written by 1.13 reads as current on 1.12 and as stale on 1.11 and 1.10, and one
+  written by 1.10 as stale on all three. Going back and forth between the floor and the
+  release on one tree resolves the environment at every switch.
+- The first activation after a change writes the manifest. Processes started in
+  parallel on such a tree each write it: activate once before starting them.
 
 ## Before the launch
 

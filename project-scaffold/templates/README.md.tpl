@@ -24,6 +24,11 @@ clone needs no manual step:
 julia -i activate.jl                        # REPL in the project environment
 ```
 
+A manifest older than the project file of its environment is resolved again when the
+environment is activated. `test/`, `docs/` and `bench/` take the package by path: from
+Julia 1.11 on, a new dependency or a changed `[compat]` bound of the package reaches
+them with `Pkg.resolve()` in that environment, or when its manifest is removed.
+
 ## Entry points
 
 ```bash
