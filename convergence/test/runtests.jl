@@ -610,6 +610,88 @@ end
         @test isfinite(distant.asymptotic_ratio)
         @test_throws "leaves the range of a Float64" asymptotic_ratio(distant, 0.01)
         @test asymptotic_ratio(distant, 10) ≈ distant.asymptotic_ratio rtol = 1e-9
+        # e_ext alone below the normal numbers, 10⁻³¹⁰, with a safety factor that keeps
+        # both indices and their ratio among them
+        @test_throws "leaves the range of a Float64" grid_convergence(
+            [1.0, 2.0, 4.0],
+            [1.0, nextfloat(1.0), 4.9e278];
+            safety_factor = 1.0e3,
+        )
+        # the ratio of the indices alone below them: |φ1/φ2| = 10⁻³⁰⁸ at an order of 1,
+        # where e_a is 10³⁰⁸, the fine index of that size, and the medium index and
+        # e_ext of ordinary size
+        @test_throws "leaves the range of a Float64" grid_convergence(
+            [1.0, 2.0, 4.0],
+            [1.0e-10, 1.0e298, 3.0e298],
+        )
+        # values of a few units of the smallest subnormal keep one digit. With 10, 32 and
+        # 164 of them the order is log₂ 6 and φ_ext is 10 − 22/5 = 5.6 units; the
+        # correction was rounded to 4 and φ_ext came out as 6, e_ext as 0.733 for 0.786
+        unit = nextfloat(0.0)
+        for values in (
+            [10unit, 32unit, 164unit],
+            [1.0, 2.0, 4unit],
+            [prevfloat(floatmin(Float64)), 1.0, 3.0],
+        )
+            @test_throws "below the smallest normal Float64" grid_convergence(
+                [1.0, 2.0, 4.0],
+                values,
+            )
+        end
+        @test_throws "below the smallest normal Float64" grid_convergence(
+            [unit, 2.0, 4.0],
+            [1.0, 2.0, 4.0],
+        )
+        @test_throws "below the smallest normal Float64" pairwise_orders(
+            [1.0, 2.0],
+            [3unit, 1.0],
+        )
+        @test_throws "below the smallest normal Float64" fit_order(
+            [1.0, 2.0, 4.0],
+            [3unit, 1.0, 2.0],
+        )
+        # the smallest normal number is a value like another, and so is a coarse value
+        # of 0: 4.5 − h^(log₂ 3) / 2 at h = 1, 2, 4
+        edge = floatmin(Float64)
+        @test grid_convergence([1.0, 2.0, 4.0], [edge, 2edge, 4edge]).order ≈ 1
+        crossing = grid_convergence([1.0, 2.0, 4.0], [4.0, 3.0, 0.0])
+        @test crossing.order ≈ log2(3)
+        @test crossing.extrapolated ≈ 4.5
+        # the distances from φ_ext that extrapolated_estimate forms are exact differences
+        # of the values and may lie below the normal numbers: values of 10⁻³⁰⁰ that are
+        # 3 × 10⁻³¹⁰ and 9 × 10⁻³¹⁰ above the finest, an order of 1. A value given
+        # below them, here on a fourth level, is refused
+        low = [1.0e-300, 1.0e-300 + 3.0e-310, 1.0e-300 + 9.0e-310]
+        distances = extrapolated_estimate(
+            [1.0, 2.0, 4.0],
+            low,
+            grid_convergence([1.0, 2.0, 4.0], low),
+        )
+        @test all(level -> issubnormal(level.error), distances.levels)
+        @test [level.order for level in distances.levels[2:end]] ≈ [1, 1] rtol = 1e-4
+        @test_throws "below the smallest normal Float64" extrapolated_estimate(
+            [1.0, 2.0, 4.0, 8.0],
+            [4.0, 3.0, 0.0, 3unit],
+            crossing,
+        )
+        # at a constant ratio r the ratio at a formal order p_f is |φ1/φ2| |ε32/ε21| / r^p_f.
+        # At p_f = 2 × 10⁻²⁴ the product of the first two with 1 − r^(−p_f) was
+        # 2.8 × 10⁻³²⁴, held as one unit of the subnormal numbers, and the ratio came out
+        # as 3.56 × 10⁻³⁰⁰ for 2 × 10⁻³⁰⁰
+        far = grid_convergence([1.0, 2.0, 4.0], [1.0, 1.0e300, 3.0e300])
+        @test asymptotic_ratio(far, 2.0e-24) ≈ 2.0e-300 rtol = 1e-12
+        @test asymptotic_ratio(far, 3) ≈ 2.0e-300 / 8 rtol = 1e-12
+        # a formal order at which p_f ln r is below the normal numbers gave 1 on the
+        # Celik case, where the limit of the ratio for p_f → 0 is 1.714
+        @test_throws "leaves the range of a Float64" asymptotic_ratio(
+            reattachment,
+            1.0e-323,
+        )
+        # the ratio itself below them with every power finite: 2^(−1023.5) on 1, 4, 16,
+        # where it is 1/4 at a formal order of 2
+        square = grid_convergence([1.0, 2.0, 4.0], [1.0, 4.0, 16.0])
+        @test asymptotic_ratio(square, 2) ≈ 0.25
+        @test_throws "leaves the range of a Float64" asymptotic_ratio(square, 1023.5)
         # a difference of 2 × 10³⁰⁸, which was refused as leaving no positive order
         @test_throws "difference between the values of two grids leaves the range" grid_convergence(
             [1.0, 1e6, 2e6],

@@ -101,12 +101,16 @@ function sorted_levels(h::AbstractVector{<:Real}, errors::AbstractVector{<:Real}
     return hs, es
 end
 
+"Whether `x` is finite and not below the smallest normal number of a `Float64`."
+normal(x::Float64) = isfinite(x) && abs(x) >= floatmin(Float64)
+
 """
     check_float_levels(hs, values)
 
 The levels are held as `Float64`. Step sizes given in another type that leave its range,
 or differ only beyond its precision, and values that leave its range are refused with an
-`ArgumentError`: two levels of one step size have no order.
+`ArgumentError`: two levels of one step size have no order. So is a step size below the
+smallest normal number ([`check_normal`](@ref)).
 """
 function check_float_levels(hs, values)
     (all(hk -> isfinite(hk) && hk > 0, hs) && allunique(hs)) || throw(
@@ -115,6 +119,27 @@ function check_float_levels(hs, values)
         ),
     )
     all(isfinite, values) || throw(ArgumentError("the values must be finite as Float64"))
+    check_normal(hs)
+    return nothing
+end
+
+"""
+    check_normal(numbers)
+
+Throw `ArgumentError` when one of the step sizes or values given by a caller lies below
+the smallest normal number without being 0. A `Float64` keeps only some of its digits
+there: what was given in another type has lost the others, and a result of the size of
+such a value, like φ_ext beside a fine value of a few units of the smallest subnormal,
+cannot be held to more. Nothing in the results would show it. The distances
+|φ - φ_ext| that [`extrapolated_estimate`](@ref) forms are not held to this: they are
+exact differences of the values.
+"""
+function check_normal(numbers)
+    any(issubnormal, numbers) && throw(
+        ArgumentError(
+            "a step size or a value lies below the smallest normal Float64, $(floatmin(Float64)), where it keeps only some of its digits",
+        ),
+    )
     return nothing
 end
 
@@ -144,7 +169,7 @@ log(eₖ / eₖ₊₁) / log(hₖ / hₖ₊₁), so the result has one entry few
 
 Throws `ArgumentError` for fewer than two levels, for a vanishing error and for the
 conditions of the level validation (positive, finite, distinct h; non-negative, finite
-errors).
+errors; no step size or error below the smallest normal number, [`check_normal`](@ref)).
 
 # Example
 ```julia
@@ -153,6 +178,7 @@ pairwise_orders([0.1, 0.05, 0.025], [1e-2, 2.5e-3, 6.25e-4])  # [2.0, 2.0]
 """
 function pairwise_orders(h::AbstractVector{<:Real}, errors::AbstractVector{<:Real})
     hs, es = sorted_levels(h, errors)
+    check_normal(es)
     length(hs) >= 2 ||
         throw(ArgumentError("at least two levels are required, got $(length(hs))"))
     check_nonzero(hs, es)
@@ -178,7 +204,7 @@ entered the fit or not.
 
 Returns an [`OrderEstimate`](@ref). Throws `ArgumentError` for a confidence outside
 (0, 1), a negative `skip`, fewer than three fitted levels, a vanishing error, or invalid
-levels.
+levels, as for [`pairwise_orders`](@ref).
 
 # Example
 ```julia
@@ -196,6 +222,7 @@ function fit_order(
         throw(ArgumentError("the confidence level must lie in (0, 1), got $confidence"))
     skip >= 0 || throw(ArgumentError("skip must be an integer >= 0, got $skip"))
     hs, es = sorted_levels(h, errors)
+    check_normal(es)
     n = length(hs)
     m = n - skip
     m >= 3 || throw(ArgumentError("at least three levels must enter the fit, got $m"))
@@ -379,9 +406,14 @@ return 0 below it, and ε₂₁ / (r₂₁ᵖ - 1) by itself underflows for valu
 10⁻³⁰⁰. Nothing is rescaled: values so large, or so far apart, that a difference, φ_ext,
 e_a, e_ext or an index leaves the range of a Float64 are refused, since the results that
 stay finite would be wrong beside them (10³⁰⁷ at a small order, φ₁ = 10⁻²⁰⁰ beside
-φ₂ = 10¹¹⁰). The range ends at the smallest normal number: an index or an e_ext below it,
-as at an order near 1024, keeps a digit or none, and the ratio of the indices is then
-1.4 or infinite where it is 1. e_ext is infinite where φ_ext is 0, which is no fault of
+φ₂ = 10¹¹⁰). For e_a, e_ext, the indices and their ratio the range ends at the smallest
+normal number: an index or an e_ext below it, as at an order near 1024, keeps a digit or
+none, and the ratio of the indices is then 1.4 or infinite where it is 1. The values
+themselves have to be normal numbers or 0 for the same reason: with φ₁ of a few units of
+the smallest subnormal the correction ε₂₁ / (r₂₁ᵖ - 1) is rounded to such a unit, and
+φ_ext and e_ext are wrong in their first digit. A difference or a φ_ext below the normal
+numbers is admitted beside normal values, where it is exact or wrong by less than half a
+unit in the last place of φ₁. e_ext is infinite where φ_ext is 0, which is no fault of
 the range.
 
 References: I. B. Celik, U. Ghia, P. J. Roache, C. J. Freitas, H. Coleman and
@@ -393,7 +425,8 @@ with distinct, positive, finite h and finite values are given; for an F_s that i
 finite, below 1 or a `Bool`; when the
 quantity does not change between two grids; when φ₁ or φ₂ vanishes; when no positive
 order exists or the order is beyond 1024 ([`observed_order`](@ref)); when r₂₁ᵖ or r₃₂ᵖ
-overflows; when a difference between two values or one of the results leaves the range
+overflows; when a step size or a value is below the smallest normal number without
+being 0; when a difference between two values or one of the results leaves the range
 of a Float64; and when the differences are so close to round-off that their rounding
 error, with that of the two refinement ratios, could change the order by more than half
 its value.
@@ -424,6 +457,7 @@ function grid_convergence(
     h1, h2, h3 = Float64(h[fine]), Float64(h[medium]), Float64(h[coarse])
     φ1, φ2, φ3 = Float64(values[fine]), Float64(values[medium]), Float64(values[coarse])
     check_float_levels((h1, h2, h3), (φ1, φ2, φ3))
+    check_normal((φ1, φ2, φ3))
     r21 = h2 / h1
     r32 = h3 / h2
     ε21 = φ2 - φ1
@@ -477,7 +511,6 @@ function grid_convergence(
     # the normal numbers, where they keep a digit or none: the other results would then
     # be wrong without a sign of it. e_ext alone may be infinite, where the series tends
     # to 0
-    normal(x) = isfinite(x) && abs(x) >= floatmin(Float64)
     in_range =
         isfinite(extrapolated) &&
         all(normal, (relative_error, gci_fine, gci_medium, ratio_of_indices)) &&
@@ -527,10 +560,14 @@ these values identically and so is no test.
 Reference: P. J. Roache, J. Fluids Eng. 116(3), 405–413 (1994), doi:10.1115/1.2910291.
 
 Throws `ArgumentError` for a formal order that is a `Bool`, not finite or not positive,
-when r₃₂^p_f overflows, and when the ratio itself is not a normal number, infinite or
-below the smallest one, as for an observed order of 10 against a formal order of 0.01 on
-values 305 decades apart. (r₂₁^p_f - 1) / r₂₁^p_f is taken as -expm1(-p_f ln r₂₁), so
-that the product of the two powers is never formed.
+when r₃₂^p_f overflows, and when the ratio, one of its factors or a product of them on
+the way is not a normal number, infinite or below the smallest one: as for an observed
+order of 10 against a formal order of 0.01 on values 305 decades apart, and for a formal
+order so small that p_f ln r lies below the normal numbers. A product that goes below
+them keeps only some of its digits, and the next factor can bring it back among the
+normal numbers with those digits wrong. The formal order is taken as a `Float64`.
+(r₂₁^p_f - 1) / r₂₁^p_f is taken as -expm1(-p_f ln r₂₁) and divided by r₃₂^p_f - 1 before
+the values enter, so that the product of the two powers is never formed.
 
 # Example
 ```julia
@@ -549,14 +586,20 @@ function asymptotic_ratio(grid::GridConvergence, formal_order::Real)
     ε32 = φ3 - φ2
     # 1 - r21^-p and r32^p - 1 at the formal order: their quotient without r21^p r32^p,
     # which leaves the range of a Float64 long before either power does
-    shrink21 = -expm1(-formal_order * log(r21))
-    growth32 = expm1(formal_order * log(r32))
+    order = Float64(formal_order)
+    shrink21 = -expm1(-order * log(r21))
+    growth32 = expm1(order * log(r32))
     isfinite(growth32) ||
         throw(ArgumentError("r32^p overflows at the formal order $formal_order"))
-    ratio = Float64(abs(φ1 / φ2) * abs(ε32 / ε21) * shrink21 / growth32)
-    (isfinite(ratio) && ratio >= floatmin(Float64)) || throw(
+    # the factors and the products on the way have to be normal numbers, like the ratio:
+    # one that goes below them keeps only some of its digits, and the next factor can
+    # bring it back among the normal numbers with those digits wrong
+    powers = shrink21 / growth32
+    values = abs(φ1 / φ2) * abs(ε32 / ε21)
+    ratio = values * powers
+    all(normal, (shrink21, growth32, powers, φ1 / φ2, ε32 / ε21, values, ratio)) || throw(
         ArgumentError(
-            "the ratio of the indices at the formal order $formal_order leaves the range of a Float64",
+            "the ratio of the indices at the formal order $formal_order, or a factor of it, leaves the range of a Float64",
         ),
     )
     return ratio
@@ -574,7 +617,8 @@ law by construction, so no least-squares fit is made and the estimate carries no
 
 Throws `ArgumentError` for oscillatory convergence, where the distances from the
 extrapolated value are not errors; when the three finest levels of `h` and `values` are
-not those of `grid`; and under the conditions of the level validation.
+not those of `grid`; for a value below the smallest normal number
+([`check_normal`](@ref)); and under the conditions of the level validation.
 """
 function extrapolated_estimate(
     h::AbstractVector{<:Real},
@@ -598,6 +642,7 @@ function extrapolated_estimate(
     ) || throw(
         ArgumentError("the three finest levels are not those of the three-grid result"),
     )
+    check_normal(Float64.(values))
     hs, es = sorted_levels(h, abs.(Float64.(values) .- grid.extrapolated))
     check_nonzero(hs, es)
     orders = consecutive_orders(hs, es)
