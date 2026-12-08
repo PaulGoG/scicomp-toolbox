@@ -375,14 +375,11 @@ The differences rᵖ - 1 are taken as expm1(p ln r) and φ_ext as φ₁ - ε₂�
 same value without the product r₂₁ᵖ φ₁, so that a small order loses no digits and a large
 one does not overflow before r₂₁ᵖ does. e_ext is taken as |ε₂₁/φ_ext| / (r₂₁ᵖ - 1): the
 difference φ_ext - φ₁ would lose the digits of an e_ext near the rounding of φ₁ and
-return 0 below it, and e_a leaves the range of a Float64 where φ₁ lies far below φ₂
-(10³¹⁰ for φ₁ = 10⁻²⁰⁰ beside φ₂ = 10¹¹⁰).
-
-Every result but φ_ext is a ratio of the values. They are divided by a power of two
-before anything is formed, that of the largest as a rule ([`binary_scale`](@ref)), which
-is exact, so that neither a difference nor ε₂₁ / (r₂₁ᵖ - 1) leaves the range for values
-of the size of 10⁻³⁰⁰ or 10³⁰⁷. φ_ext is scaled back at the end and is ±Inf only where the
-extrapolated value itself is beyond a Float64; e_a and the indices are Inf where they are.
+return 0 below it, and ε₂₁ / (r₂₁ᵖ - 1) by itself underflows for values of the size of
+10⁻³⁰⁰. Nothing is rescaled: values so large, or so far apart, that a difference, φ_ext,
+e_a, e_ext or an index leaves the range of a Float64 are refused, since the results that
+stay finite would be wrong beside them (10³⁰⁷ at a small order, φ₁ = 10⁻²⁰⁰ beside
+φ₂ = 10¹¹⁰). e_ext is infinite where φ_ext is 0, which is no fault of the range.
 
 References: I. B. Celik, U. Ghia, P. J. Roache, C. J. Freitas, H. Coleman and
 P. E. Raad, J. Fluids Eng. 130(7), 078001 (2008), doi:10.1115/1.2960953;
@@ -393,9 +390,10 @@ with distinct, positive, finite h and finite values are given; for an F_s that i
 finite, below 1 or a `Bool`; when the
 quantity does not change between two grids; when φ₁ or φ₂ vanishes; when no positive
 order exists or the order is beyond 1024 ([`observed_order`](@ref)); when r₂₁ᵖ or r₃₂ᵖ
-overflows; and when the differences are so close to round-off that their rounding error,
-with that of the two refinement ratios, could change the order by more than half its
-value.
+overflows; when a difference between two values or one of the results leaves the range
+of a Float64; and when the differences are so close to round-off that their rounding
+error, with that of the two refinement ratios, could change the order by more than half
+its value.
 
 # Example
 ```julia
@@ -425,14 +423,14 @@ function grid_convergence(
     check_float_levels((h1, h2, h3), (φ1, φ2, φ3))
     r21 = h2 / h1
     r32 = h3 / h2
-    # every result but φ_ext is a ratio of the values: they are scaled by a power of two
-    # first, which is exact and keeps the differences and the correction of the
-    # extrapolation in the range of a Float64 whatever the size of the values
-    scale = binary_scale((φ1, φ2, φ3))
-    ψ1, ψ2, ψ3 = ldexp(φ1, -scale), ldexp(φ2, -scale), ldexp(φ3, -scale)
-    ε21 = ψ2 - ψ1
-    ε32 = ψ3 - ψ2
-    (φ1 == φ2 || φ2 == φ3) &&
+    ε21 = φ2 - φ1
+    ε32 = φ3 - φ2
+    (isfinite(ε21) && isfinite(ε32)) || throw(
+        ArgumentError(
+            "the difference between the values of two grids leaves the range of a Float64; give the quantity in a unit that brings the values to ordinary size",
+        ),
+    )
+    (iszero(ε21) || iszero(ε32)) &&
         throw(ArgumentError("the quantity does not change between two of the grids"))
     (φ1 == 0 || φ2 == 0) && throw(
         ArgumentError(
@@ -442,7 +440,7 @@ function grid_convergence(
     s = sign(ε32 / ε21)
     ratio = abs(ε32 / ε21)
     # relative rounding error of the ratio: each difference carries that of its operands
-    roundoff = eps() * ((abs(ψ1) + abs(ψ2)) / abs(ε21) + (abs(ψ2) + abs(ψ3)) / abs(ε32))
+    roundoff = eps() * ((abs(φ1) + abs(φ2)) / abs(ε21) + (abs(φ2) + abs(φ3)) / abs(ε32))
     p = observed_order(ratio, r21, r32, s)
     # d ln R / dp is at least ln(min r) / 2, which bounds the change of p under that error
     uncertainty = 2 * roundoff / log(min(r21, r32))
@@ -464,39 +462,36 @@ function grid_convergence(
             "r21^p or r32^p overflows at the observed order $p; the results are undefined",
         ),
     )
-    extrapolated = ψ1 - ε21 / growth21
-    relative_error = abs(ε21 / ψ1)
+    correction = ε21 / growth21
+    extrapolated = φ1 - correction
+    relative_error = abs((φ1 - φ2) / φ1)
+    extrapolated_relative_error = abs(ε21 / extrapolated) / growth21
     gci_fine = safety_factor * relative_error / growth21
-    gci_medium = safety_factor * abs(ε32 / ψ2) / growth32
+    gci_medium = safety_factor * abs((φ2 - φ3) / φ2) / growth32
+    # values of the size of 10³⁰⁷, or 300 decades apart, take ε21 / (r21^p - 1), e_a or an
+    # index out of the range: the other results would then be wrong without a sign of it.
+    # e_ext alone may be infinite, where the series tends to 0
+    in_range =
+        all(isfinite, (extrapolated, relative_error, gci_fine, gci_medium)) &&
+        (isfinite(extrapolated_relative_error) || iszero(extrapolated))
+    in_range || throw(
+        ArgumentError(
+            "a result of the three-grid procedure leaves the range of a Float64 (φ_ext = $extrapolated, e_a = $relative_error, GCI = $gci_fine and $gci_medium); give the quantity in a unit that brings the values to ordinary size",
+        ),
+    )
     return GridConvergence(
         (h1, h2, h3),
         (φ1, φ2, φ3),
         (r21, r32),
         p,
-        ldexp(extrapolated, scale),
+        extrapolated,
         relative_error,
-        abs(ε21 / extrapolated) / growth21,
+        extrapolated_relative_error,
         gci_fine,
         gci_medium,
         gci_medium / ((growth21 + 1) * gci_fine),
         s < 0,
     )
-end
-
-"""
-    binary_scale(values) -> Int
-
-Binary exponent k by which `values` are scaled, as `ldexp(v, -k)`: that of the largest
-magnitude, which goes to [1, 2), unless the smallest nonzero magnitude would leave the
-normal numbers, in which case it goes to their lower end. No digit of a value is lost
-unless the values span more than the normal range of a Float64, 2046 binades. 0 when all
-values vanish.
-"""
-function binary_scale(values)
-    magnitudes = [abs(Float64(v)) for v in values if !iszero(v)]
-    isempty(magnitudes) && return 0
-    high, low = exponent(maximum(magnitudes)), exponent(minimum(magnitudes))
-    return max(min(high, low + 1022), high - 1023)
 end
 
 """
@@ -538,8 +533,7 @@ function asymptotic_ratio(grid::GridConvergence, formal_order::Real)
     (!(formal_order isa Bool) && isfinite(formal_order) && formal_order > 0) || throw(
         ArgumentError("the formal order must be positive and finite, got $formal_order"),
     )
-    scale = binary_scale(grid.values)
-    φ1, φ2, φ3 = ldexp.(grid.values, -scale)
+    φ1, φ2, φ3 = grid.values
     r21, r32 = grid.refinement_ratios
     ε21 = φ2 - φ1
     ε32 = φ3 - φ2
