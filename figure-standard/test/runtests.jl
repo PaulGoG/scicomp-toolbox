@@ -3495,7 +3495,8 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 end
                 @test isempty(seen)
                 # and a row that is an Aspect of a column fixed at 500, 400 high on a
-                # canvas of 300, stays cut off: layout_findings is there for that
+                # canvas of 300, stays cut off. Of that layout_findings reports the tick
+                # labels that reach beyond the canvas
                 fig = Figure(; size = (700, 300))
                 Axis(fig[1, 1])
                 colsize!(fig.layout, 1, Fixed(500))
@@ -3505,6 +3506,107 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test fit_margins!(fig) isa Figure
                 @test state(fig) == before
                 @test size(fig.scene) == (700, 300)
+                @test any(finding -> finding.kind == :canvas, layout_findings(fig))
+                # Under padding that is not Outside such a figure is returned as well: nothing of it is
+                # to be widened. Without the Aspect size the call is refused there
+                fig = Figure(; size = (1300, 300))
+                Axis(fig[1, 1])
+                Axis(fig[1, 2])
+                fig.layout.alignmode = Makie.GridLayoutBase.Inside()
+                Makie.GridLayoutBase.update!(fig.layout)
+                @test_throws "does not carry it as Outside padding" fit_margins!(
+                    fig;
+                    margin = 40,
+                )
+                colsize!(fig.layout, 2, Aspect(1, 2))
+                Makie.update_state_before_display!(fig)
+                @test all(panel -> all(>=(100), panel), FS.panel_sizes(fig))
+                @test fit_margins!(fig; margin = 40) isa Figure
+                # A label wrapped to its width makes the height of its row follow the width of its
+                # column: with more padding on the left this one took a fourth line, and the axis
+                # below it, 22 units high, was left 1 unit on the way. Such a figure is left as it
+                # is, and the frame of the axis is watched during the call; that a change of the
+                # layout reaches the watcher is shown after it, with 5 units more padding below,
+                # which leaves the width of the label alone
+                fig = Figure(; size = (500, 170))
+                Label(fig[1, 1], repeat("word ", 18); word_wrap = true)
+                low = Axis(fig[2, 1])
+                Makie.update_state_before_display!(fig)
+                height = FS.panel_sizes(fig)[1][2]
+                @test 15 < height < 30
+                seen = Float64[]
+                Makie.on(frame -> push!(seen, frame.widths[2]), low.scene.viewport)
+                before = (state(fig), FS.panel_sizes(fig))
+                @test fit_margins!(fig; margin = 40) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == before
+                @test isempty(seen)
+                start, canvas = FS.layout_padding(fig), size(fig.scene)
+                fig.layout.alignmode =
+                    Makie.GridLayoutBase.Outside((start .+ [0, 0, 5, 0])...)
+                Makie.GridLayoutBase.update!(fig.layout)
+                @test !isempty(seen) && all(h -> abs(h - (height - 5)) <= 1, seen)
+                FS.restore_padding!(fig, start, canvas)
+                @test (state(fig), FS.panel_sizes(fig)) == before
+                # A row of Relative size is a share of what the canvas leaves its rows, and the
+                # canvas takes the height of its rows where they are higher: the two follow one
+                # another. Under a row fixed at 400 and one of half the height, on a canvas 300
+                # high, four calls returned canvases 885, 941, 969 and 983 high, with 76 and 58
+                # units of padding below and above; under a legend and two rows of half the height
+                # the canvas grew by 26 units with every call. Such a figure is left as it is
+                fig = Figure(; size = (700, 300))
+                Axis(fig[1, 1])
+                Axis(fig[2, 1])
+                Axis(fig[2, 2])
+                rowsize!(fig.layout, 1, Fixed(400))
+                rowsize!(fig.layout, 2, Relative(0.5))
+                Makie.update_state_before_display!(fig)
+                before = (state(fig), FS.panel_sizes(fig))
+                for _ in 1:2
+                    @test fit_margins!(fig) isa Figure
+                    @test (state(fig), FS.panel_sizes(fig)) == before
+                end
+                fig = Figure(; size = (700, 300))
+                upper = Axis(fig[1, 1])
+                lines!(upper, 1:3; label = "Series")
+                Axis(fig[2, 1])
+                Legend(fig[0, 1], upper)
+                rowsize!(fig.layout, 1, Relative(0.5))
+                rowsize!(fig.layout, 2, Relative(0.5))
+                Makie.update_state_before_display!(fig)
+                before = (state(fig), FS.panel_sizes(fig))
+                for _ in 1:2
+                    @test fit_margins!(fig) isa Figure
+                    @test (state(fig), FS.panel_sizes(fig)) == before
+                end
+                # also beside a row left open, where the canvas would not move: one rule for the
+                # rows of Relative size. The same strip sized in proportion to the open row is
+                # served, here with turned tick labels that end beyond the left edge
+                strip(size) = begin
+                    fig = Figure(; size = (700, 400))
+                    Axis(fig[1, 1])
+                    Axis(
+                        fig[2, 1];
+                        xticklabelrotation = pi / 4,
+                        xticks = (0:2:10, ["a rather long tick label $k" for k in 0:2:10]),
+                    )
+                    rowsize!(fig.layout, 2, size)
+                    Makie.update_state_before_display!(fig)
+                    fig
+                end
+                fig = strip(Relative(0.3))
+                before = (state(fig), FS.panel_sizes(fig))
+                @test any(finding -> finding.kind == :canvas, layout_findings(fig))
+                @test fit_margins!(fig) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == before
+                fig = strip(Auto(0.43))
+                @test any(finding -> finding.kind == :canvas, layout_findings(fig))
+                @test fit_margins!(fig) isa Figure
+                @test !any(finding -> finding.kind == :canvas, layout_findings(fig))
+                @test FS.layout_padding(fig)[1] > 100
+                @test size(fig.scene) == (700, 400)
+                served = (state(fig), FS.panel_sizes(fig))
+                @test fit_margins!(fig) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == served
                 # a frame that fills a thin cell at the far side of a wide canvas, where
                 # the single precision of the edges of the cell is coarsest, is not taken
                 # for one its aspect holds. The cell has the ratio of the aspect, by a

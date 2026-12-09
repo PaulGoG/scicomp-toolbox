@@ -367,10 +367,15 @@ of fixed size, is not refused; a frame that a locked aspect holds under 10 units
 dimension it takes from the other one, is. No widening takes more at a time than the
 axis with the least to give could give by itself: on a figure whose axes are collapsed
 on the way the layout of Makie 0.24 can fail to come to rest
-([Makie.jl#5939](https://github.com/MakieOrg/Makie.jl/issues/5939)). A figure with a row
-or column of `Aspect` size is left as it is, padding and canvas: there one size follows
-another, and a wider padding or a canvas raised to the height of its rows can leave an
-axis a unit wide. `layout_findings` reports what is left out.
+([Makie.jl#5939](https://github.com/MakieOrg/Makie.jl/issues/5939)). A figure in which
+one size follows another is left as it is, padding and canvas: there a wider padding or
+a canvas raised to the height of its rows can leave an axis a unit wide, or the canvas
+grows with every call. That holds for a row or column of `Aspect` size, for a `Label`
+wrapped to its width (`word_wrap = true`), whose height follows the width of its column,
+and for a row of `Relative` size, which follows the canvas while the canvas follows its
+rows; a row sized in proportion to the others, `Auto(ratio)`, or by a fixed height is
+served. Of what is left out there `layout_findings` reports the strings that reach
+beyond the canvas, not a frame that does.
 
 `layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
 `LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the

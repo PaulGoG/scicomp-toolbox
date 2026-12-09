@@ -243,6 +243,27 @@ function aspect_sized(layout)
 end
 
 """
+    relative_rows(fig::Figure) -> Bool
+
+Whether a row of the layout of `fig` has a `Relative` size, a share of the height the
+canvas leaves its rows. Where the rows are higher than the canvas it takes their height
+([`set_padding!`](@ref)); such a row grows with it, and the rows are higher again. A
+canvas raised once would be raised by every further call, without end where the shares
+come to 1.
+"""
+relative_rows(fig::Figure) = any(size -> size isa Makie.Relative, fig.layout.rowsizes)
+
+"""
+    wrapped_label(fig::Figure) -> Bool
+
+Whether `fig` holds a `Label` whose text is wrapped to its width (`word_wrap = true`).
+The height of such a label follows the width of its column: made narrower it can take
+another line, and the rows beside it give the height.
+"""
+wrapped_label(fig::Figure) =
+    any(block -> block isa Makie.Label && block.word_wrap[], fig.content)
+
+"""
     check_rows(fig::Figure, rows) -> Nothing
 
 Throw `ArgumentError` when fixing the heights of `rows`, counted as in `fig[row,
@@ -1004,14 +1025,23 @@ and are left settled.
 No widening takes more in one pass than the axis with the least to give could give alone
 ([`spare_room`](@ref)): a pass that collapsed an axis would be taken back, but the layout
 of Makie does not always come to rest on the way (MakieOrg/Makie.jl#5939). For the same
-reason a figure with a row or a column of `Aspect` size is left as it is, padding and
-canvas: what follows another size can be left without room by a change that spares every
-axis, a wider padding as well as a canvas raised to the height of its rows.
-`layout_findings` reports what is left out there.
+reason a figure in which one size follows another is left as it is, padding and canvas,
+whatever its strings need: one with a row or a column of `Aspect` size, at any depth,
+and one with a `Label` wrapped to its width (`word_wrap = true`), whose height follows
+the width of its column. What follows another size can be left without room by a change
+that spares every axis, a wider padding as well as a canvas raised to the height of its
+rows. Left as it is as well is a figure with a row of `Relative` size, a share of what
+the canvas leaves its rows: where the rows are higher than the canvas it would take
+their height, that row would grow with it, and each further call would raise the canvas
+again. A row sized in proportion to the other open rows, `Auto(ratio)`, or by a fixed
+height has no such limit.
+Of what is left out in these figures `layout_findings` reports the strings that reach
+beyond the canvas; a frame that does is reported by none of its kinds.
 
 Throws `ArgumentError` when `margin` is negative, not finite or a `Bool`, when
 `least_panel` is not a number from 0 to 1 or is a `Bool`, when the padding is to be
-widened and the layout of `fig` does not carry it as `Outside` padding, and, before
+widened and the layout of `fig` does not carry it as `Outside` padding (a figure that is
+left as it is returns without that), and, before
 anything is changed, when an axis of `fig`, of whatever kind, is left less than the
 padding of the standard in a width or a height that the layout settles, 10 units at the
 base size ([`check_room`](@ref)): the canvas is too small for what it holds, the figure
@@ -1042,12 +1072,14 @@ function fit_margins!(
     # is no room to give, and the layout of Makie does not come to rest when the padding
     # of such a figure moves (the call would end in a stack overflow)
     room = check_room(fig)
-    # A figure with a row or column of Aspect size is left as it is. What follows another
-    # size can be left without room by a change that spares every axis counted here: a
-    # wider padding, the state without padding in which the floors are measured, and a
-    # canvas raised to the height of its rows, under which a Relative row grows and a
-    # column that is an Aspect of it takes the width of the one beside it
-    if aspect_sized(fig.layout)
+    # A figure in which one size follows another is left as it is: a row or column of
+    # Aspect size, or a label wrapped to its width, whose height follows the width of its
+    # column. What follows another size can be left without room by a change that spares
+    # every axis counted here: a wider padding, the state without padding in which the
+    # floors are measured, and a canvas raised to the height of its rows. So is one with
+    # a row of Relative size, which follows the canvas while the canvas follows the rows:
+    # the height it is given is not the one it then measures
+    if aspect_sized(fig.layout) || wrapped_label(fig) || relative_rows(fig)
         Makie.update_state_before_display!(fig)
         return fig
     end
