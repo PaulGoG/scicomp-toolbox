@@ -3494,9 +3494,9 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     @test state(fig) == before
                 end
                 @test isempty(seen)
-                # and a row that is an Aspect of a column fixed at 500, 400 high on a
-                # canvas of 300, stays cut off. Of that layout_findings reports the tick
-                # labels that reach beyond the canvas
+                # and a row that is an Aspect of a column fixed at 500, 400 high on a canvas
+                # of 300, stays cut off. Of that layout_findings reports the tick labels
+                # that reach beyond the canvas
                 fig = Figure(; size = (700, 300))
                 Axis(fig[1, 1])
                 colsize!(fig.layout, 1, Fixed(500))
@@ -3507,8 +3507,9 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test state(fig) == before
                 @test size(fig.scene) == (700, 300)
                 @test any(finding -> finding.kind == :canvas, layout_findings(fig))
-                # Under padding that is not Outside such a figure is returned as well: nothing of it is
-                # to be widened. Without the Aspect size the call is refused there
+                # Under padding that is not Outside such a figure is returned as well:
+                # nothing of it is to be widened. Without the Aspect size the call is
+                # refused there
                 fig = Figure(; size = (1300, 300))
                 Axis(fig[1, 1])
                 Axis(fig[1, 2])
@@ -3522,12 +3523,12 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 Makie.update_state_before_display!(fig)
                 @test all(panel -> all(>=(100), panel), FS.panel_sizes(fig))
                 @test fit_margins!(fig; margin = 40) isa Figure
-                # A label wrapped to its width makes the height of its row follow the width of its
-                # column: with more padding on the left this one took a fourth line, and the axis
-                # below it, 22 units high, was left 1 unit on the way. Such a figure is left as it
-                # is, and the frame of the axis is watched during the call; that a change of the
-                # layout reaches the watcher is shown after it, with 5 units more padding below,
-                # which leaves the width of the label alone
+                # A label wrapped to its width makes the height of its row follow the width
+                # of its column: with more padding on the left this one took a fourth line,
+                # and the axis below it, 22 units high, was left 1 unit on the way. Such a
+                # figure is left as it is, and the frame of the axis is watched during the
+                # call; that a change of the layout reaches the watcher is shown after it,
+                # with 5 units more padding below, which leaves the width of the label alone
                 fig = Figure(; size = (500, 170))
                 Label(fig[1, 1], repeat("word ", 18); word_wrap = true)
                 low = Axis(fig[2, 1])
@@ -3547,12 +3548,13 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test !isempty(seen) && all(h -> abs(h - (height - 5)) <= 1, seen)
                 FS.restore_padding!(fig, start, canvas)
                 @test (state(fig), FS.panel_sizes(fig)) == before
-                # A row of Relative size is a share of what the canvas leaves its rows, and the
-                # canvas takes the height of its rows where they are higher: the two follow one
-                # another. Under a row fixed at 400 and one of half the height, on a canvas 300
-                # high, four calls returned canvases 885, 941, 969 and 983 high, with 76 and 58
-                # units of padding below and above; under a legend and two rows of half the height
-                # the canvas grew by 26 units with every call. Such a figure is left as it is
+                # A row of Relative size is a share of what the canvas leaves its rows, and
+                # the canvas takes the height of its rows where they are higher: the two
+                # follow one another. Under a row fixed at 400 and one of half the height,
+                # on a canvas 300 high, four calls returned canvases 885, 941, 969 and 983
+                # high, with 76 and 58 units of padding below and above; under a legend and
+                # two rows of half the height the canvas grew by 26 units with every call.
+                # Such a figure is left as it is
                 fig = Figure(; size = (700, 300))
                 Axis(fig[1, 1])
                 Axis(fig[2, 1])
@@ -3578,9 +3580,9 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     @test fit_margins!(fig) isa Figure
                     @test (state(fig), FS.panel_sizes(fig)) == before
                 end
-                # also beside a row left open, where the canvas would not move: one rule for the
-                # rows of Relative size. The same strip sized in proportion to the open row is
-                # served, here with turned tick labels that end beyond the left edge
+                # also beside a row left open, where the canvas would not move: one rule for
+                # the rows of Relative size. The same strip sized in proportion to the open
+                # row is served, here with turned tick labels that end beyond the left edge
                 strip(size) = begin
                     fig = Figure(; size = (700, 400))
                     Axis(fig[1, 1])
