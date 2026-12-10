@@ -949,9 +949,10 @@ before the pass.
 
 The strings that `aside` holds do not count towards the excess. `floors` holds the width
 and the height below which no axis may be taken, in the order of
-[`panel_sizes`](@ref). A pass that takes an axis below them ([`pressed`](@ref)) is taken
-back and, where its gain was above 1, made once more without gain, the smallest step
-that can serve its string. If that presses an axis as well, the work ends and the
+[`panel_sizes`](@ref). A pass that takes an axis below them ([`pressed`](@ref)), or
+after which the rows are higher than a canvas that could not follow them
+([`set_padding!`](@ref)), is taken back and, where its gain was above 1, made once more
+without gain, the smallest step that can serve its string. If that presses an axis as well, the work ends and the
 strings the pass was made for, those with the largest excess on the side, are returned.
 No pass takes more than the axis with the least to give could give alone
 ([`spare_room`](@ref)), so that none is collapsed on the way; a pass that could take
@@ -978,8 +979,11 @@ function widen_side!(fig::Figure, margin, side, least_height, floors, aside)
         by[side] = min(gain * excess[side], spare_room(fig, side))
         made = by[side] > LAYOUT_TOLERANCE
         made && set_padding!(fig, padding .+ by, least_height)
-        # room for the text is not bought with the panels
-        if !made || pressed(panel_sizes(fig), panels, floors)
+        # room for the text is not bought with the panels, nor with rows left higher than
+        # a canvas that could not follow them
+        if !made ||
+           pressed(panel_sizes(fig), panels, floors) ||
+           layout_height(fig) > size(fig.scene)[2]
             made && restore_padding!(fig, padding, canvas)
             if gain > 1 && !eased
                 gain, eased = 1.0, true
@@ -1184,17 +1188,26 @@ function fit_margins!(
         Makie.update_state_before_display!(fig)
         return fig
     end
-    least_height = size(fig.scene)[2]
+    found = size(fig.scene)
+    least_height = found[2]
     # a canvas lower than its fixed rows need takes their height first: what is cut off
     # there is no matter of padding
     outside = fig.layout.alignmode[] isa Makie.GridLayoutBase.Outside
-    outside && set_padding!(fig, layout_padding(fig), least_height)
+    if outside
+        padding = layout_padding(fig)
+        set_padding!(fig, padding, least_height)
+        Makie.update_state_before_display!(fig)
+        # A canvas still lower than its rows has not come to rest at their height, and
+        # the figure is left as it was found. Its strings are beyond the canvas for want
+        # of height, and a widening would go on until it met a padding at which the
+        # raise happens to rest, and be kept for it: such a figure came back with a
+        # hundred units of padding below
+        if layout_height(fig) > size(fig.scene)[2]
+            restore_padding!(fig, padding, found)
+            return fig
+        end
+    end
     Makie.update_state_before_display!(fig)
-    # A canvas still lower than its rows has not come to rest at their height, and the
-    # figure is left as it is. Its strings are beyond the canvas for want of height, and
-    # a widening would go on until it met a padding at which the raise happens to rest,
-    # and be kept for it: such a figure came back with a hundred units of padding below
-    outside && layout_height(fig) > size(fig.scene)[2] && return fig
     # what a widening may take is measured on the axes as they are without any padding,
     # which does not move with the padding already given: a second call has the same
     # floors as the first. No share takes an axis below what a figure must leave it to

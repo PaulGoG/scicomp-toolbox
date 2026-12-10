@@ -3771,8 +3771,8 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 # stays at its least height for more steps than four: the canvas is set
                 # back, and the figure is left as it is, with the strings beyond its canvas
                 # reported
-                open_rows(share; first = 400) = begin
-                    fig = Figure(; size = (700, 300))
+                open_rows(share; first = 400, canvas_height = 300) = begin
+                    fig = Figure(; size = (700, canvas_height))
                     Axis(fig[1, 1])
                     Box(fig[2, 1])
                     Box(fig[3, 1])
@@ -3827,6 +3827,21 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 raised = (state(fig), FS.panel_sizes(fig))
                 @test fit_margins!(fig) isa Figure
                 @test (state(fig), FS.panel_sizes(fig)) == raised
+                # Nor is a pass kept that leaves the rows higher than the canvas. With
+                # shares of 1 to 16 on a canvas 490 high the figure is at rest, its open
+                # rows a few units high. A margin of 40 asks for 35 units more padding
+                # above, the open rows are then at their least height, and the canvas cannot
+                # follow within its steps: that pass was kept, with the rows 17 units beyond
+                # the canvas
+                fig = open_rows(16; canvas_height = 490)
+                @test FS.layout_height(fig) == 490
+                @test fit_margins!(fig; margin = 40) isa Figure
+                @test size(fig.scene) == (700, 490)
+                @test FS.layout_height(fig) <= 490
+                @test FS.layout_padding(fig)[4] == start[4]
+                settled = (state(fig), FS.panel_sizes(fig))
+                @test fit_margins!(fig; margin = 40) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == settled
                 # An axis placed by a bounding box of its own stands in no cell, and no
                 # column follows its tick labels: with autolimitaspect on such an inset the
                 # figure is served
