@@ -506,6 +506,13 @@ the last time left and with no string set aside, until one of them changes nothi
 """
 const MARGIN_REPEATS = 4
 
+"""
+Steps in which a canvas follows the height its layout measures, each time measuring it
+again, before the raise is given up as one that does not come to rest
+([`set_padding!`](@ref)).
+"""
+const CANVAS_STEPS = 4
+
 # tight_*ticklabel_spacing!, the ticklabelspace of a colour bar, the padding of the layout
 # as GridLayoutBase.Outside, GridLayoutBase.update! and GridLayoutBase.tight_bbox are not
 # public API of Makie; its version is bounded in [compat], and the tests of
@@ -821,15 +828,16 @@ Give the layout of `fig` the `padding` (left, right, bottom, top) and let the la
 follow. Rows of fixed height cannot give way: the canvas takes the height its layout then
 measures, never less than `least_height`, at its width.
 
-A greater height is taken in one step, and only where the layout measures no more than
-that height once the canvas has it. Where it measures more, the canvas is set back to
-the height it had: its rows follow the canvas, and the canvas does not follow them in
-turn. Beside an open row, a row that GridLayoutBase holds at its least height of one
-unit adds that unit to whatever the canvas has, and a canvas that followed would be
-raised by every call. The step is also turned down where a second one would have come
-to rest: under a fixed row higher than the canvas, open rows of unequal shares leave
-their least height one after the other, and the layout measures a unit more once. Such
-a canvas stays lower than its rows.
+A greater height is taken in up to `CANVAS_STEPS` steps: the canvas is given the height
+measured, the layout is measured again, and where it then measures more the canvas
+follows once more. The canvas is at rest where the layout measures no more than the
+canvas has. Where it is not at rest after those steps it is set back to the height it
+had: its rows follow the canvas, and the canvas does not follow them without end.
+Beside an open row, a row that GridLayoutBase holds at its least height of one unit adds
+that unit to whatever the canvas has, and never comes to rest. Under a fixed row higher
+than the canvas, open rows of unequal shares leave their least height one after the
+other, a unit of canvas at a time: shares of 1 to 4 rest at the second step, shares of
+1 to 16 not within four.
 """
 function set_padding!(fig::Figure, padding, least_height)
     fig.layout.alignmode = Makie.GridLayoutBase.Outside(padding...)
@@ -838,8 +846,13 @@ function set_padding!(fig::Figure, padding, least_height)
     width, height = size(fig.scene)
     measured = max(layout_height(fig), least_height)
     if measured > height
-        resize!(fig, width, measured)
-        layout_height(fig) > measured && resize!(fig, width, height)
+        for _ in 1:CANVAS_STEPS
+            resize!(fig, width, measured)
+            again = layout_height(fig)
+            again > measured || return fig
+            measured = again
+        end
+        resize!(fig, width, height)
     elseif measured < height
         resize!(fig, width, measured)
     end
@@ -1059,10 +1072,11 @@ label of the x-axis up to 46 units wide, four digits. A label with an exponent a
 upper end, a wider last tick label or a turned one is given room. A canvas whose rows have fixed heights, after
 [`size_to_panels!`](@ref), grows in height by what is added above and below once the
 room it has is used; its width is kept, and it never becomes lower than it was. One that
-is lower than its rows need takes their height first, in one step, and only where the
-layout measures no more than that height afterwards: where the rows follow the canvas,
-or would come to rest a step later, it keeps the height it has, and `layout_findings`
-reports the strings left beyond it.
+is lower than its rows need takes their height first, following what the layout
+measures for up to four steps. Where the canvas has not come to rest at the height of
+its rows by then, as where a row follows the canvas, the figure is left as it is,
+padding and canvas: its strings are beyond the canvas for want of height, which padding
+does not mend, and `layout_findings` reports them.
 
 The sides are widened one after the other, each in six passes at most, since the layout
 changes with the padding: a string attached to its panel moves by what is added on its
@@ -1176,6 +1190,11 @@ function fit_margins!(
     outside = fig.layout.alignmode[] isa Makie.GridLayoutBase.Outside
     outside && set_padding!(fig, layout_padding(fig), least_height)
     Makie.update_state_before_display!(fig)
+    # A canvas still lower than its rows has not come to rest at their height, and the
+    # figure is left as it is. Its strings are beyond the canvas for want of height, and
+    # a widening would go on until it met a padding at which the raise happens to rest,
+    # and be kept for it: such a figure came back with a hundred units of padding below
+    outside && layout_height(fig) > size(fig.scene)[2] && return fig
     # what a widening may take is measured on the axes as they are without any padding,
     # which does not move with the padding already given: a second call has the same
     # floors as the first. No share takes an axis below what a figure must leave it to

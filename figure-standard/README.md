@@ -380,14 +380,16 @@ bounding box of its own, as an inset can be, stands in no cell and does not coun
 heights, with gaps of fixed size, are served, and so is a `Relative` row in a layout
 nested in that of the figure. Of what is left out there `layout_findings` reports the
 strings outside the axes that reach beyond the canvas, not a frame that does, nor a
-string inside it. A canvas takes the height of its rows in one step, and only where the
-layout measures no more than that height afterwards; otherwise it is left as it is.
-Beside an open row, a row under half a unit high is held at one unit by the layout,
-which then measures a unit more than any canvas has. And under a fixed row higher than
-the canvas, open rows of unequal shares can make the layout measure a unit more once,
-where a second step would have come to rest: that canvas stays lower than its rows. The axes counted are those the figure holds among its blocks:
-one made on the scene of the figure and placed in a cell by hand is not, and a widening
-can leave it without room.
+string inside it. A canvas lower than its rows takes their height by following what the
+layout measures, for up to four steps, and is at rest where the layout measures no more
+than the canvas has. Where it does not come to rest, the figure is left as it is,
+padding and canvas, with its strings beyond the canvas reported: beside an open row, a
+row under half a unit high is held at one unit by the layout, which then measures a unit
+more than any canvas has; and under a fixed row higher than the canvas, open rows of
+very unequal shares leave their least height a unit of canvas at a time, shares of 1 to
+4 at the second step, shares of 1 to 16 not within four. The axes counted are those the
+figure holds among its blocks: one made on the scene of the figure and placed in a cell
+by hand is not, and a widening can leave it without room.
 
 `layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
 `LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the

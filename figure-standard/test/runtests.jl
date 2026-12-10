@@ -3726,11 +3726,11 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 for height in (0, 0.3, 0.7)
                     fig = thin_row(height)
                     @test !FS.follows_another(fig)
-                    @test fit_margins!(fig) isa Figure
-                    @test size(fig.scene) == (700, 300)
-                    settled = (state(fig), FS.panel_sizes(fig))
-                    @test fit_margins!(fig) isa Figure
-                    @test (state(fig), FS.panel_sizes(fig)) == settled
+                    before = (state(fig), FS.panel_sizes(fig))
+                    for _ in 1:2
+                        @test fit_margins!(fig) isa Figure
+                        @test (state(fig), FS.panel_sizes(fig)) == before
+                    end
                 end
                 # A raise that is at rest is taken as before, also over a layout nested in
                 # an open row that holds a row of Relative size: the rows of the figure do
@@ -3763,18 +3763,20 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 before = (state(fig), FS.panel_sizes(fig))
                 @test fit_margins!(fig; margin = 40) isa Figure
                 @test (state(fig), FS.panel_sizes(fig)) == before
-                # The raise is one step. Under a row fixed at 400 on a canvas 300 high, two
-                # open rows without axes that share what is left as 1 to 2 leave the layout
-                # at rest at the height it first measures, and the canvas takes it. Shared
-                # as 1 to 4, the layout measures a unit more at that height, where it would
-                # rest: the step is turned down, the canvas stays lower than its rows, and
-                # the strings beyond it are reported
-                open_rows(share) = begin
+                # The raise follows the layout for up to four steps. Under a first row fixed
+                # at 400 on a canvas 300 high, two open rows without axes that share what is
+                # left as 1 to 2 leave the layout at rest at the height it first measures.
+                # Shared as 1 to 4, the layout measures a unit more at that height and rests
+                # there, a second step. Shared as 1 to 16, the row of the smaller share
+                # stays at its least height for more steps than four: the canvas is set
+                # back, and the figure is left as it is, with the strings beyond its canvas
+                # reported
+                open_rows(share; first = 400) = begin
                     fig = Figure(; size = (700, 300))
                     Axis(fig[1, 1])
                     Box(fig[2, 1])
                     Box(fig[3, 1])
-                    rowsize!(fig.layout, 1, Fixed(400))
+                    rowsize!(fig.layout, 1, Fixed(first))
                     rowsize!(fig.layout, 3, Auto(share))
                     Makie.update_state_before_display!(fig)
                     fig
@@ -3782,9 +3784,11 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 fig = open_rows(2)
                 measured = FS.layout_height(fig)
                 @test measured > 400
+                start = FS.layout_padding(fig)
                 @test fit_margins!(fig) isa Figure
                 @test size(fig.scene) == (700, measured)
                 @test FS.layout_height(fig) == measured
+                @test FS.layout_padding(fig) == start
                 @test !any(finding -> finding.kind == :canvas, layout_findings(fig))
                 raised = (state(fig), FS.panel_sizes(fig))
                 @test fit_margins!(fig) isa Figure
@@ -3793,13 +3797,36 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 measured = FS.layout_height(fig)
                 resize!(fig, 700, measured)
                 @test FS.layout_height(fig) == measured + 1
+                resize!(fig, 700, measured + 1)
+                @test FS.layout_height(fig) == measured + 1
                 resize!(fig, 700, 300)
+                @test fit_margins!(fig) isa Figure
+                @test size(fig.scene) == (700, measured + 1)
+                @test FS.layout_padding(fig) == start
+                @test !any(finding -> finding.kind == :canvas, layout_findings(fig))
+                raised = (state(fig), FS.panel_sizes(fig))
+                @test fit_margins!(fig) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == raised
+                fig = open_rows(16)
                 before = (state(fig), FS.panel_sizes(fig))
                 for _ in 1:2
                     @test fit_margins!(fig) isa Figure
                     @test (state(fig), FS.panel_sizes(fig)) == before
                 end
                 @test any(finding -> finding.kind == :canvas, layout_findings(fig))
+                # No padding is widened for a height that is missing. With a first row of
+                # 400.5 and shares of 1 to 3 the first measure was turned down under the
+                # rule of one step, the strings beyond the canvas were taken for a matter of
+                # padding, and the figure came back 586 high with 123 units of padding
+                # below, where the raise happened to rest
+                fig = open_rows(3; first = 400.5)
+                @test fit_margins!(fig) isa Figure
+                @test FS.layout_padding(fig) == start
+                @test size(fig.scene)[2] == FS.layout_height(fig)
+                @test !any(finding -> finding.kind == :canvas, layout_findings(fig))
+                raised = (state(fig), FS.panel_sizes(fig))
+                @test fit_margins!(fig) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == raised
                 # An axis placed by a bounding box of its own stands in no cell, and no
                 # column follows its tick labels: with autolimitaspect on such an inset the
                 # figure is served
