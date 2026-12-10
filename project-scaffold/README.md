@@ -148,10 +148,11 @@ written. Where the resolver refuses, the environment is updated as a whole, with
 on stderr; where the update fails as well, a second line says so and the script goes on
 with the manifest that is there. Where the resolution fails for another reason, as
 without a registry or in a tree that cannot be written, nothing is updated: one line
-says so and the script goes on with the manifest the environment loaded before. It does
-not go on after an interrupt, also one that reaches it inside the error of a task of
-Pkg, nor where Pkg reads the project file of the environment itself as changed since the
-manifest was written: the script then ends in the error, as the root script does. On
+says so and the script goes on with the manifest that is there. It does not go on after
+an interrupt that it can tell, by the word in the text of the error, as one that reaches
+it inside the error of a task of Pkg, nor where Pkg reads the project file of the
+environment itself as changed since the manifest was written: the script then ends in
+the error, as the root script does. On
 Julia 1.10 the scripts develop the package at every run, which resolves the environment
 each time, without a line on stderr.
 
@@ -161,8 +162,12 @@ What this does not cover:
   version that the registry no longer knows does not resolve, and the environment is
   then updated as a whole, with the line on stderr. Whether a version that was only
   withdrawn (yanked) is refused in the same way has not been tried.
-- An update that fails after it has written the manifest, as when a package then fails
-  to build, leaves the updated manifest behind the second line. An update needs no
+- The resolution does not refresh the registry. A dependency that the installed
+  registry does not know yet, or a depot without a registry, is no refusal of the
+  resolver: Pkg reports that it expected the package to be registered, the root script
+  ends in that error, and `Pkg.Registry.update()` is due before the next activation.
+- An update, or a resolution, that fails after it has written the manifest, as when a
+  package then fails to build, leaves the rewritten manifest behind its line. An update needs no
   network where the depot already holds newer versions: it then moves every package by
   the registry as installed.
 - Pkg tells a changed project file by a hash that it does not compute alike in every
@@ -175,10 +180,11 @@ What this does not cover:
   the floor and the release on one tree resolves the environments at every switch.
 - A manifest without a `project_hash`, as one written by hand, is not resolved again:
   Pkg does not say whether it is current, and the scripts leave it to `Pkg.instantiate`.
-- An interrupt while Pkg installs packages is not always answered by Pkg itself: on
-  Julia 1.13.5 one activation in sixteen interrupted there kept waiting, a second
-  interrupt included, and another went on to its end. The scripts cannot help that; what
-  they do is move no version after an interrupt.
+- An interrupt is not always answered by Pkg itself. While it installs packages, an
+  activation can keep waiting, a second interrupt included, or go on to its end with the
+  interrupt lost in a task; once an update has begun, an interrupt of its registry step
+  is logged by Pkg and the update goes on. The scripts cannot help that: what they do is
+  begin no update after a resolution that was interrupted.
 - On Julia 1.10 the package is developed at every run, into the manifest of `docs/` and
   `bench/` and into a temporary copy of the environment of `test/`: there such an
   environment is not activated in a tree that cannot be written (`docs/`, `bench/`), nor

@@ -8,19 +8,20 @@ Pkg.activate(@__DIR__; io = devnull)
 # where that fails as well, a second line says so and the script goes on with the manifest
 # that is there. Where the resolution fails for another reason, as without a registry or in
 # a tree that cannot be written, no version is moved: a line says so and the script goes on
-# with the manifest as it is. It does not go on after an interrupt, which can arrive inside
-# the error of a task of Pkg, whose text then names it, nor where Pkg reads the project file
-# of this environment itself as changed since the manifest was written, which it also does
-# after a change of the Julia minor: the script then ends in the error, as the root script
-# does. Pkg.Resolve.ResolverError is what the resolver throws from Julia 1.10 to 1.14; it is
-# not exported.
+# with the manifest as it is. It does not go on after an interrupt that it can tell, by the
+# word in the text of the error: one can arrive inside the error of a task of Pkg, or in
+# words of Pkg's own. Nor does it go on where Pkg reads the project file of this environment
+# itself as changed since the manifest was written, which it also does after a change of the
+# Julia minor: the script then ends in the error, as the root script does.
+# Pkg.Resolve.ResolverError is what the resolver throws from Julia 1.10 to 1.14; it is not
+# exported.
 let current = Pkg.is_manifest_current(@__DIR__)
     if current !== nothing
         try
             Pkg.resolve(; io = devnull)
         catch err
             shown = sprint(showerror, err)
-            occursin("InterruptException", shown) && rethrow()
+            occursin(r"[Ii]nterrupt", shown) && rethrow()
             if err isa Pkg.Resolve.ResolverError
                 println(
                     stderr,
@@ -34,8 +35,7 @@ let current = Pkg.is_manifest_current(@__DIR__)
                     Pkg.update(; io = devnull)
                 catch again
                     shown = sprint(showerror, again)
-                    (occursin("InterruptException", shown) || current === false) &&
-                        rethrow()
+                    (occursin(r"[Ii]nterrupt", shown) || current === false) && rethrow()
                     println(
                         stderr,
                         "activate: ",

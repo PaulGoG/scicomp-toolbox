@@ -205,6 +205,22 @@ function stale_manifest_checks(
     @test (status, current) == (0, "true")
     @test !occursin("activate:", err)
     @test held_version(place, name) == older
+    # a manifest older than its project file in a tree that cannot be written: no refusal
+    # of the resolver, so the script ends in what stopped the resolution, without a line
+    # and without an update
+    write(project_path, generated)
+    @test activation(copy, environment; julia, activate = false)[2] == "false"
+    manifest = read(joinpath(place, "Manifest.toml"), String)
+    run(`chmod -R a-w $copy`)
+    if can_write(place)
+        @info "tree that cannot be written not tested: this user writes into it all the same"
+    else
+        status, _, err = activation(copy, environment; julia)
+        @test status != 0
+        @test !occursin("activate:", err)
+        @test read(joinpath(place, "Manifest.toml"), String) == manifest
+    end
+    run(`chmod -R u+w $copy`)
     return nothing
 end
 
@@ -907,7 +923,7 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
             scripts[2:4],
         )
         @test all(
-            script -> count("occursin(\"InterruptException\", shown)", script) == 2,
+            script -> count("occursin(r\"[Ii]nterrupt\", shown)", script) == 2,
             scripts[2:4],
         )
         @test all(script -> count("could not be resolved again", script) == 1, scripts[2:4])
