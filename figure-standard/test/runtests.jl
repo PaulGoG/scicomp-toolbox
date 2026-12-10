@@ -2802,16 +2802,16 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test size(fig.scene) == (900, 675)
                 @test !(:canvas in kinds(layout_findings(fig)))
             end
-            @testset "margins: columns of set width stay on the canvas" begin
-                # Where every column has a width of its own the columns stand in the
-                # middle of what the padding leaves: padding added on the left moves a
-                # frame right by half of it, by all of it under halign = :left. A string
-                # beyond the left edge by e is therefore served by 2e of padding, or e,
-                # and only while the columns, 520 wide with their decorations and the
-                # padding, stay within the canvas.
+            @testset "margins: a block of set width stays on the canvas" begin
+                # A block whose width is set stands in the middle of what the padding
+                # leaves it, or at its left under halign = :left: padding added on the
+                # left moves it right by half of that, or by all of it. A string beyond
+                # the left edge by e is served by moving the frame e to the right, and so
+                # only while the frame has that much room before the right edge.
                 labels = ["a considerably longer tick label $k" for k in 0:2:10]
                 turned = (; xticklabelrotation = π / 4, xticks = (0:2:10, labels))
                 builders = (
+                    # a width of its own, a column of fixed width, the same at the left
                     fig -> Axis(fig[1, 1]; turned..., width = 520),
                     fig -> begin
                         axis = Axis(fig[1, 1]; turned...)
@@ -2824,24 +2824,38 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                         fig.layout.halign = :left
                         axis
                     end,
+                    # a cell over two open columns, whose widths say nothing of the block
+                    fig -> Axis(fig[1, 1:2]; turned..., width = 520),
+                    fig -> begin
+                        axis = Axis(fig[1, 1:2]; turned..., width = 520)
+                        Axis(fig[2, 1])
+                        Axis(fig[2, 2])
+                        axis
+                    end,
+                    # a layout nested in such a cell, with a column of fixed width
+                    fig -> begin
+                        inner = GridLayout(fig[1, 1:2])
+                        axis = Axis(inner[1, 1]; turned...)
+                        colsize!(inner, 1, Fixed(520))
+                        axis
+                    end,
                 )
-                # the first label reaches further beyond the edge than the canvas has
-                # room: served, it would leave the frame cut at the right edge
-                for (k, build) in enumerate(builders)
-                    fig = Figure(; size = (700, 400))
+                # the first label is further beyond the edge than the frame has room to
+                # move: served, it would leave the frame cut at the right edge
+                for build in builders
+                    fig = Figure(; size = (700, 700))
                     ax = build(fig)
                     lines!(ax, 0:10, 0:10)
                     xlims!(ax, 0, 20)
                     Makie.update_state_before_display!(fig)
                     before = padding(fig)
-                    room = 700 - FS.layout_width(fig)
+                    room = 700 - frame(ax)[3]
                     excess = FS.margin_excess(fig, 5.0)[1]
-                    @test room > 0
-                    @test (k == 3 ? 1 : 2) * excess > room
+                    @test 0 < room < excess
                     fit_margins!(fig)
                     @test frame(ax)[1] >= 0 && frame(ax)[3] <= 700
                     @test frame(ax)[3] - frame(ax)[1] == 520
-                    @test FS.layout_width(fig) <= 700
+                    @test all(iszero, FS.blocks_reach(fig))
                     @test padding(fig).left >= before.left
                     @test padding(fig).right == before.right
                     @test :canvas in kinds(layout_findings(fig))
@@ -2849,18 +2863,21 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     fit_margins!(fig)
                     @test (padding(fig), size(fig.scene)) == state
                 end
-                # within the room of the canvas the string is served, by twice its excess
-                # where the columns are centred and by its excess where they stand left
-                for (halign, factor) in ((:center, 2), (:left, 1))
+                # with room for the frame to move by the excess of the string it is
+                # served: by twice its excess of padding where the block is centred, by
+                # its excess where it stands at the left. The frame may then stand in
+                # what was padding on the right
+                for (halign, factor) in ((:center, 2), (:left, 1)), space in (20.0, 6.0)
                     fig = Figure(; size = (620, 400))
-                    ax = Axis(fig[1, 1]; width = 520, ylabel = "", yticklabelspace = 20.0)
+                    ax = Axis(fig[1, 1]; width = 520, ylabel = "", yticklabelspace = space)
+                    hidexdecorations!(ax)
                     lines!(ax, 0:10, x -> 1.0e6 * x)
                     fig.layout.halign = halign
                     Makie.update_state_before_display!(fig)
                     before, left = padding(fig), frame(ax)[1]
-                    room = 620 - FS.layout_width(fig)
+                    room = 620 - frame(ax)[3]
                     excess = FS.margin_excess(fig, 5.0)[1]
-                    @test 0 < factor * excess < room
+                    @test 0 < excess < room - 1
                     fit_margins!(fig)
                     @test isapprox(
                         padding(fig).left - before.left,
@@ -2868,34 +2885,25 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                         atol = 1,
                     )
                     @test isapprox(frame(ax)[1] - left, excess; atol = 1)
-                    @test frame(ax)[3] <= 620 && FS.layout_width(fig) <= 620
+                    @test frame(ax)[3] <= 619
+                    # the string keeps its 5 units, to the unit on which a frame stands
                     @test isapprox(
                         minimum(t.box[1] for t in FS.drawn_texts(fig)),
                         5;
-                        atol = 0.5,
+                        atol = 1,
                     )
                     @test layout_findings(fig) == LayoutFinding[]
                 end
-                # the measure itself: the canvas where a column is open, the columns
-                # with their padding where each has a width
+                # the measure: nothing for a figure of the standard; an inset given a
+                # place beyond the right edge reaches beyond it by that much, less the
+                # unit a block keeps from the edge
                 fig = Figure(; size = (700, 400))
                 Axis(fig[1, 1])
-                @test FS.layout_width(fig) == 700
-                fig = Figure(; size = (700, 400))
-                ax = Axis(fig[1, 1]; width = 520, yticklabelspace = 20.0, ylabel = "")
-                hidexdecorations!(ax)
-                # the frame, what the axis draws beside it, and the padding
-                Makie.update_state_before_display!(fig)
-                beside = ax.layoutobservables.protrusions[]
-                @test FS.layout_width(fig) == round(
-                    Int,
-                    520 +
-                    beside.left +
-                    beside.right +
-                    padding(fig).left +
-                    padding(fig).right,
-                )
-                @test FS.layout_width(fig) < 700
+                @test FS.blocks_reach(fig) == zeros(4)
+                Axis(fig; bbox = Makie.BBox(650, 750, 100, 200))
+                @test FS.blocks_reach(fig) == [0, 51, 0, 0]
+                Axis(fig; bbox = Makie.BBox(-20, 80, -7, 200))
+                @test FS.blocks_reach(fig) == [21, 51, 8, 0]
             end
             @testset "a block the figure does not hold" begin
                 labels = ["a considerably longer tick label $k" for k in 0:2:10]

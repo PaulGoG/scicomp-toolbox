@@ -407,17 +407,41 @@ function layout_height(fig::Figure)
 end
 
 """
-    layout_width(fig::Figure) -> Int
-
-Width [canvas units] the layout of `fig` measures for itself, columns, gaps and padding,
-rounded as a canvas is sized. Where a column has no width of its own the layout measures
-the width of the canvas. Where every column has one, as beside an axis given a width or
-in columns of `Fixed` size, or where a column is held at its least width of one unit, it
-can measure more: the columns then reach beyond the canvas. The limits are settled first.
+Length [canvas units] a block keeps from the edge of the canvas to count as within it
+([`blocks_reach`](@ref)): half a spine and the rounding of a frame.
 """
-function layout_width(fig::Figure)
+const BLOCK_CLEARANCE = 1.0
+
+"""
+    blocks_reach(fig::Figure) -> Vector{Float64}
+
+By how much a block of `fig` reaches beyond the canvas on its left, right, bottom and top
+side, less `BLOCK_CLEARANCE`: the largest over the blocks the figure holds, an axis by its
+frame, any other block (a colour bar, a legend, a label, a box) by the box the layout
+gives it. 0 for a side on which every block is within the canvas. The strings around the
+blocks are not looked at here: their ink is measured by [`outside_excess`](@ref). The
+limits are settled first.
+
+The layout itself cannot tell: where a block of set width stands in a cell that spans
+open columns, or in a layout nested in such a cell, the columns of the figure measure the
+width of the canvas whatever becomes of the block.
+"""
+function blocks_reach(fig::Figure)
     Makie.update_state_before_display!(fig)
-    return round(Int, Makie.GridLayoutBase.tight_bbox(fig.layout).widths[1])
+    width, height = size(fig.scene)
+    reach = zeros(4)
+    for block in fig.content
+        box =
+            block isa Makie.AbstractAxis ? block.scene.viewport[] :
+            block.layoutobservables.computedbbox[]
+        left, bottom = Float64.(box.origin)
+        right, top = left + Float64(box.widths[1]), bottom + Float64(box.widths[2])
+        reach[1] = max(reach[1], BLOCK_CLEARANCE - left)
+        reach[2] = max(reach[2], right - (width - BLOCK_CLEARANCE))
+        reach[3] = max(reach[3], BLOCK_CLEARANCE - bottom)
+        reach[4] = max(reach[4], top - (height - BLOCK_CLEARANCE))
+    end
+    return reach
 end
 
 # layoutobservables and entrygroups are not public API of Makie; its version is bounded in
@@ -991,11 +1015,11 @@ The strings that `aside` holds do not count towards the excess. `floors` holds t
 and the height below which no axis may be taken, in the order of
 [`panel_sizes`](@ref). A pass that takes an axis below them ([`pressed`](@ref)), or
 after which the rows are higher than a canvas that could not follow them
-([`set_padding!`](@ref)), or after which the columns are wider than the canvas and wider
-than they were before it ([`layout_width`](@ref)), is taken back and, where its gain was
-above 1, made once more without gain, the smallest step that can serve its string. If
-that is taken back as well, the work ends and the strings the pass was made for, those
-with the largest excess on the side, are returned.
+([`set_padding!`](@ref)), or after which a block reaches further beyond the canvas than
+it did before it ([`blocks_reach`](@ref)), is taken back and, where its gain was above 1,
+made once more without gain, the smallest step that can serve its string. If that is
+taken back as well, the work ends and the strings the pass was made for, those with the
+largest excess on the side, are returned.
 No pass takes more than the axis with the least to give could give alone
 ([`spare_room`](@ref)), so that none is collapsed on the way; a pass that could take
 nothing counts as one that presses an axis, and in a figure with a row or column of
@@ -1014,7 +1038,7 @@ function widen_side!(fig::Figure, margin, side, least_height, floors, aside)
         excess[side] > LAYOUT_TOLERANCE || break
         padding, canvas = layout_padding(fig), size(fig.scene)
         panels = panel_sizes(fig)
-        wide = layout_width(fig)
+        reach = blocks_reach(fig)
         by = zeros(4)
         # no pass takes more than the narrowest axis could give alone: a widening that
         # collapses an axis is taken back below, but the layout of Makie may not come to
@@ -1023,13 +1047,13 @@ function widen_side!(fig::Figure, margin, side, least_height, floors, aside)
         made = by[side] > LAYOUT_TOLERANCE
         made && set_padding!(fig, padding .+ by, least_height)
         # room for the text is not bought with the panels, nor with rows left higher than
-        # a canvas that could not follow them, nor with columns that reach further beyond
-        # the canvas than they did: columns of set width are centred as a whole, and a
-        # wider padding on one side moves their frames out across the other
+        # a canvas that could not follow them, nor with a block moved beyond the canvas:
+        # blocks of set width are centred in what the padding leaves them, and a wider
+        # padding on one side moves them out across the other
         if !made ||
            pressed(panel_sizes(fig), panels, floors) ||
            layout_height(fig) > size(fig.scene)[2] ||
-           layout_width(fig) > max(size(fig.scene)[1], wide)
+           any(blocks_reach(fig) .> reach .+ LAYOUT_TOLERANCE)
             made && restore_padding!(fig, padding, canvas)
             if gain > 1 && !eased
                 gain, eased = 1.0, true
@@ -1134,12 +1158,13 @@ changes with the padding: a string attached to its panel moves by what is added 
 side, one centred on the panel by half of it, and the next pass is scaled by what the
 last one achieved. A pass that does not bring the strings of its side and of the one
 opposite in, taken together and by a quarter of what it added at least, is taken back,
-padding and size of the canvas exactly as they were. So is a pass after which the columns
-are wider than the canvas, and wider than they were: columns whose widths are all set, as
-beside an axis given a width or in columns of fixed size, stand in the middle of what the
-padding leaves, and a padding widened on one side would move their frames out across the
-other by half of what is added. A string beside such columns is given the room the canvas
-still has and no more, and [`layout_findings`](@ref) reports what is left of it. A
+padding and size of the canvas exactly as they were. So is a pass that moves a block
+beyond the canvas, an axis by its frame, or further beyond it than it was: a block of set
+width, an axis given one or one in columns of fixed size, stands in the middle of what the
+padding leaves it, and a padding widened on one side moves it towards the other by half
+of what is added. A string beside such a block is served as far as the block has room to
+move; one that needs more is set aside, left as it was, and [`layout_findings`](@ref)
+reports it. A
 string longer than the canvas is wide or high, less the two margins, is not looked at,
 and is reported as well. A side that could be helped keeps its widening whatever becomes
 of the sides across.

@@ -349,11 +349,12 @@ above and below once the room it has is used, keeps its width and never becomes 
 Padding is never reduced, and a widening that does not bring its string in is taken
 back, padding and canvas as they were: a label wider than the canvas cannot be given
 room by padding and is left to the check below, while the sides that could be helped
-keep their room. Columns whose widths are all set, beside an axis given a width or of
-`Fixed` size, stand in the middle of what the padding leaves, so that padding added on
-one side moves their frames towards the other by half of it: a widening after which
-such columns are wider than the canvas is taken back as well, and a string beside them
-is given the room the canvas still has and no more. Room is not bought with the
+keep their room. A block of set width, an axis given one or one in columns of `Fixed`
+size, stands in the middle of what the padding leaves it, so that padding added on one
+side moves it towards the other by half of that: a widening that moves a block beyond
+the canvas, an axis by its frame, is taken back as well. A string beside such a block
+is served while the block has room to move; one that needs more is set aside and left
+to the check below. Room is not bought with the
 panels either: no widening takes an axis below the share `least_panel`, half by default,
 of the width and height it has without padding, nor below 10 units at the base size
 whatever the share. A title too long for where its panel can
