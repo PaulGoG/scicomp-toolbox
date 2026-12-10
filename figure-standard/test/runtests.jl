@@ -3583,7 +3583,7 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 # also beside a row left open, where the canvas would not move: one rule for
                 # the rows of Relative size. The same strip sized in proportion to the open
                 # row is served, here with turned tick labels that end beyond the left edge
-                strip(size) = begin
+                strip_under_open_row(size) = begin
                     fig = Figure(; size = (700, 400))
                     Axis(fig[1, 1])
                     Axis(
@@ -3595,12 +3595,12 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     Makie.update_state_before_display!(fig)
                     fig
                 end
-                fig = strip(Relative(0.3))
+                fig = strip_under_open_row(Relative(0.3))
                 before = (state(fig), FS.panel_sizes(fig))
                 @test any(finding -> finding.kind == :canvas, layout_findings(fig))
                 @test fit_margins!(fig) isa Figure
                 @test (state(fig), FS.panel_sizes(fig)) == before
-                fig = strip(Auto(0.43))
+                fig = strip_under_open_row(Auto(0.43))
                 @test any(finding -> finding.kind == :canvas, layout_findings(fig))
                 @test fit_margins!(fig) isa Figure
                 @test !any(finding -> finding.kind == :canvas, layout_findings(fig))
@@ -3714,7 +3714,7 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 # canvas by a unit. The canvas takes a height only where the layout measures
                 # that height again; the unit by which the rows then pass the canvas can
                 # still cost a tick label its margin, which padding serves
-                thin(height) = begin
+                thin_row(height) = begin
                     fig = Figure(; size = (700, 300))
                     Axis(fig[1, 1])
                     Axis(fig[3, 1])
@@ -3722,9 +3722,9 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     Makie.update_state_before_display!(fig)
                     fig
                 end
-                @test FS.layout_height(thin(0)) == 301
+                @test FS.layout_height(thin_row(0)) == 301
                 for height in (0, 0.3, 0.7)
-                    fig = thin(height)
+                    fig = thin_row(height)
                     @test !FS.follows_another(fig)
                     @test fit_margins!(fig) isa Figure
                     @test size(fig.scene) == (700, 300)
