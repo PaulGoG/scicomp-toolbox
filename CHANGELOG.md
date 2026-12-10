@@ -4,6 +4,49 @@ Notable changes to the workbench. The repository itself carries no version; the
 `HardwareDiagnostics` package follows semantic versioning and its version is given where
 a change belongs to it.
 
+## 2026-12-09
+
+### Changed
+
+- The activation scripts of the workbench, and those of the packages `project-scaffold`
+  generates, hold a lock while they resolve and instantiate their environment: the
+  pidfile `.activate.pid` beside the project file, which `.gitignore` names. Processes
+  started together on a new clone or on a stale manifest, as the tasks of a job array
+  are, wait for one another instead of each writing the manifest. A lock left behind by
+  a process that was killed is taken over after half a minute, one from another host
+  after two and a half. In a directory that cannot be written none is taken, and an
+  environment that is current there is activated as before.
+- An environment that takes its package by path is resolved again at every activation:
+  `figure-standard/gallery` here, and `test/`, `docs/` and `bench/` of a generated
+  package from Julia 1.11 on. Pkg judges such a manifest by the project file of its own
+  environment, so a dependency added to the package, or a bound changed in it, did not
+  reach it: the package failed to load with "does not have ... in its dependencies", or
+  ran on a version its bound excludes. Where nothing has changed the resolution costs a
+  quarter of a second on a small environment and about 3 s on that of the gallery. On
+  Julia 1.10 the generated scripts develop the package at every run, as before.
+
+### Fixed
+
+- `FigureStandard` 0.3.0: `fit_margins!` leaves three more kinds of figure as they are,
+  padding and canvas, in which one size follows another. A row of the layout of the
+  figure, or a gap between two of its rows, of `Relative` size is a share of what the
+  canvas leaves its rows, and a canvas lower than its rows was raised to their height,
+  under which that share grows and the rows are higher again: with rows of `Fixed(400)`
+  and `Relative(0.5)` on a canvas 300 high, four calls returned canvases 885, 941, 969
+  and 983 high, and under a legend and two rows of `Relative(0.5)` the canvas grew by 26
+  units with every call. A `Label` wrapped to its width (`word_wrap = true`) takes
+  another line when the padding beside it is widened, and an axis 22 units high below
+  one was left 1 unit high on the way, the state in which the layout of Makie can fail
+  to come to rest. An `Axis` whose limits follow its frame (`autolimitaspect`) has other
+  tick labels at another height, and an axis 16 units wide beside one was left 1 unit
+  wide when the padding below was widened. Rows sized by `Auto(ratio)` or by fixed
+  heights, with gaps of fixed size, are served as before, and so is a `Relative` row in
+  a nested layout.
+- `FigureStandard` 0.3.0: the documentation of `fit_margins!` no longer says that
+  `layout_findings` reports whatever is left out on a figure the function leaves as it
+  is. It reports the strings outside the axes that reach beyond the canvas there, and
+  has no kind for a frame that does, nor for a string inside such a frame.
+
 ## 2026-12-08
 
 ### Changed
