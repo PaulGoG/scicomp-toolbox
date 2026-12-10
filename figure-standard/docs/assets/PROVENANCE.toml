@@ -52,14 +52,14 @@ height_px = 1507
 sha256 = "caa8d080506653f4494848f8d081370d08f833a12c9ec584821e48a62583e057"
 width_px = 1600
 [render]
-commit = "ab05c9ba6e93288610ff11362240386fde8cac0a"
+commit = "6005e53e2475bf84beb3c03029b584a0bc7cfa08"
 dirty = false
 julia = "1.13.5"
 machine = "x86_64-linux-gnu"
 manifest_sha256 = "ef814c23742fbe10195158eb4ec08b99f2c15340b68b914f2d9b200a78c17037"
 px_per_unit = 1.3333333333333333
 seed = 20261127
-sources_sha256 = "82a4c9620104c2ec7d79e25dd4d9ddeeff1d5f9e6f8690e04051b158b3b08686"
+sources_sha256 = "3cb8252cc87179304da1336059404416e815c173d5509cf15b1c8d239d2dceeb"
 
     [render.packages]
     AbstractFFTs = "1.5.0"
