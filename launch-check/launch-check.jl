@@ -65,7 +65,8 @@ const ARXIV_DOI =
 const CFF_DOI = r"^10\.\d{4,9}(?:\.\d+)?/\S+\z"
 # a decimal number as the expression language of GitHub Actions reads one from a string:
 # an optional sign, digits with an optional point, an optional exponent
-const DECIMAL_NUMBER = r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\z"
+# (ASCII digits: \d would take any Unicode digit)
+const DECIMAL_NUMBER = r"^[+-]?(?:[0-9]+\.?[0-9]*|\.[0-9]+)(?:[eE][+-]?[0-9]+)?\z"
 # jobs GitHub generates for one matrix at most
 const MATRIX_JOB_LIMIT = 256
 # combinations of a matrix, before exclude, up to which it is expanded here
@@ -890,7 +891,8 @@ end
         -> Vector{@NamedTuple{value::String, line::Int, comment::Union{String, Nothing}}}
 
 Every `uses` value of `text`, read from the node tree of YAML.jl ([`yaml_tree`](@ref)),
-with the line it ends on and its release comment. The values are the string scalars under
+with the line it ends on (for a block scalar its last line with text) and its release
+comment. The values are the string scalars under
 a key `uses`: of a workflow (`action = false`), in each job mapping under `jobs`, the
 job's own and those of the mapping elements of its `steps` sequence; of a composite action
 (`action = true`), those of the mapping elements of `runs.steps`. A node reached again
@@ -904,14 +906,7 @@ whose value is a mapping.
 function uses_occurrences(text::AbstractString; action::Bool = false)
     Occurrence = @NamedTuple{value::String, line::Int, comment::Union{String, Nothing}}
     root = yaml_tree(text)
-    # the value node under the scalar key `key` of a mapping node, else nothing
-    function entry(node, key)
-        node isa YAML.MappingNode || return nothing
-        for (k, v) in node.value
-            (k isa YAML.ScalarNode && k.value == key) && return v
-        end
-        return nothing
-    end
+    entry = node_entry
     nodes = YAML.ScalarNode[]
     function add_uses(mapping)
         node = entry(mapping, "uses")
@@ -957,6 +952,17 @@ function uses_occurrences(text::AbstractString; action::Bool = false)
                 rest = SubString(source, nextind(source, 0, column + 1))
             end
             comment = trailing_comment(rest)
+        end
+        if block
+            # the end mark of a block scalar is past the blank lines after it
+            first_line = node.start_mark.line
+            while line > first_line + 1 && (
+                line == node.end_mark.line ||
+                line > length(lines) ||
+                isempty(strip(lines[line]))
+            )
+                line -= 1
+            end
         end
         push!(occurrences, (; value = String(node.value), line, comment))
     end
@@ -1526,9 +1532,9 @@ end
 types of an equality differ (actions/runner, `ExpressionUtility.ParseNumber`): `nothing`
 is 0, `true` 1 and `false` 0, a real number itself. A string is stripped; `""` is 0; a
 decimal number with an optional sign, point and exponent is its value (`+1`, `.5`, `1.`,
-`016`); `0x` with up to eight hexadecimal digits and `0o` with octal digits are read as
-32-bit integers; `Infinity` and `-Infinity` are infinite; anything else is `NaN`. Every
-other value (a mapping, a sequence) is `NaN`.
+`016`); `infinity` with an optional sign, in any letter case as .NET reads it, is
+infinite; `0x` with hexadecimal digits and `0o` with octal digits are read as 32-bit
+integers; anything else is `NaN`. Every other value (a mapping, a sequence) is `NaN`.
 """
 function expression_number(value)
     value === nothing && return 0.0
@@ -1538,10 +1544,9 @@ function expression_number(value)
     text = strip(value)
     isempty(text) && return 0.0
     occursin(DECIMAL_NUMBER, text) && return parse(Float64, text)
-    text == "Infinity" && return Inf
-    text == "-Infinity" && return -Inf
-    for (prefix, base, digits) in
-        (("0x", 16, r"^[0-9a-fA-F]{1,8}\z"), ("0o", 8, r"^[0-7]+\z"))
+    sign = match(r"^([+-]?)infinity\z"i, text)
+    sign === nothing || return sign.captures[1] == "-" ? -Inf : Inf
+    for (prefix, base, digits) in (("0x", 16, r"^[0-9a-fA-F]+\z"), ("0o", 8, r"^[0-7]+\z"))
         (startswith(text, prefix) && occursin(digits, SubString(text, 3))) || continue
         number = tryparse(UInt32, SubString(text, 3); base)
         # read as a 32-bit integer in two's complement, as the runner does
@@ -1584,6 +1589,76 @@ when the workflow runs.
 is_expression(value) = value isa AbstractString && occursin("\${{", value)
 
 """
+    holds_expression(value) -> Bool
+
+Whether `value`, or a value at any depth of the mappings and sequences it holds, is an
+expression ([`is_expression`](@ref)).
+"""
+holds_expression(value::AbstractDict) = any(holds_expression, values(value))
+holds_expression(value::AbstractVector) = any(holds_expression, value)
+holds_expression(value) = is_expression(value)
+
+# what YAML 1.2, which GitHub reads, takes for an integer and for a float
+const YAML12_INT = r"^(?:[-+]?(?:0|[1-9][0-9]*)|0x[0-9a-fA-F]+|0o[0-7]+)\z"
+const YAML12_FLOAT = Regex(
+    "^(?:[-+]?(?:\\.[0-9]+|[0-9]+(?:\\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?" *
+    "|[-+]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN))\\z",
+)
+
+"""
+    node_entry(node, key::AbstractString)
+
+The value node under the scalar key `key` of the mapping node `node` of YAML.jl, or
+`nothing` when `node` is no mapping or has no such key.
+"""
+function node_entry(node, key::AbstractString)
+    node isa YAML.MappingNode || return nothing
+    for (k, v) in node.value
+        (k isa YAML.ScalarNode && k.value == key) && return v
+    end
+    return nothing
+end
+
+"""
+    ambiguous_scalars(text::AbstractString, id::AbstractString) -> Vector{String}
+
+The plain scalars of the matrix of job `id` in the workflow `text` that YAML 1.1, as
+YAML.jl reads it, and YAML 1.2, as GitHub does, take for different values, in the order
+of the text and each once: a date or a time, which only the former has; an integer or a
+float that the latter does not write so (a leading zero, which the former reads as
+octal, digits in groups of sixty, underscores). Quoted, each is a string to both.
+"""
+function ambiguous_scalars(text::AbstractString, id::AbstractString)
+    matrix = node_entry(
+        node_entry(node_entry(node_entry(yaml_tree(text), "jobs"), id), "strategy"),
+        "matrix",
+    )
+    found = String[]
+    pending = Any[matrix]
+    seen = IdDict{Any, Nothing}()
+    while !isempty(pending)
+        node = popfirst!(pending)
+        (node === nothing || haskey(seen, node)) && continue
+        seen[node] = nothing
+        if node isa YAML.MappingNode
+            for (key, value) in node.value
+                push!(pending, key, value)
+            end
+        elseif node isa YAML.SequenceNode
+            append!(pending, node.value)
+        elseif node isa YAML.ScalarNode && node.style === nothing
+            kind = last(split(node.tag, ':'))
+            differs =
+                kind == "timestamp" ||
+                (kind == "int" && !occursin(YAML12_INT, node.value)) ||
+                (kind == "float" && !occursin(YAML12_FLOAT, node.value))
+            (differs && !(node.value in found)) && push!(found, node.value)
+        end
+    end
+    return found
+end
+
+"""
     entry_matches(value, entry) -> Bool
 
 Whether the matrix value `value` matches the value `entry` of an `exclude` or `include`
@@ -1591,15 +1666,10 @@ entry, leaf by leaf, as GitHub compares them (actions/runner, `MatrixBuilder.cs`
 mapping `entry` matches when each of its values matches the value `value` holds under the
 same key ignoring case (`nothing` when `value` is no mapping or holds no such key), a
 sequence `entry` when each of its elements matches the element of `value` at its index
-(`nothing` when there is none), any other `entry` by [`loose_equal`](@ref).
-
-An expression on either side ([`is_expression`](@ref)) matches whatever stands across:
-what it will be is not known here, and an entry that may match is taken to match, which
-removes a combination or overwrites a value added to it, and so never counts a version
-that GitHub may not run.
+(`nothing` when there is none), any other `entry` by [`loose_equal`](@ref). The values
+hold no expression: a matrix with one beside an `include` or `exclude` is not expanded.
 """
 function entry_matches(value, entry)
-    (is_expression(value) || is_expression(entry)) && return true
     if entry isa AbstractDict
         return all(entry) do (k, v)
             name = lowercase(string(k))
@@ -1634,15 +1704,18 @@ combinations of their own, as GitHub expands a matrix: a key of an entry names t
 key it equals ignoring case, and values are compared leaf by leaf with the loose equality
 of GitHub's expressions ([`entry_matches`](@ref)). Every version of a matrix list, of its
 `include` entries and of a literal `with: version:` of `julia-actions/setup-julia` is an
-allowed name, not a number; an expression `\${{ ... }}` is not judged, and inside the
-matrix it matches whatever an entry asks of it, so that the versions counted are those
-GitHub runs whatever the expression becomes. Reported, and neither expanded nor counted:
-a matrix that GitHub rejects (a key without values, an empty `exclude` or `include`
-entry, an entry with one key twice in different case, an `exclude` key that is no key of
-the matrix); one with a key, an `include` or an `exclude` that is no list, such as an
-expression for the whole of it, which is known only when the workflow runs; one of more
-than `MATRIX_PRODUCT_LIMIT` combinations before `exclude`; and one that generates more
-than the 256 jobs GitHub runs for a matrix.
+allowed name, not a number; an expression `\${{ ... }}` among them is not judged.
+Reported, and neither expanded nor counted: a matrix that GitHub rejects (a key that is
+no list or has no values, an empty `exclude` or `include` entry, an entry with one key
+twice in different case, an `exclude` key that is no key of the matrix); one whose jobs
+are known only when the workflow runs (a key, an `include` or an `exclude` that is an
+expression as a whole, or any expression in a matrix that has `include` or `exclude`
+entries, since what those match cannot be told); one with a plain scalar that YAML 1.1,
+read here, and YAML 1.2, read by GitHub, take for different values
+([`ambiguous_scalars`](@ref)); one of more than `MATRIX_PRODUCT_LIMIT` combinations
+before `exclude`; and one that generates more than the 256 jobs GitHub runs for a matrix.
+A matrix with an expression among the values of a list and neither `include` nor
+`exclude` is judged by its other values.
 """
 function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptions)
     allowed = union(settings.required_versions, settings.optional_versions)
@@ -1692,15 +1765,21 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
                         version_finding!(details, context, item[key], allowed)
                 end
             end
-            dimensions = sort!(
-                Pair{String, AbstractVector}[
-                    string(k) => v for (k, v) in matrix if
-                    !(string(k) in ("include", "exclude")) && v isa AbstractVector
+            # the keys of the matrix as texts, with their values; YAML can hold two keys
+            # of one text (1 and '1')
+            entries = sort!(
+                Pair{String, Any}[
+                    string(k) => v for
+                    (k, v) in matrix if !(string(k) in ("include", "exclude"))
                 ];
                 by = first,
             )
+            matrix_keys = first.(entries)
+            dimensions = Pair{String, AbstractVector}[
+                key => value for (key, value) in entries if value isa AbstractVector
+            ]
             lists_versions =
-                any(d -> first(d) in settings.version_keys, dimensions) || any(
+                any(in(settings.version_keys), matrix_keys) || any(
                     item ->
                         item isa AbstractDict &&
                         any(k -> haskey(item, k), settings.version_keys),
@@ -1709,9 +1788,6 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
             lists_versions || continue
             # the key of the matrix that a key of an exclude or include entry names, equal
             # to it ignoring case; nothing when there is none
-            matrix_keys = sort!([
-                string(k) for k in keys(matrix) if !(string(k) in ("include", "exclude"))
-            ])
             function matrix_key(k)
                 name = lowercase(string(k))
                 at = findfirst(key -> lowercase(key) == name, matrix_keys)
@@ -1723,26 +1799,59 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
             # workflow runs is neither expanded nor counted
             prefix = "$(workflow.path): job '$id': "
             rejections = String[]
-            for key in matrix_keys
-                matrix[only(k for k in keys(matrix) if string(k) == key)] isa
-                AbstractVector || push!(
+            run_time =
+                "what GitHub runs is known only when the workflow runs, and the matrix " *
+                "is not judged"
+            allunique(lowercase.(matrix_keys)) || push!(
+                rejections,
+                prefix * "the matrix holds a key twice, as texts ignoring case",
+            )
+            for (key, value) in entries
+                value isa AbstractVector && continue
+                push!(
                     rejections,
-                    prefix *
-                    "matrix key '$key' is no list: what an expression gives it is " *
-                    "known only when the workflow runs, and the matrix is not judged",
+                    prefix * (
+                        is_expression(value) ?
+                        "matrix key '$key' is an expression: $run_time" :
+                        "matrix key '$key' is no list, which GitHub rejects"
+                    ),
                 )
             end
             for (name, value) in (("include", additions), ("exclude", exclusions))
-                (value === nothing || value isa AbstractVector) || push!(
+                (value === nothing || value isa AbstractVector) && continue
+                push!(
                     rejections,
-                    prefix *
-                    "matrix $name is no list: what an expression gives it is known " *
-                    "only when the workflow runs, and the matrix is not judged",
+                    prefix * (
+                        is_expression(value) ? "matrix $name is an expression: $run_time" :
+                        "matrix $name is no list, which GitHub rejects"
+                    ),
                 )
             end
-            for (name, entries) in
+            # an expression beside include or exclude entries: what they match, and so
+            # which of them become jobs of their own, cannot be told here
+            in_entries =
+                holds_expression(include_entries) || holds_expression(exclude_entries)
+            listed = !isempty(include_entries) || !isempty(exclude_entries)
+            if in_entries || (listed && any(d -> holds_expression(last(d)), dimensions))
+                push!(
+                    rejections,
+                    prefix *
+                    "the matrix holds an expression beside its include or exclude " *
+                    "entries: $run_time",
+                )
+            end
+            for value in ambiguous_scalars(workflow.text, id)
+                push!(
+                    rejections,
+                    prefix *
+                    "matrix value $value is read as different values by YAML 1.1, as it " *
+                    "is read here, and YAML 1.2, as GitHub reads it: quote it; the " *
+                    "matrix is not judged",
+                )
+            end
+            for (name, entries_of) in
                 (("include", include_entries), ("exclude", exclude_entries))
-                for e in entries
+                for e in entries_of
                     e isa AbstractDict || continue
                     names = [lowercase(string(k)) for k in keys(e)]
                     allunique(names) || push!(
@@ -1760,6 +1869,7 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
                 )
             end
             for e in exclude_entries
+                is_expression(e) && continue
                 if !(e isa AbstractDict) || isempty(e)
                     push!(
                         rejections,

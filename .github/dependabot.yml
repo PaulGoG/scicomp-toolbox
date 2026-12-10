@@ -42,3 +42,6 @@ updates:
       - dependency-name: "AMDGPU"
       - dependency-name: "oneAPI"
       - dependency-name: "Metal"
+      # launch-check reads the source marks of the nodes of YAML.jl, which its patch
+      # releases have changed: the pin is raised by hand, with the suite.
+      - dependency-name: "YAML"
