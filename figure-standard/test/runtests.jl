@@ -3609,6 +3609,105 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 served = (state(fig), FS.panel_sizes(fig))
                 @test fit_margins!(fig) isa Figure
                 @test (state(fig), FS.panel_sizes(fig)) == served
+                # A gap of Relative size between the rows is a share of the canvas as well:
+                # between a row fixed at 400 and an open row without an axis, on a canvas
+                # 300 high, four calls returned canvases 618, 645, 653 and 656 high. With a
+                # gap of fixed size the canvas takes the height of its rows at the first
+                # call and keeps it
+                gapped(gap) = begin
+                    fig = Figure(; size = (700, 300))
+                    Axis(fig[1, 1])
+                    Box(fig[2, 1])
+                    rowsize!(fig.layout, 1, Fixed(400))
+                    rowgap!(fig.layout, 1, gap)
+                    Makie.update_state_before_display!(fig)
+                    fig
+                end
+                fig = gapped(Relative(0.3))
+                before = (state(fig), FS.panel_sizes(fig))
+                for _ in 1:2
+                    @test fit_margins!(fig) isa Figure
+                    @test (state(fig), FS.panel_sizes(fig)) == before
+                end
+                fig = gapped(Fixed(24))
+                @test fit_margins!(fig) isa Figure
+                @test size(fig.scene)[1] == 700
+                @test size(fig.scene)[2] > 400
+                raised = (state(fig), FS.panel_sizes(fig))
+                @test fit_margins!(fig) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == raised
+                # Rows of Relative size in a layout nested in that of the figure do not move
+                # its canvas, and such a figure is served: here turned tick labels that end
+                # beyond the left edge
+                fig = Figure(; size = (700, 480))
+                inner = GridLayout(fig[1, 1])
+                Axis(inner[1, 1])
+                Axis(inner[2, 1])
+                rowsize!(inner, 1, Fixed(120))
+                rowsize!(inner, 2, Relative(0.4))
+                Axis(
+                    fig[2, 1];
+                    height = 100,
+                    xticklabelrotation = pi / 4,
+                    xticks = (0:2:10, ["a rather long tick label $k" for k in 0:2:10]),
+                )
+                Makie.update_state_before_display!(fig)
+                @test !FS.follows_another(fig)
+                @test fit_margins!(fig) isa Figure
+                @test FS.layout_padding(fig)[1] > 100
+                @test size(fig.scene) == (700, 480)
+                served = (state(fig), FS.panel_sizes(fig))
+                @test fit_margins!(fig) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == served
+                # A wrapped label is found whatever its place: in a nested layout and
+                # without a say in the height of its row, and made on the scene of the
+                # figure and placed by hand, where the figure does not hold it among its
+                # blocks. Below the second one the axis was left 1 unit high on the way, as
+                # above
+                fig = Figure(; size = (500, 300))
+                inner = GridLayout(fig[1, 1])
+                Label(
+                    inner[1, 1],
+                    repeat("word ", 18);
+                    word_wrap = true,
+                    tellheight = false,
+                )
+                Axis(fig[2, 1])
+                Makie.update_state_before_display!(fig)
+                before = (state(fig), FS.panel_sizes(fig))
+                @test fit_margins!(fig; margin = 40) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == before
+                fig = Figure(; size = (500, 170))
+                label = Label(fig.scene, repeat("word ", 18); word_wrap = true)
+                fig[1, 1] = label
+                low = Axis(fig[2, 1])
+                Makie.update_state_before_display!(fig)
+                @test !any(block -> block === label, fig.content)
+                seen = Float64[]
+                Makie.on(frame -> push!(seen, frame.widths[2]), low.scene.viewport)
+                before = (state(fig), FS.panel_sizes(fig))
+                @test fit_margins!(fig; margin = 40) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == before
+                @test isempty(seen)
+                # An axis whose limits follow its frame has other tick labels at another
+                # height, and the column beside it takes or gives their width: with more
+                # padding below, the narrow axis here, 16 units wide, was left 1 unit wide
+                # on the way. Such a figure is left as it is
+                fig = Figure(; size = (235, 350))
+                wide = Axis(fig[1, 1]; autolimitaspect = 1)
+                lines!(wide, [0, 1], [0, 1])
+                hidexdecorations!(wide)
+                narrow = Axis(fig[1, 2]; yticklabelsvisible = false)
+                hidexdecorations!(narrow)
+                colsize!(fig.layout, 1, Fixed(120))
+                Makie.update_state_before_display!(fig)
+                @test 10 < FS.panel_sizes(fig)[2][1] < 25
+                seen = Float64[]
+                Makie.on(frame -> push!(seen, frame.widths[1]), narrow.scene.viewport)
+                before = (state(fig), FS.panel_sizes(fig))
+                @test fit_margins!(fig; margin = 40) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == before
+                @test isempty(seen)
                 # a frame that fills a thin cell at the far side of a wide canvas, where
                 # the single precision of the edges of the cell is coarsest, is not taken
                 # for one its aspect holds. The cell has the ratio of the aspect, by a

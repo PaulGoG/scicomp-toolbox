@@ -370,12 +370,16 @@ on the way the layout of Makie 0.24 can fail to come to rest
 ([Makie.jl#5939](https://github.com/MakieOrg/Makie.jl/issues/5939)). A figure in which
 one size follows another is left as it is, padding and canvas: there a wider padding or
 a canvas raised to the height of its rows can leave an axis a unit wide, or the canvas
-grows with every call. That holds for a row or column of `Aspect` size, for a `Label`
-wrapped to its width (`word_wrap = true`), whose height follows the width of its column,
-and for a row of `Relative` size, which follows the canvas while the canvas follows its
-rows; a row sized in proportion to the others, `Auto(ratio)`, or by a fixed height is
-served. Of what is left out there `layout_findings` reports the strings that reach
-beyond the canvas, not a frame that does.
+grows with every call. That holds for a row or column of `Aspect` size, at any depth;
+for a `Label` wrapped to its width (`word_wrap = true`), whose height follows the width
+of its column; for an `Axis` whose limits follow its frame (`autolimitaspect`), whose
+tick labels change with its height; and for a row of the layout of the figure, or a gap
+between two of its rows, of `Relative` size, which follows the canvas while the canvas
+follows its rows. Rows sized in proportion to one another, `Auto(ratio)`, or by fixed
+heights, with gaps of fixed size, are served, and so is a `Relative` row in a layout
+nested in that of the figure. Of what is left out there `layout_findings` reports the
+strings outside the axes that reach beyond the canvas, not a frame that does, nor a
+string inside it.
 
 `layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
 `LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the
