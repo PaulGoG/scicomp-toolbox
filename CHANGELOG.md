@@ -27,12 +27,12 @@ a change belongs to it.
   YAML.jl, which is pinned to one release for it.
 - `launch-check`, `ci-matrix`: `exclude` and `include` entries are matched as GitHub
   matches them, leaf by leaf, strings without regard to case and values of unlike types
-  as numbers. An expression among the values matches whatever an entry asks of it, so
-  that a version is counted only where GitHub runs it whatever the expression becomes.
-  A matrix that GitHub rejects (a key without values, an empty entry, an `exclude` key
-  that is no key of the matrix), one with a key, an `include` or an `exclude` that is an
-  expression as a whole, and one that generates more than 256 jobs are reported and not
-  counted.
+  as numbers. Reported, and not counted: a matrix that GitHub rejects (a key that is no
+  list or has no values, an empty entry, an `exclude` key that is no key of the matrix);
+  one whose jobs are known only when the workflow runs (a key, an `include` or an
+  `exclude` that is an expression as a whole, or any expression beside `include` or
+  `exclude` entries); one with a plain scalar that YAML 1.1 and YAML 1.2 read as
+  different values, such as `016` or a date; and one that generates more than 256 jobs.
 - `launch-check`, `citation`: a DOI written as its resolver URL is a finding; for the
   badges such a DOI is read without the prefix, and arXiv numbers of before April 2007
   (`hep-th/9901001`) are read as well.
@@ -63,9 +63,14 @@ a change belongs to it.
   came back with 276 units of padding on the left, its frame 48 units beyond the right
   edge, and nothing for `layout_findings` to report. The same held for such an axis in a
   cell over two columns and in a nested layout, where the columns of the figure say
-  nothing of it. A widening that moves a block beyond the canvas, an axis by its frame,
-  is now taken back: a string beside such a block is served while the block has room to
-  move, and one that needs more is left as it was and reported.
+  nothing of it. A widening that moves the frame of an axis, or a colour bar, further
+  beyond the canvas than it was is now taken back: a string beside such a block is
+  served while the frame has room to move, and one that needs more is left as it was and
+  reported. What moves with such a block can be a string as well: the tick labels of a
+  colour bar beside an axis 480 wide ended 8 units beyond the right edge for a label
+  served on the left. Where the left and right sides, or the bottom and top ones, have
+  been gone over and a string that stood within the margin on one of the two ends beyond
+  it, both get back the padding they had.
 - `FigureStandard` 0.3.1: a figure with a block made on its scene and put into a cell by
   hand (`ax = Axis(fig.scene); fig[1, 2] = ax`) is left as it is by `fit_margins!` and
   refused by `size_to_panels!`. The figure does not hold such a block among its own, so
