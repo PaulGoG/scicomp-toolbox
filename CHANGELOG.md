@@ -8,6 +8,36 @@ a change belongs to it.
 
 ### Changed
 
+- Every `activate.jl` updates its environment only where the resolver itself refuses the
+  versions the manifest holds, which is what a bound that excludes one of them looks
+  like. Until now any failure of the resolution led to `Pkg.update`: an interrupt that
+  reached the script inside the error of a task of Pkg did as well, and in one of
+  sixteen interrupted activations the script went on, updated the environment and moved
+  a held version. Any other failure now ends the root scripts. Those of environments
+  that take their package by path (`figure-standard/gallery`, and `test/`, `docs/`,
+  `bench/` of a generated package from Julia 1.11 on) end after an interrupt and
+  otherwise go on with the manifest as it is, with one line on stderr, unless Pkg reads
+  their own project file as changed. The refusal is told by its type,
+  `Pkg.Resolve.ResolverError`, which Pkg does not export; it is what Julia 1.10 to 1.14
+  throw.
+- `launch-check` reads the release comment of a `uses` value at the place YAML gives the
+  value in the file, in place of patterns over lines. One comment serves the last value
+  of its line, a value that spans lines has none, and a workflow or composite action
+  with a merge key (`<<`), which GitHub does not accept, is reported.
+- `launch-check`, `ci-matrix`: `exclude` and `include` entries are matched as GitHub
+  matches them, leaf by leaf, strings without regard to case and values of unlike types
+  as numbers. A matrix that GitHub rejects (a key without values, an empty entry, an
+  `exclude` key that is no key of the matrix) or that has more than 256 combinations is
+  reported and not counted.
+- `launch-check`, `citation`: a DOI written as its resolver URL is a finding; for the
+  badges such a DOI is read without the prefix, and arXiv numbers of before April 2007
+  (`hep-th/9901001`) are read as well.
+- The record of the gallery images of `figure-standard` holds the machine triple and the
+  SHA-256 of the manifest that drew them, and its digest of the drawing sources covers
+  the two project files and `src/` at any depth. `docs/render.jl` draws only from
+  sources that are tracked and are those the process loaded, and keeps no record when
+  the commit or the working tree changed while it drew.
+
 - An environment that takes its package by path is resolved again at every activation:
   `figure-standard/gallery` here, and `test/`, `docs/` and `bench/` of a package that
   `project-scaffold` generates, from Julia 1.11 on. Pkg judges such a manifest by the
@@ -21,6 +51,41 @@ a change belongs to it.
   generated scripts develop the package at every run, as before.
 
 ### Fixed
+
+- `FigureStandard` 0.3.1: `fit_margins!` no longer moves a frame beyond the canvas.
+  Columns whose widths are all set, beside an axis given a width or of `Fixed` size,
+  stand in the middle of what the padding leaves, so that padding added on one side
+  moved their frames out across the other: an axis 520 wide with long turned tick labels
+  on a canvas 700 wide came back with 276 units of padding on the left, its frame 48
+  units beyond the right edge, and nothing for `layout_findings` to report. A widening
+  after which the columns are wider than the canvas, and wider than before it, is now
+  taken back; the string is given the room the canvas has, and what is left of it is
+  reported.
+- `FigureStandard` 0.3.1: a figure with a block made on its scene and put into a cell by
+  hand (`ax = Axis(fig.scene); fig[1, 2] = ax`) is left as it is by `fit_margins!` and
+  refused by `size_to_panels!`. The figure does not hold such a block among its own, so
+  it was counted neither for the room nor for the floors, and a widening took such an
+  axis from 76 units to 1.
+- `FigureStandard` 0.3.1: the ink of text drawn with an outline (`strokewidth`) includes
+  the half of the stroke that lies outside the glyphs; it was left out, 3 units on every
+  side for a stroke of 6.
+- `FigureStandard` 0.3.1: the documentation of `fit_margins!` said that of two strings
+  that cannot both be served one is. One is at most: where the room serves neither
+  alone, both are left and reported.
+- `launch-check`, `workflow-pins`: a `uses` value written on the line after its key was
+  not judged when another line of the file, a `name:` or a `run:` text among them, read
+  like a pinned use of the same action; in a list of steps on one line every value took
+  the comment of the last; a file with carriage returns alone as line ends was read as
+  one line; a value ending in a line end passed as pinned. `cancel-in-progress` given as
+  a constant that never cancels (`${{ !true }}`, `${{ 0 }}`) counted as cancelling. A
+  heading inside a comment that a list item leaves open counted as the heading on
+  citing. A heading or a list directly under the badge row was reported as the row's
+  paragraph going on. The project file and the platform logo went into badge URLs
+  unescaped.
+- `figure-standard` gallery: `--out-dir` on an existing file, a configuration that
+  cannot be read and a target that is a directory are refused with status 2 before a
+  figure is drawn; `png_size` refuses a file that is no PNG; extensions are no longer
+  listed among the packages of the record, where two of one name stood as one.
 
 - `FigureStandard` 0.3.0: `fit_margins!` leaves three more kinds of figure as they are,
   padding and canvas, in which one size follows another. A row of the layout of the
