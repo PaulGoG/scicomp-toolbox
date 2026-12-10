@@ -2042,6 +2042,10 @@ end
         # a block scalar has no comment, whatever stands on the line after it
         folded = head * "      - uses: >-\n          $use\n      - run: x # v9\n"
         @test found(folded) == [(use, 10, nothing)]
+        # a block scalar that ends the text without a line end is on its last line
+        @test found(
+            head * "      - uses: >\n          actions/checkout@\n          $SHA",
+        ) == [("actions/checkout@ $SHA", 11, nothing)]
         # reported on its last line with text, whatever blank lines follow
         @test found(head * "      - uses: |\n          $use\n\n\n") ==
               [(use * "\n", 10, nothing)]
@@ -2201,9 +2205,9 @@ end
         @test matrix(
             "        os: [ubuntu-latest]\n        include: [{version: min}, {os: windows-latest, version: '1'}]\n",
         ) == ""
-        # an expression among the versions is GitHub's to evaluate; the others count
-        @test matrix("        version: ['min', '1', '\${{ inputs.extra }}']\n") == ""
-        @test matrix(both * "        os: [ubuntu-latest, '\${{ inputs.os }}']\n") == ""
+        # an expression inside other text stays one string, and the other values count
+        @test matrix(both * "        os: [ubuntu-latest, 'windows-\${{ inputs.os }}']\n") ==
+              ""
         # matrices GitHub rejects, and one too large to run
         none = "\nno Julia version matrix in any workflow"
         job = ".github/workflows/CI.yml: job 'test': "
@@ -2242,8 +2246,7 @@ end
               "the matrix has 2000000000000 combinations before exclude, more than the 4096 that are expanded here; it is not judged" *
               none
         # what an expression stands for is known only when the workflow runs: a key, an
-        # include or an exclude that is one as a whole, and any expression in a matrix
-        # with include or exclude entries, whose matches cannot be told
+        # include or an exclude that is one as a whole
         later = "what GitHub runs is known only when the workflow runs, and the matrix is not judged"
         unknown(what) = job * "$what: $later" * none
         @test matrix(
@@ -2257,6 +2260,19 @@ end
               unknown("matrix exclude is an expression")
         @test matrix("        version: \${{ fromJSON(inputs.versions) }}\n") ==
               unknown("matrix key 'version' is an expression")
+        # an expression that is the whole of an item of a list: GitHub puts in its place
+        # what it evaluates to, and the items of a list take the place of the item, none
+        # of them or many; an expression as a key
+        whole =
+            unknown("the matrix holds an expression as a key or as a whole item of a list")
+        @test matrix("        version: ['min', '1', '\${{ inputs.extra }}']\n") == whole
+        @test matrix(
+            both * "        os: [\"\${{ fromJSON(needs.plan.outputs.os) }}\"]\n",
+        ) == whole
+        @test matrix(both * "        os: [ubuntu-latest, ' \${{ inputs.os }} ']\n") == whole
+        @test matrix(both * "        '\${{ inputs.key }}': [a]\n") == whole
+        # any expression in a matrix with include or exclude entries, whose matches
+        # cannot be told
         beside =
             unknown("the matrix holds an expression beside its include or exclude entries")
         two = "        os: [ubuntu-latest, windows-latest]\n"
@@ -2264,50 +2280,72 @@ end
         # overwritten by the next entry on the system it fits
         @test matrix(
             two *
-            "        include: [{os: '\${{ inputs.os }}', version: min}, {os: windows-latest, version: '1'}]\n",
+            "        include: [{os: 'windows-\${{ inputs.os }}', version: min}, {os: windows-latest, version: '1'}]\n",
         ) == beside
         # an exclude that removes a system, or none, before entries are merged into it
         @test matrix(
             two *
             "        exclude: [{os: '\${{ inputs.skip }}'}]\n        include: [{os: windows-latest, version: min}, {os: windows-latest, version: '1'}]\n",
         ) == beside
-        # an entry that is an expression as a whole
+        # an entry that is an expression as a whole, an expression as a key of an entry
         @test matrix(
             "        include: [{os: ubuntu-latest, version: min}, {os: windows-latest, version: '1'}, '\${{ fromJSON(inputs.extra) }}']\n",
         ) == beside
         @test matrix(both * two * "        exclude: ['\${{ fromJSON(inputs.drop) }}']\n") ==
               beside
-        # an expression among the values, with entries that may or may not match it
+        @test matrix(
+            two *
+            "        include: [{os: ubuntu-latest, version: min}, {os: windows-latest, version: '1'}, {'\${{ inputs.k }}': nightly}]\n",
+        ) == beside
+        # an expression inside a value, with entries that may or may not match it
         @test matrix(
             both *
-            "        os: ['\${{ inputs.os }}']\n        exclude: [{os: windows-latest, version: min}]\n",
+            "        os: ['ubuntu-\${{ inputs.os }}']\n        exclude: [{os: windows-latest, version: min}]\n",
         ) == beside
         @test matrix(
-            both * "        include: [{version: '\${{ inputs.extra }}', os: x}]\n",
+            both * "        include: [{version: 'pre-\${{ inputs.extra }}', os: x}]\n",
         ) == beside
-        # a key that is no list at all is GitHub's to reject; two keys of one text
+        # a key that is no list at all is GitHub's to reject, as is an include entry that
+        # is no mapping; two keys of one text
         @test matrix(both * "        os: x\n") ==
               job * "matrix key 'os' is no list, which GitHub rejects" * none
         @test matrix(both * "        os:\n") ==
               job * "matrix key 'os' is no list, which GitHub rejects" * none
+        @test matrix(both * "        include: [x]\n") ==
+              job * "an include entry is no mapping, which GitHub rejects" * none
         @test matrix(both * "        1: [a]\n        '1': [b]\n") ==
               job * "the matrix holds a key twice, as texts ignoring case" * none
-        # a plain scalar that YAML 1.1 and YAML 1.2 take for different values
+        # a scalar in a form that YAML 1.1 and YAML 1.2 can take for different values
         differs(value) =
             job *
-            "matrix value $value is read as different values by YAML 1.1, as it is read here, and YAML 1.2, as GitHub reads it: quote it; the matrix is not judged" *
+            "matrix value $value is written in a form that YAML 1.1, as it is read here, and YAML 1.2, as GitHub reads it, can take for different values: quote it or write a plain decimal; the matrix is not judged" *
             none
         @test matrix(
             both *
             "        threads: [016]\n        exclude: [{version: min, threads: 16}]\n",
         ) == differs("016")
+        @test matrix(
+            both *
+            "        threads: [08]\n        exclude: [{version: min, threads: '8'}]\n",
+        ) == differs("08")
+        @test matrix(both * "        mask: [0xFFFFFFFF]\n") == differs("0xFFFFFFFF")
+        @test matrix(both * "        threads: [!!int '016']\n") == differs("016")
         @test matrix(both * "        day: [2024-01-01]\n") == differs("2024-01-01")
         @test matrix(both * "        stamp:\n          - 2024-01-01 10:00:00\n") ==
               differs("2024-01-01 10:00:00")
         @test matrix(both * "        size: [1_000]\n") == differs("1_000")
+        @test matrix(both * "        bits: [0b101]\n") == differs("0b101")
+        # a plain decimal, a quoted string and a word are read alike by both
         @test matrix(
-            both * "        day: ['2024-01-01']\n        threads: [16, 0x10, 1.5, 1e3]\n",
+            both *
+            "        day: ['2024-01-01', '016']\n        threads: [16, -4, 1.5, 1e3, .5, a1, v1.10, 1.10.2, 0]\n",
         ) == ""
+        @test matrix(both * "        mask: [0x10]\n") == differs("0x10")
+        # a job whose key is no plain string: its matrix is not found in the text
+        named = "name: CI\non: push\njobs:\n  True:\n    runs-on: x\n    strategy:\n      matrix:\n        version: ['min', '1']\n    steps: []\n"
+        @test detail("ci-matrix", ci(named)) ==
+              ".github/workflows/CI.yml: job 'true': the matrix is not found in the text of the workflow under the key of its job, which is no plain string: it is not judged" *
+              none
         # numbers as GitHub reads them from strings; YAML.jl reads on as a string
         @test matrix(
             both *

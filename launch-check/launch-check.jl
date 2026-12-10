@@ -954,13 +954,13 @@ function uses_occurrences(text::AbstractString; action::Bool = false)
             comment = trailing_comment(rest)
         end
         if block
-            # the end mark of a block scalar is past the blank lines after it
+            # the end mark of a block scalar is past the blank lines after it, at the
+            # start of a line; where the text ends without a line end it is on the last
+            # line of the scalar itself
             first_line = node.start_mark.line
-            while line > first_line + 1 && (
-                line == node.end_mark.line ||
-                line > length(lines) ||
-                isempty(strip(lines[line]))
-            )
+            node.end_mark.column == 0 && (line -= 1)
+            while line > first_line + 1 &&
+                  (line > length(lines) || isempty(strip(lines[line])))
                 line -= 1
             end
         end
@@ -1589,19 +1589,33 @@ when the workflow runs.
 is_expression(value) = value isa AbstractString && occursin("\${{", value)
 
 """
+    whole_expression(value) -> Bool
+
+Whether `value` is a string that is an expression from its first character to its last,
+`\${{ ... }}` with nothing around it but whitespace. GitHub puts in the place of such a
+scalar what the expression evaluates to, which need not be a string: as an item of a list
+it can be a list, whose items take its place. A string with an expression inside other
+text stays one string.
+"""
+whole_expression(value) =
+    value isa AbstractString && occursin(r"^\s*\$\{\{.*\}\}\s*\z"s, value)
+
+"""
     holds_expression(value) -> Bool
 
-Whether `value`, or a value at any depth of the mappings and sequences it holds, is an
-expression ([`is_expression`](@ref)).
+Whether `value`, or a key or a value at any depth of the mappings and sequences it
+holds, is an expression ([`is_expression`](@ref)).
 """
-holds_expression(value::AbstractDict) = any(holds_expression, values(value))
+holds_expression(value::AbstractDict) =
+    any(holds_expression, keys(value)) || any(holds_expression, values(value))
 holds_expression(value::AbstractVector) = any(holds_expression, value)
 holds_expression(value) = is_expression(value)
 
-# what YAML 1.2, which GitHub reads, takes for an integer and for a float
-const YAML12_INT = r"^(?:[-+]?(?:0|[1-9][0-9]*)|0x[0-9a-fA-F]+|0o[0-7]+)\z"
-const YAML12_FLOAT = Regex(
-    "^(?:[-+]?(?:\\.[0-9]+|[0-9]+(?:\\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?" *
+# a decimal integer without leading zeros, and a decimal float whose integer part has
+# none, which YAML 1.1 and 1.2 read alike
+const PLAIN_INT = r"^[-+]?(?:0|[1-9][0-9]*)\z"
+const PLAIN_FLOAT = Regex(
+    "^(?:[-+]?(?:\\.[0-9]+|(?:0|[1-9][0-9]*)(?:\\.[0-9]*)?)(?:[eE][-+]?[0-9]+)?" *
     "|[-+]?\\.(?:inf|Inf|INF)|\\.(?:nan|NaN|NAN))\\z",
 )
 
@@ -1620,25 +1634,33 @@ function node_entry(node, key::AbstractString)
 end
 
 """
-    ambiguous_scalars(text::AbstractString, id::AbstractString) -> Vector{String}
+    ambiguous_scalars(text::AbstractString, id::AbstractString)
+        -> Union{Vector{String}, Nothing}
 
-The plain scalars of the matrix of job `id` in the workflow `text` that YAML 1.1, as
-YAML.jl reads it, and YAML 1.2, as GitHub does, take for different values, in the order
-of the text and each once: a date or a time, which only the former has; an integer or a
-float that the latter does not write so (a leading zero, which the former reads as
-octal, digits in groups of sixty, underscores). Quoted, each is a string to both.
+The scalars of the matrix of job `id` in the workflow `text` that YAML 1.1, as YAML.jl
+reads it, and YAML 1.2, as GitHub does, can take for different values, each once. They
+are the scalars that are plain, or tagged as something else than a string, and that
+YAML.jl reads as a date or a time, which YAML 1.2 does not have; that it reads as a
+number written otherwise than as a decimal without leading zeros (a leading zero is
+octal to the one and decimal to the other; hexadecimal, octal and binary forms differ
+in range; underscores); or that it leaves a string although they are digits alone
+(`08`, a number to GitHub). Not every scalar named is read differently, `+010` is not:
+the form is what is judged, and a plain decimal or a quoted string is what both read
+alike. `nothing` when the matrix is not found in the text under
+`jobs.<id>.strategy.matrix`, as for a job whose key YAML.jl does not read as a string.
 """
 function ambiguous_scalars(text::AbstractString, id::AbstractString)
     matrix = node_entry(
         node_entry(node_entry(node_entry(yaml_tree(text), "jobs"), id), "strategy"),
         "matrix",
     )
+    matrix === nothing && return nothing
     found = String[]
     pending = Any[matrix]
     seen = IdDict{Any, Nothing}()
     while !isempty(pending)
         node = popfirst!(pending)
-        (node === nothing || haskey(seen, node)) && continue
+        haskey(seen, node) && continue
         seen[node] = nothing
         if node isa YAML.MappingNode
             for (key, value) in node.value
@@ -1646,12 +1668,18 @@ function ambiguous_scalars(text::AbstractString, id::AbstractString)
             end
         elseif node isa YAML.SequenceNode
             append!(pending, node.value)
-        elseif node isa YAML.ScalarNode && node.style === nothing
+        elseif node isa YAML.ScalarNode
             kind = last(split(node.tag, ':'))
+            typed = node.style === nothing || kind != "str"
+            plain_decimal =
+                occursin(PLAIN_INT, node.value) || occursin(PLAIN_FLOAT, node.value)
+            digits = occursin(r"^[-+]?[0-9]+\z", node.value)
             differs =
-                kind == "timestamp" ||
-                (kind == "int" && !occursin(YAML12_INT, node.value)) ||
-                (kind == "float" && !occursin(YAML12_FLOAT, node.value))
+                typed && (
+                    kind == "timestamp" ||
+                    (kind in ("int", "float") && !plain_decimal) ||
+                    (kind == "str" && digits && !plain_decimal)
+                )
             (differs && !(node.value in found)) && push!(found, node.value)
         end
     end
@@ -1709,13 +1737,14 @@ Reported, and neither expanded nor counted: a matrix that GitHub rejects (a key 
 no list or has no values, an empty `exclude` or `include` entry, an entry with one key
 twice in different case, an `exclude` key that is no key of the matrix); one whose jobs
 are known only when the workflow runs (a key, an `include` or an `exclude` that is an
-expression as a whole, or any expression in a matrix that has `include` or `exclude`
-entries, since what those match cannot be told); one with a plain scalar that YAML 1.1,
-read here, and YAML 1.2, read by GitHub, take for different values
-([`ambiguous_scalars`](@ref)); one of more than `MATRIX_PRODUCT_LIMIT` combinations
-before `exclude`; and one that generates more than the 256 jobs GitHub runs for a matrix.
-A matrix with an expression among the values of a list and neither `include` nor
-`exclude` is judged by its other values.
+expression as a whole; an expression as a key or as a whole item of a list, in whose
+place GitHub puts what it evaluates to, a list as well; any expression in a matrix that
+has `include` or `exclude` entries, since what those match cannot be told); one with a
+scalar in a form that YAML 1.1, read here, and YAML 1.2, read by GitHub, can take for
+different values ([`ambiguous_scalars`](@ref)); one of more than `MATRIX_PRODUCT_LIMIT`
+combinations before `exclude`; and one that generates more than the 256 jobs GitHub runs
+for a matrix. A matrix whose lists hold an expression only inside other text, which stays
+one string, and that has neither `include` nor `exclude`, is judged by its other values.
 """
 function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptions)
     allowed = union(settings.required_versions, settings.optional_versions)
@@ -1827,6 +1856,17 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
                     ),
                 )
             end
+            # an expression as a key, or as a whole item of a list, in whose place GitHub
+            # puts what it evaluates to, a list of any length as well
+            spliced =
+                any(is_expression, matrix_keys) ||
+                any(d -> any(whole_expression, last(d)), dimensions)
+            spliced && push!(
+                rejections,
+                prefix *
+                "the matrix holds an expression as a key or as a whole item of a list: " *
+                run_time,
+            )
             # an expression beside include or exclude entries: what they match, and so
             # which of them become jobs of their own, cannot be told here
             in_entries =
@@ -1840,13 +1880,21 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
                     "entries: $run_time",
                 )
             end
-            for value in ambiguous_scalars(workflow.text, id)
+            ambiguous = ambiguous_scalars(workflow.text, id)
+            ambiguous === nothing && push!(
+                rejections,
+                prefix *
+                "the matrix is not found in the text of the workflow under the key of " *
+                "its job, which is no plain string: it is not judged",
+            )
+            for value in something(ambiguous, String[])
                 push!(
                     rejections,
                     prefix *
-                    "matrix value $value is read as different values by YAML 1.1, as it " *
-                    "is read here, and YAML 1.2, as GitHub reads it: quote it; the " *
-                    "matrix is not judged",
+                    "matrix value $value is written in a form that YAML 1.1, as it is " *
+                    "read here, and YAML 1.2, as GitHub reads it, can take for " *
+                    "different values: quote it or write a plain decimal; the matrix " *
+                    "is not judged",
                 )
             end
             for (name, entries_of) in
@@ -1886,9 +1934,14 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
                 end
             end
             for item in include_entries
-                (item isa AbstractDict && isempty(item)) && push!(
+                is_expression(item) && continue
+                (item isa AbstractDict && !isempty(item)) || push!(
                     rejections,
-                    prefix * "an include entry is empty, which GitHub rejects",
+                    prefix * (
+                        item isa AbstractDict ?
+                        "an include entry is empty, which GitHub rejects" :
+                        "an include entry is no mapping, which GitHub rejects"
+                    ),
                 )
             end
             # from the lengths alone, before a combination is built
