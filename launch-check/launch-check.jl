@@ -36,8 +36,8 @@ const LICENSE_FILES = ("LICENSE", "LICENSE.md", "LICENSE.txt")
 const DEPENDABOT_FILES = (".github/dependabot.yml", ".github/dependabot.yaml")
 const PROJECT_NAMES = ("Project.toml", "JuliaProject.toml")
 
-const WORKFLOW_PATH = r"^\.github/workflows/[^/]+\.ya?ml$"
-const MANIFEST_NAME = r"^(?:Julia)?Manifest(?:-v\d+\.\d+)?\.toml$"
+const WORKFLOW_PATH = r"^\.github/workflows/[^/]+\.ya?ml\z"
+const MANIFEST_NAME = r"^(?:Julia)?Manifest(?:-v\d+\.\d+)?\.toml\z"
 # a notice, not a sentence of the licence terms that begins with the word
 const HOLDER_LINE = r"^\s*(?i:copyright)\s+(?:\((?i:c)\)|©|\d|[\[<]|\p{Lu})"
 # the copyright of a licence text itself, as the GPL family states it
@@ -50,21 +50,25 @@ const BIBTEX_ENTRY = r"^\s*@\w+\s*\{"
 # placeholders of the Apache, GPL and MIT licence templates
 const TEMPLATE_HOLDER =
     r"\[(?:yyyy|year|fullname|name[^\]]*)\]|<(?:year|name[^>]*|copyright holders?)>"i
-const COMMIT_SHA = r"^[0-9a-f]{40}$"
-const IMAGE_DIGEST = r"@sha256:[0-9a-f]{64}$"
+const COMMIT_SHA = r"^[0-9a-f]{40}\z"
+const IMAGE_DIGEST = r"@sha256:[0-9a-f]{64}\z"
 const RELEASE_COMMENT = r"^v?\d"
-const SLUG = r"^[\w.-]+/[\w.-]+$"
-const REMOTE_URL = r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?$"
-const RELEASE_TAG = r"^v\d+\.\d+\.\d+$"
-const ARXIV_ID = r"^arXiv:(\d{4}\.\d{4,5})(?:v\d+)?$"i
+const SLUG = r"^[\w.-]+/[\w.-]+\z"
+const REMOTE_URL = r"github\.com[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?/?\z"
+const RELEASE_TAG = r"^v\d+\.\d+\.\d+\z"
+# an arXiv number since April 2007 (2101.00001) or before (hep-th/9901001)
+const ARXIV_ID = r"^arXiv:(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?/\d{7})(?:v\d+)?\z"i
 const JOSS_DOI = r"^10\.21105/joss\."i
-const ARXIV_DOI = r"^10\.48550/arXiv\.(\d{4}\.\d{4,5})(?:v\d+)?$"i
+const ARXIV_DOI =
+    r"^10\.48550/arXiv\.(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?/\d{7})(?:v\d+)?\z"i
+# a DOI as CFF writes one: no resolver URL, no `doi:` prefix
+const CFF_DOI = r"^10\.\d{4,9}(?:\.\d+)?/\S+\z"
+# a number as the expression language of GitHub Actions reads it from a string (JSON)
+const JSON_NUMBER = r"^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?\z"
 const ACTION_NAMES = ("action.yml", "action.yaml")
 const SETUP_JULIA = "julia-actions/setup-julia@"
-const BADGE = r"\[!\[([^\]]*)\]\(([^)\s]+)\)\]\(([^)\s]+)\)"
-const BADGE_LINE = Regex("^$(BADGE.pattern)(?:\\s+$(BADGE.pattern))*\$")
-# ASCII punctuation, escaped when a literal string enters a regex
-const REGEX_SPECIAL = r"[!-/:-@\[-`{-~]"
+const BADGE = r"\[!\[([^\]]*)\]\(([^)\s<>]+)\)\]\(([^)\s<>]+)\)"
+const BADGE_LINE = Regex("^$(BADGE.pattern)(?:\\s+$(BADGE.pattern))*\\z")
 
 # --- settings --------------------------------------------------------------------------
 
@@ -470,30 +474,41 @@ end
 """
     text_lines(text::AbstractString) -> Vector{SubString{String}}
 
-Lines of `text` without their terminators (`\\n` or `\\r\\n`); a final terminator opens
-no further line. A leading byte-order mark is dropped.
+Lines of `text` without their terminators (`\\r\\n`, `\\n` or a lone `\\r`); one final
+terminator opens no further line. A leading byte-order mark is dropped.
 """
-text_lines(text::AbstractString) = split(chomp(chopprefix(text, "\ufeff")), r"\r?\n")
+function text_lines(text::AbstractString)
+    body = chopprefix(text, "\ufeff")
+    if endswith(body, "\r\n")
+        body = chop(body; tail = 2)
+    elseif endswith(body, "\n") || endswith(body, "\r")
+        body = chop(body)
+    end
+    return split(body, r"\r\n|\r|\n")
+end
 
 """
     MarkdownDocument
 
 What launch-check reads of a Markdown file, by line numbers of [`text_lines`](@ref):
-`blocks`, the fenced code blocks as `(open, close, content)` (the lines of the opening and
-closing fence, `close` 0 for a block left open at the end, and the content lines);
-`hidden`, the lines of every code block, fenced or indented, and of every HTML comment,
-which count neither as headings nor as badges; `comment`, the lines of an HTML comment
-that starts a line outside code blocks, from that line to the first line holding `-->`,
-and of an HTML block that is a comment inside a list item or a block quote;
-`headings`, the headings of the document, not those inside block quotes or list items,
-ATX and setext as `(line, last, level, text)`, from the first to the last line of the
-heading (the underline of a setext heading included) with its plain text.
+`blocks`, the fenced code blocks as `(open, close, content)` (the lines of the opening
+and closing fence, `close` 0 for a block left open at the end, and the content lines); `hidden`, the lines of every code
+block, fenced or indented, and of every HTML comment, which count neither as headings nor
+as badges; `comment`, the lines of an HTML comment that starts a line outside code blocks,
+from that line to the first line holding `-->`, and of an HTML block that is a comment
+inside a list item or a block quote; `headings`, the headings of the document, not those
+inside block quotes or list items nor those that begin on a comment line, ATX and setext
+as `(line, last, level, text)`, from the first to the last line of the heading (the
+underline of a setext heading included) with its plain text; `paragraphs`, the first to
+the last line of every paragraph of the document, not of those inside block quotes or
+list items.
 """
 struct MarkdownDocument
     blocks::Vector{@NamedTuple{open::Int, close::Int, content::Vector{Int}}}
     hidden::BitVector
     comment::BitVector
     headings::Vector{@NamedTuple{line::Int, last::Int, level::Int, text::String}}
+    paragraphs::Vector{UnitRange{Int}}
 end
 
 """
@@ -519,7 +534,7 @@ end
 
 Parse Markdown `lines` with the CommonMark parser of CommonMark.jl, which follows the
 CommonMark specification (https://spec.commonmark.org), and read the blocks, hidden and
-comment lines and headings by their source positions.
+comment lines, headings and paragraphs by their source positions.
 """
 function markdown_document(lines::AbstractVector{<:AbstractString})
     n = length(lines)
@@ -527,6 +542,7 @@ function markdown_document(lines::AbstractVector{<:AbstractString})
     hidden = falses(n)
     comment = falses(n)
     headings = @NamedTuple{line::Int, last::Int, level::Int, text::String}[]
+    paragraphs = UnitRange{Int}[]
     parser = CommonMark.Parser()
     tree = parser(join(lines, "\n"))
     for (node, entering) in tree
@@ -558,6 +574,8 @@ function markdown_document(lines::AbstractVector{<:AbstractString})
                     text = plain_text(node),
                 ),
             )
+        elseif node.t isa CommonMark.Paragraph && node.parent === tree
+            push!(paragraphs, first_line:last_line)
         end
     end
     in_comment = false
@@ -571,8 +589,11 @@ function markdown_document(lines::AbstractVector{<:AbstractString})
             occursin("-->", line) && (in_comment = false)
         end
     end
+    # a heading that begins on a comment line is none; the lines of a code block are
+    # never comment lines, so no fenced block opens on one
+    filter!(heading -> !(1 <= heading.line <= n && comment[heading.line]), headings)
     hidden .|= comment
-    return MarkdownDocument(blocks, hidden, comment, headings)
+    return MarkdownDocument(blocks, hidden, comment, headings, paragraphs)
 end
 
 """
@@ -611,12 +632,14 @@ and the value of that document (`nothing` for an empty text or an invalid one).
 """
 function load_yaml(text::AbstractString)
     documents = try
-        # YAML.jl logs a repeated key before storing it; the refusal is the verdict
+        # YAML.jl logs a repeated key before storing it; the refusal of UniqueKeyDict,
+        # which YAML.jl wraps in a ConstructorError, is the verdict
         with_logger(NullLogger()) do
             collect(YAML.load_all(text; dicttype = UniqueKeyDict))
         end
     catch err
-        # what the parser reports about the text; any other error is a failure of the tool
+        # what the parser reports about the text, a repeated key included; any other
+        # error, an ArgumentError among them, is a failure of the tool
         err isa YAML_ERRORS || rethrow()
         return (false, nothing)
     end
@@ -625,13 +648,69 @@ function load_yaml(text::AbstractString)
 end
 
 "Errors by which YAML.jl reports a text that is not valid YAML."
-const YAML_ERRORS = Union{
-    YAML.ScannerError,
-    YAML.ParserError,
-    YAML.ComposerError,
-    YAML.ConstructorError,
-    ArgumentError,
-}
+const YAML_ERRORS =
+    Union{YAML.ScannerError, YAML.ParserError, YAML.ComposerError, YAML.ConstructorError}
+
+# compose, EventStream, TokenStream, Resolver and the node types with their marks are not
+# public API of YAML.jl; its version is bounded in [compat]
+
+"Tag of a string scalar in the node tree of YAML.jl."
+const YAML_STR = "tag:yaml.org,2002:str"
+
+"Tag of a merge key `<<` in the node tree of YAML.jl."
+const YAML_MERGE = "tag:yaml.org,2002:merge"
+
+"""
+    yaml_lines(text::AbstractString) -> Vector{SubString{String}}
+
+Lines of `text` as YAML.jl counts them for the marks of its nodes: split at `\\r\\n`,
+`\\n`, `\\r`, U+0085, U+2028 and U+2029, a leading byte-order mark dropped. No terminator
+is removed first, so a final terminator opens a last empty line, which no mark addresses.
+"""
+yaml_lines(text::AbstractString) = split(chopprefix(text, "\ufeff"), YAML_BREAK)
+
+# built from a string: the regex syntax \x{2028} is not read as a code point here
+"Line breaks as YAML.jl counts them."
+const YAML_BREAK = Regex("\r\n|[\n\r\u0085\u2028\u2029]")
+
+"""
+    yaml_tree(text::AbstractString)
+
+The root node of the first document of `text` as YAML.jl composes it, before any value is
+constructed: mapping, sequence and scalar nodes with their tags and source marks. Called
+only on a text that [`load_yaml`](@ref) has found valid and whose value is a mapping.
+"""
+yaml_tree(text::AbstractString) = YAML.compose(
+    YAML.EventStream(YAML.TokenStream(IOBuffer(String(text)))),
+    YAML.Resolver(),
+)
+
+"""
+    merge_key(text::AbstractString) -> Bool
+
+Whether a mapping of the node tree of `text` ([`yaml_tree`](@ref)), at any depth, has a
+merge key `<<`. Called only on a text that [`load_yaml`](@ref) has found valid and whose
+value is a mapping.
+"""
+function merge_key(text::AbstractString)
+    pending = Any[yaml_tree(text)]
+    # an alias yields the node of its anchor, which may hold the alias itself
+    seen = IdDict{Any, Nothing}()
+    while !isempty(pending)
+        node = pop!(pending)
+        haskey(seen, node) && continue
+        seen[node] = nothing
+        if node isa YAML.MappingNode
+            for (key, value) in node.value
+                (key isa YAML.ScalarNode && key.tag == YAML_MERGE) && return true
+                push!(pending, key, value)
+            end
+        elseif node isa YAML.SequenceNode
+            append!(pending, node.value)
+        end
+    end
+    return false
+end
 
 """
     nonempty_string(value) -> Bool
@@ -657,26 +736,22 @@ Base name of `path` without its extension.
 """
 stem(path::AbstractString) = String(first(splitext(basename(path))))
 
-"""
-    regex_escape(text::AbstractString) -> String
-
-`text` with every ASCII punctuation character escaped, so that a regex matches it
-literally.
-"""
-regex_escape(text::AbstractString) = replace(text, REGEX_SPECIAL => m -> "\\" * m)
-
 # --- workflows -------------------------------------------------------------------------
 
 """
-    Workflow(path, text, document)
+    Workflow(path, text, document, problem)
 
-A tracked workflow file: its path relative to the root, its text (`""` when unreadable)
-and its parsed document, `nothing` when the text is not valid YAML or not a mapping.
+A tracked workflow file: its path relative to the root, its text (`""` when unreadable),
+its parsed document and the problem that keeps it from being judged, `""` when there is
+none: `"not valid YAML"` when the file is unreadable, not valid YAML or not a mapping, and
+a remark on the merge key when a mapping holds one (`<<`), which GitHub refuses in a
+workflow. `document` is `nothing` exactly when `problem` is not empty.
 """
 struct Workflow
     path::String
     text::String
     document::Union{Dict{Any, Any}, Nothing}
+    problem::String
 end
 
 """
@@ -690,11 +765,20 @@ function read_workflows(repo::Repository)
     for path in sort!(paths; by = basename)
         text = read_tracked(repo, path)
         document = nothing
+        problem = "not valid YAML"
         if text !== nothing
             valid, value = load_yaml(text)
-            (valid && value isa AbstractDict) && (document = Dict{Any, Any}(value))
+            if valid && value isa AbstractDict
+                # GitHub accepts anchors and aliases in a workflow, but no merge key
+                if merge_key(text)
+                    problem = "holds a merge key (<<), which GitHub does not accept in a workflow"
+                else
+                    document = Dict{Any, Any}(value)
+                    problem = ""
+                end
+            end
         end
-        push!(workflows, Workflow(path, something(text, ""), document))
+        push!(workflows, Workflow(path, something(text, ""), document, problem))
     end
     return workflows
 end
@@ -731,28 +815,6 @@ function uses_values(document::AbstractDict)
     end
     return values
 end
-
-"""
-    uses_line(value::AbstractString) -> Regex
-
-Pattern of a line `uses: <value>`, the value optionally quoted and the line optionally a
-list item, followed by an optional comment, which is the second capture.
-"""
-uses_line(value::AbstractString) = Regex(
-    "^\\s*(?:-\\s+)?uses:\\s*(['\"]?)" *
-    regex_escape(value) *
-    "\\1\\s*(?:#\\s*(.*?))?\\s*\$",
-)
-
-"""
-    value_line(value::AbstractString) -> Regex
-
-Pattern of a line that ends with `value` in another YAML form than `uses: <value>`: after
-an anchor, in a flow mapping or under a quoted key. The comment is the only capture.
-"""
-value_line(value::AbstractString) = Regex(
-    "(?<![\\w./@-])" * regex_escape(value) * "['\"]?\\s*\\}?\\s*(?:#\\s*(.*?))?\\s*\$",
-)
 
 """
     trailing_comment(text) -> Union{String, Nothing}
@@ -796,69 +858,96 @@ function trailing_comment(text::AbstractString)
 end
 
 """
-    uses_key_line(value::AbstractString) -> Regex
+    uses_occurrences(text::AbstractString; action::Bool = false)
+        -> Vector{@NamedTuple{value::String, line::Int, comment::Union{String, Nothing}}}
 
-Pattern of a line that gives the key `uses` the value `value` in a form other than a
-block line `uses: <value>`: in a flow mapping (`{uses: <value>, with: ...}`), under a
-quoted key, or after an anchor; the value may be followed by further keys. No capture.
+Every `uses` value of `text`, read from the node tree of YAML.jl ([`yaml_tree`](@ref)),
+with the line it ends on and its release comment. The values are the string scalars under
+a key `uses`: of a workflow (`action = false`), in each job mapping under `jobs`, the
+job's own and those of the mapping elements of its `steps` sequence; of a composite action
+(`action = true`), those of the mapping elements of `runs.steps`. A node reached again
+through an alias counts once. Occurrences come in the order of their end in the text.
+The comment is [`trailing_comment`](@ref) of what follows the value on its last line;
+`nothing` for a value that spans lines (a block scalar), for a value that another one
+follows on its line (one comment serves the last value of a line), and for a line beyond
+[`yaml_lines`](@ref). Called only on a text that [`load_yaml`](@ref) has found valid and
+whose value is a mapping.
 """
-uses_key_line(value::AbstractString) = Regex(
-    "(?<![\\w-])[\"']?uses[\"']?\\s*:\\s*(?:&[\\w-]+\\s+)?([\"']?)" *
-    regex_escape(value) *
-    "\\1(?![\\w./@-])",
-)
-
-"""
-    uses_occurrences(lines, value) -> Vector{Tuple{Int, Union{String, Nothing}}}
-
-Line number and comment of every line that gives the `uses` value `value`: in line
-order, every line matching [`uses_line`](@ref) and every other non-comment line matching
-[`uses_key_line`](@ref) (its comment taken from the remainder of the line). When none of
-those match, falls back to every line matching [`value_line`](@ref), or `[(0, nothing)]`
-if none does.
-"""
-function uses_occurrences(lines::AbstractVector{<:AbstractString}, value::AbstractString)
-    uses_pattern = uses_line(value)
-    key_pattern = uses_key_line(value)
-    occurrences = Tuple{Int, Union{String, Nothing}}[]
-    for (i, line) in enumerate(lines)
-        m = match(uses_pattern, line)
-        if m !== nothing
-            comment = last(m.captures)
-            push!(occurrences, (i, comment === nothing ? nothing : String(comment)))
-        elseif !startswith(lstrip(line), '#')
-            m_key = match(key_pattern, line)
-            m_key === nothing && continue
-            after = m_key.offset + ncodeunits(m_key.match)
-            tail = after <= ncodeunits(line) ? SubString(line, after) : ""
-            comment = trailing_comment(tail)
-            push!(occurrences, (i, comment))
+function uses_occurrences(text::AbstractString; action::Bool = false)
+    Occurrence = @NamedTuple{value::String, line::Int, comment::Union{String, Nothing}}
+    root = yaml_tree(text)
+    # the value node under the scalar key `key` of a mapping node, else nothing
+    function entry(node, key)
+        node isa YAML.MappingNode || return nothing
+        for (k, v) in node.value
+            (k isa YAML.ScalarNode && k.value == key) && return v
+        end
+        return nothing
+    end
+    nodes = YAML.ScalarNode[]
+    function add_uses(mapping)
+        node = entry(mapping, "uses")
+        (node isa YAML.ScalarNode && node.tag == YAML_STR) || return nothing
+        # an alias yields the very node of its anchor
+        any(known -> known === node, nodes) || push!(nodes, node)
+        return nothing
+    end
+    function add_steps(mapping)
+        steps = entry(mapping, "steps")
+        steps isa YAML.SequenceNode || return nothing
+        for step in steps.value
+            step isa YAML.MappingNode && add_uses(step)
+        end
+        return nothing
+    end
+    if action
+        add_steps(entry(root, "runs"))
+    else
+        jobs = entry(root, "jobs")
+        for (_, job) in (jobs isa YAML.MappingNode ? jobs.value : Any[])
+            job isa YAML.MappingNode || continue
+            add_uses(job)
+            add_steps(job)
         end
     end
-    isempty(occurrences) || return occurrences
-    value_pattern = value_line(value)
-    for (i, line) in enumerate(lines)
-        m = match(value_pattern, line)
-        m === nothing && continue
-        comment = last(m.captures)
-        push!(occurrences, (i, comment === nothing ? nothing : String(comment)))
+    sort!(nodes; by = node -> (node.end_mark.line, node.end_mark.column))
+    lines = yaml_lines(text)
+    occurrences = Occurrence[]
+    for (k, node) in enumerate(nodes)
+        line = node.end_mark.line
+        followed = k < length(nodes) && nodes[k + 1].end_mark.line == line
+        comment = nothing
+        if node.start_mark.line == line && !followed && 1 <= line <= length(lines)
+            # a mark counts characters from 0: the first `column` end with the value
+            source = lines[line]
+            column = node.end_mark.column
+            rest = ""
+            if column < length(source)
+                rest = SubString(source, nextind(source, 0, column + 1))
+            end
+            comment = trailing_comment(rest)
+        end
+        push!(occurrences, (; value = String(node.value), line, comment))
     end
-    isempty(occurrences) || return occurrences
-    return Tuple{Int, Union{String, Nothing}}[(0, nothing)]
+    return occurrences
 end
 
 """
-    pin_details(path, text, values) -> Vector{String}
+    pin_details(path::AbstractString, text::AbstractString; action::Bool = false)
+        -> Vector{String}
 
-One detail line per occurrence of a `uses` value of `values` in `text` that
-[`pin_finding`](@ref) objects to, prefixed by `path` and the line number.
+One detail line `path:line: value finding` per occurrence of a `uses` value of `text`
+([`uses_occurrences`](@ref); `action` for a composite action) that [`pin_finding`](@ref)
+objects to. The value is shown with every run of whitespace, such as the line ends of a
+block scalar, replaced by one space and stripped.
 """
-function pin_details(path::AbstractString, text::AbstractString, values)
+function pin_details(path::AbstractString, text::AbstractString; action::Bool = false)
     details = String[]
-    lines = text_lines(text)
-    for value in values, (line, comment) in uses_occurrences(lines, value)
-        finding = pin_finding(value, comment)
-        finding === nothing || push!(details, "$path:$line: $value $finding")
+    for occurrence in uses_occurrences(text; action)
+        finding = pin_finding(occurrence.value, occurrence.comment)
+        finding === nothing && continue
+        shown = strip(replace(occurrence.value, r"\s+" => " "))
+        push!(details, "$path:$(occurrence.line): $shown $finding")
     end
     return details
 end
@@ -925,7 +1014,9 @@ read_only(permissions) =
 
 Whether a `concurrency` value is a mapping with a non-empty `group` (GitHub refuses a
 workflow without one) whose `cancel-in-progress` is `true` or an expression `\${{ ... }}`
-other than the literal `\${{ false }}`.
+other than one of the constants `false`, `0`, `null`, `''` and `!true`, stripped and
+taken out of enclosing parentheses that hold no further parenthesis. Whether any other
+expression can be true is not evaluated: it counts as cancelling.
 """
 function cancels(concurrency)
     concurrency isa AbstractDict || return false
@@ -933,8 +1024,15 @@ function cancels(concurrency)
     flag = get(concurrency, "cancel-in-progress", nothing)
     flag === true && return true
     flag isa AbstractString || return false
-    expression = match(r"^\s*\$\{\{\s*(.*?)\s*\}\}\s*$"s, flag)
-    return expression !== nothing && expression.captures[1] != "false"
+    m = match(r"^\s*\$\{\{(.*?)\}\}\s*\z"s, flag)
+    m === nothing && return false
+    expression = strip(m.captures[1])
+    while true
+        inner = match(r"^\(\s*([^()]*?)\s*\)\z"s, expression)
+        inner === nothing && break
+        expression = inner.captures[1]
+    end
+    return !occursin(r"^(?:false|0|null|''|!\s*true)\z", expression)
 end
 
 # --- results ---------------------------------------------------------------------------
@@ -1000,7 +1098,10 @@ end
     check_citation(repo, settings, options) -> CheckResult
 
 `CITATION.cff` at the root is a YAML mapping with `cff-version`, `message` and `title`
-as non-empty strings, and `authors` as a non-empty list of mappings.
+as non-empty strings, and `authors` as a non-empty list of mappings; every DOI, under the
+key `doi` or as the value of an `identifiers` entry of type `doi`, at the top level and in
+`preferred-citation`, is written as CFF writes one (`10.NNNN/suffix`, without the resolver
+URL).
 """
 function check_citation(repo::Repository, ::Settings, ::RepositoryOptions)
     text = read_tracked(repo, "CITATION.cff")
@@ -1023,6 +1124,25 @@ function check_citation(repo::Repository, ::Settings, ::RepositoryOptions)
             valid_authors || push!(
                 details,
                 "CITATION.cff: 'authors' is not a non-empty list of mappings",
+            )
+        end
+    end
+    records = Any[document]
+    preferred = get(document, "preferred-citation", nothing)
+    preferred isa AbstractDict && push!(records, preferred)
+    for record in records
+        dois = Any[get(record, "doi", nothing)]
+        identifiers = get(record, "identifiers", nothing)
+        for entry in (identifiers isa AbstractVector ? identifiers : Any[])
+            (entry isa AbstractDict && get(entry, "type", nothing) == "doi") &&
+                push!(dois, get(entry, "value", nothing))
+        end
+        for value in dois
+            (nonempty_string(value) && !occursin(CFF_DOI, value)) || continue
+            push!(
+                details,
+                "CITATION.cff: doi '$value' is not a DOI as CFF writes one " *
+                "(10.NNNN/suffix, without the resolver URL)",
             )
         end
     end
@@ -1267,7 +1387,9 @@ end
 
 At least one workflow is tracked; every action and reusable workflow it uses is local,
 a Docker image pinned by digest, or pinned by a 40-digit commit SHA with a release
-comment (`# v1.2.3`) on its `uses:` line.
+comment (`# v1.2.3`) after the value, on the line where it ends
+([`uses_occurrences`](@ref)). A workflow or composite action that holds a merge key
+(`<<`), which GitHub does not accept, is reported and not judged further.
 """
 function check_workflow_pins(repo::Repository, ::Settings, ::RepositoryOptions)
     workflows = read_workflows(repo)
@@ -1276,11 +1398,10 @@ function check_workflow_pins(repo::Repository, ::Settings, ::RepositoryOptions)
     details = String[]
     for workflow in workflows
         if workflow.document === nothing
-            push!(details, "$(workflow.path): not valid YAML")
+            push!(details, "$(workflow.path): $(workflow.problem)")
             continue
         end
-        values = uses_values(workflow.document)
-        append!(details, pin_details(workflow.path, workflow.text, values))
+        append!(details, pin_details(workflow.path, workflow.text))
     end
     # composite actions of the repository, which a workflow reaches through `./`
     for path in filter(path -> basename(path) in ACTION_NAMES, repo.tracked)
@@ -1290,7 +1411,11 @@ function check_workflow_pins(repo::Repository, ::Settings, ::RepositoryOptions)
             push!(details, "$path: not valid YAML")
             continue
         end
-        append!(details, pin_details(path, text, action_uses(document)))
+        if merge_key(text)
+            push!(details, "$path: holds a merge key (<<), which GitHub does not accept")
+            continue
+        end
+        append!(details, pin_details(path, text; action = true))
     end
     return outcome("workflow-pins", details)
 end
@@ -1308,7 +1433,7 @@ function check_workflow_permissions(repo::Repository, ::Settings, ::RepositoryOp
     for workflow in read_workflows(repo)
         document = workflow.document
         if document === nothing
-            push!(details, "$(workflow.path): not valid YAML")
+            push!(details, "$(workflow.path): $(workflow.problem)")
             continue
         end
         jobs = job_entries(document)
@@ -1343,7 +1468,7 @@ function check_workflow_concurrency(repo::Repository, ::Settings, ::RepositoryOp
     for workflow in read_workflows(repo)
         document = workflow.document
         if document === nothing
-            push!(details, "$(workflow.path): not valid YAML")
+            push!(details, "$(workflow.path): $(workflow.problem)")
             continue
         end
         cancels(get(document, "concurrency", nothing)) && continue
@@ -1380,15 +1505,91 @@ function version_finding!(details::Vector{String}, context, entry, allowed)
 end
 
 """
+    expression_number(value) -> Float64
+
+`value` converted to a number as the expression language of GitHub Actions does when the
+types of an equality differ: `nothing` is 0, `true` 1 and `false` 0, a real number itself;
+a string is stripped, `""` is 0, a JSON number its value and anything else `NaN`; every
+other value (a mapping, a sequence) is `NaN`.
+"""
+function expression_number(value)
+    value === nothing && return 0.0
+    value isa Bool && return value ? 1.0 : 0.0
+    value isa Real && return Float64(value)
+    value isa AbstractString || return NaN
+    text = strip(value)
+    isempty(text) && return 0.0
+    return occursin(JSON_NUMBER, text) ? parse(Float64, text) : NaN
+end
+
+"""
+    loose_equal(a, b) -> Bool
+
+The `==` of the expression language of GitHub Actions
+(https://docs.github.com/en/actions/reference/workflows-and-actions/expressions): two
+strings are equal ignoring case, two Booleans, two `nothing` and two other real numbers
+compare as they are, a mapping or a sequence on either side equals nothing, and values of
+different types compare by [`expression_number`](@ref).
+"""
+function loose_equal(a, b)
+    (a isa AbstractString && b isa AbstractString) && return lowercase(a) == lowercase(b)
+    (a isa Bool && b isa Bool) && return a == b
+    (a === nothing && b === nothing) && return true
+    (a isa Real && !(a isa Bool) && b isa Real && !(b isa Bool)) && return a == b
+    container(x) = x isa Union{AbstractDict, AbstractVector}
+    (container(a) || container(b)) && return false
+    return expression_number(a) == expression_number(b)
+end
+
+"""
+    entry_matches(value, entry) -> Bool
+
+Whether the matrix value `value` matches the value `entry` of an `exclude` or `include`
+entry, leaf by leaf, as GitHub compares them (actions/runner, `MatrixBuilder.cs`): a
+mapping `entry` matches when each of its values matches the value `value` holds under the
+same key ignoring case (`nothing` when `value` is no mapping or holds no such key), a
+sequence `entry` when each of its elements matches the element of `value` at its index
+(`nothing` when there is none), any other `entry` by [`loose_equal`](@ref).
+"""
+function entry_matches(value, entry)
+    if entry isa AbstractDict
+        return all(entry) do (k, v)
+            name = lowercase(string(k))
+            child = nothing
+            if value isa AbstractDict
+                for (key, held) in value
+                    if lowercase(string(key)) == name
+                        child = held
+                        break
+                    end
+                end
+            end
+            entry_matches(child, v)
+        end
+    elseif entry isa AbstractVector
+        return all(enumerate(entry)) do (i, v)
+            child = value isa AbstractVector && i <= length(value) ? value[i] : nothing
+            entry_matches(child, v)
+        end
+    end
+    return loose_equal(value, entry)
+end
+
+"""
     check_ci_matrix(repo, settings, options) -> CheckResult
 
 Some job matrix lists Julia versions under a key of `version_keys` (as a matrix
 dimension or in `include`) and its jobs run every required one after `exclude` is applied
 and `include` entries are merged into the combinations whose original values they keep,
 later entries overwriting values added by earlier ones, and otherwise added as
-combinations of their own, as GitHub expands a matrix; every version of a matrix list, of
-its `include` entries and of a literal `with: version:` of `julia-actions/setup-julia` is
-an allowed name, not a number.
+combinations of their own, as GitHub expands a matrix: a key of an entry names the matrix
+key it equals ignoring case, and values are compared leaf by leaf with the loose equality
+of GitHub's expressions ([`entry_matches`](@ref)). Every version of a matrix list, of its
+`include` entries and of a literal `with: version:` of `julia-actions/setup-julia` is an
+allowed name, not a number; an expression `\${{ ... }}` is not judged. A matrix that
+GitHub rejects (a key without values, an empty `exclude` or `include` entry, an `exclude`
+key that is no key of the matrix) or that has more than 256 combinations before
+`exclude` is reported and neither expanded nor counted.
 """
 function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptions)
     allowed = union(settings.required_versions, settings.optional_versions)
@@ -1397,7 +1598,7 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
     for workflow in read_workflows(repo)
         document = workflow.document
         if document === nothing
-            push!(details, "$(workflow.path): not valid YAML")
+            push!(details, "$(workflow.path): $(workflow.problem)")
             continue
         end
         for (id, job) in job_entries(document)
@@ -1420,11 +1621,13 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
             strategy isa AbstractDict || continue
             matrix = get(strategy, "matrix", nothing)
             matrix isa AbstractDict || continue
+            # an expression is evaluated by GitHub, as for `with: version:`
+            expression(entry) = entry isa AbstractString && occursin("\${{", entry)
             for key in settings.version_keys
                 versions = get(matrix, key, nothing)
                 versions isa AbstractVector || continue
                 for entry in versions
-                    version_finding!(details, context, entry, allowed)
+                    expression(entry) || version_finding!(details, context, entry, allowed)
                 end
             end
             additions = get(matrix, "include", nothing)
@@ -1432,7 +1635,7 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
             for item in include_entries
                 item isa AbstractDict || continue
                 for key in settings.version_keys
-                    haskey(item, key) &&
+                    (haskey(item, key) && !expression(item[key])) &&
                         version_finding!(details, context, item[key], allowed)
                 end
             end
@@ -1451,6 +1654,62 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
                     include_entries,
                 )
             lists_versions || continue
+            # the key of the matrix that a key of an exclude or include entry names, equal
+            # to it ignoring case; nothing when there is none
+            matrix_keys = sort!([
+                string(k) for k in keys(matrix) if !(string(k) in ("include", "exclude"))
+            ])
+            function matrix_key(k)
+                name = lowercase(string(k))
+                at = findfirst(key -> lowercase(key) == name, matrix_keys)
+                return at === nothing ? nothing : matrix_keys[at]
+            end
+            exclusions = get(matrix, "exclude", nothing)
+            exclude_entries = exclusions isa AbstractVector ? exclusions : Any[]
+            # a matrix that GitHub rejects or does not run in full is neither expanded nor
+            # counted
+            prefix = "$(workflow.path): job '$id': "
+            rejections = String[]
+            for (key, values) in dimensions
+                isempty(values) && push!(
+                    rejections,
+                    prefix * "matrix key '$key' has no values, which GitHub rejects",
+                )
+            end
+            for e in exclude_entries
+                if !(e isa AbstractDict) || isempty(e)
+                    push!(
+                        rejections,
+                        prefix * "an exclude entry is empty, which GitHub rejects",
+                    )
+                    continue
+                end
+                for k in sort!(collect(keys(e)); by = string)
+                    matrix_key(k) === nothing && push!(
+                        rejections,
+                        prefix *
+                        "exclude key '$k' is no key of the matrix, which GitHub rejects",
+                    )
+                end
+            end
+            for item in include_entries
+                (item isa AbstractDict && isempty(item)) && push!(
+                    rejections,
+                    prefix * "an include entry is empty, which GitHub rejects",
+                )
+            end
+            # from the lengths alone, before a combination is built
+            n = prod((big(length(last(d))) for d in dimensions); init = big(1))
+            n > 256 && push!(
+                rejections,
+                prefix *
+                "the matrix has $n combinations before exclude, more than the 256 jobs " *
+                "GitHub generates for a run; it is not expanded",
+            )
+            if !isempty(rejections)
+                append!(details, rejections)
+                continue
+            end
             dim_keys = first.(dimensions)
             combinations = Dict{String, Any}[]
             if !isempty(dimensions)
@@ -1461,28 +1720,32 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
                     )
                 end
             end
-            exclusions = get(matrix, "exclude", nothing)
-            exclude_entries = exclusions isa AbstractVector ? exclusions : Any[]
+            # GitHub compares an entry with a combination leaf by leaf, with the loose
+            # equality of its expressions
             filter!(combinations) do c
                 !any(exclude_entries) do e
-                    e isa AbstractDict &&
-                        !isempty(e) &&
-                        all(k -> haskey(c, k) && isequal(c[k], e[k]), keys(e))
+                    all(k -> entry_matches(get(c, matrix_key(k), nothing), e[k]), keys(e))
                 end
             end
             # GitHub adds an include entry to every combination whose original values it
             # leaves unchanged, overwriting values an earlier entry added, and makes it a
-            # combination of its own when it fits none
+            # combination of its own when it fits none; a key that names a matrix key is
+            # spelt as in the matrix and never overwrites an original value
             created = Dict{String, Any}[]
             for item in include_entries
                 item isa AbstractDict || continue
-                entry = Dict{String, Any}(string(k) => v for (k, v) in item)
+                entry = Dict{String, Any}(
+                    something(matrix_key(k), string(k)) => v for (k, v) in item
+                )
                 merged = false
                 for c in combinations
-                    fits =
-                        all(k -> !(k in dim_keys) || isequal(c[k], entry[k]), keys(entry))
+                    fits = all(keys(entry)) do k
+                        !(k in matrix_keys) || entry_matches(get(c, k, nothing), entry[k])
+                    end
                     fits || continue
-                    merge!(c, entry)
+                    for (k, v) in entry
+                        k in matrix_keys || (c[k] = v)
+                    end
                     merged = true
                 end
                 merged || push!(created, entry)
@@ -1573,9 +1836,9 @@ end
     check_badges(repo, settings, options) -> CheckResult
 
 The badge row of `README.md` equals, in its image and link URLs and their order, the row
-[`expected_badges`](@ref) generates, and it is the only row: no line continues its
-paragraph, no other line of the README consists of badges, and no badge stands above the
-title ([`badge_row`](@ref)). Fails when the repository slug is unknown.
+[`expected_badges`](@ref) generates, and it is the only row: it is a paragraph of its own
+that ends with the row, no other line of the README consists of badges, and no badge
+stands above the title ([`badge_row`](@ref)). Fails when the repository slug is unknown.
 """
 function check_badges(repo::Repository, settings::Settings, options::RepositoryOptions)
     isempty(repo.slug) &&
@@ -1912,8 +2175,10 @@ readme_badges(text::AbstractString) = first(badge_row(text))
 The badge row of a README as [`readme_badges`](@ref) reads it (with the title being the
 first level-1 heading, ATX `#` or a setext heading underlined with `=`, as CommonMark reads
 it), and what stands where only the row may: a line that continues the paragraph of the row
-(an image, a badge followed by text), a second line of badges elsewhere in the README, a
-badge above the title. Lines in code blocks and HTML comments are not read.
+(an image, a badge followed by text), a row that is no paragraph of the document of its
+own (inside an HTML block, or read as a setext heading), a second line of badges elsewhere
+in the README, a badge above the title. Lines in code blocks and HTML comments are not
+read.
 """
 function badge_row(text::AbstractString)
     lines = text_lines(text)
@@ -1947,8 +2212,21 @@ function badge_row(text::AbstractString)
     end
     row = row_start:(at - 1)
     stray = String[]
-    if !isempty(badges) && at <= length(lines) && !hidden[at] && !isempty(strip(lines[at]))
-        push!(stray, "README.md:$at: the paragraph of the badge row goes on past the row")
+    if !isempty(badges)
+        # CommonMark ends the paragraph before a block that interrupts it
+        paragraph = findfirst(p -> row_start in p, document.paragraphs)
+        if paragraph === nothing
+            push!(
+                stray,
+                "README.md:$row_start: the badge row is not a paragraph of its own",
+            )
+        elseif last(document.paragraphs[paragraph]) > last(row)
+            push!(
+                stray,
+                "README.md:$(last(row) + 1): the paragraph of the badge row goes on past " *
+                "the row",
+            )
+        end
     end
     for (i, line) in enumerate(lines)
         (hidden[i] || i in row) && continue
@@ -2002,11 +2280,13 @@ end
 
 The distinct DOIs and arXiv numbers of one CFF record, in the order of its `doi` key and
 then its `identifiers` list. Values are stripped of surrounding whitespace and blank ones
-skipped. An arXiv number has four digits, a point and four or five digits; it is read
-from a `doi` key or an `identifiers` entry of type `doi` written
-`10.48550/arXiv.NNNN.NNNNN`, the DOI arXiv registers, and from an entry of type `other`
-written `arXiv:NNNN.NNNNN`, both in any letter case, a version suffix `vK` dropped. Any
-other DOI is a DOI; DOIs compare case-insensitively.
+skipped; a DOI loses a leading resolver URL (`https://doi.org/`, `https://dx.doi.org/`,
+over `http` as well) or `doi:`, in any letter case. An arXiv number has four digits, a
+point and four or five digits, or, before April 2007, the archive and seven digits
+(`hep-th/9901001`); it is read from a `doi` key or an `identifiers` entry of type `doi`
+written `10.48550/arXiv.NNNN.NNNNN`, the DOI arXiv registers, and from an entry of type
+`other` written `arXiv:NNNN.NNNNN`, both in any letter case, a version suffix `vK`
+dropped. Any other DOI is a DOI; DOIs compare case-insensitively.
 """
 function citation_record(record::AbstractDict)
     dois = String[]
@@ -2017,6 +2297,8 @@ function citation_record(record::AbstractDict)
         nonempty_string(value) || return nothing
         value = String(strip(value))
         if kind == "doi"
+            value = replace(value, r"^(?:https?://(?:dx\.)?doi\.org/|doi:\s*)"i => "")
+            isempty(value) && return nothing
             m = match(ARXIV_DOI, value)
             m === nothing ? push_doi!(dois, value) : add_arxiv(m)
         elseif kind == "other"
@@ -2212,7 +2494,8 @@ function expected_badges(repo::Repository, settings::Settings, options::Reposito
         "Project.toml" in repo.tracked ? "Project.toml" : nothing
     if project !== nothing
         raw = url_encode(
-            "https://raw.githubusercontent.com/$slug/$(path_escape(branch))/$project",
+            "https://raw.githubusercontent.com/$slug/$(path_escape(branch))/" *
+            path_escape(project),
         )
         push!(
             badges,
@@ -2234,8 +2517,9 @@ function expected_badges(repo::Repository, settings::Settings, options::Reposito
                 Badge(
                     "arxiv",
                     "arXiv",
-                    "https://img.shields.io/badge/arXiv-$id-b31b1b?logo=arxiv",
-                    "https://arxiv.org/abs/$id",
+                    "https://img.shields.io/badge/arXiv-$(shields_escape(id))-b31b1b" *
+                    "?logo=arxiv",
+                    "https://arxiv.org/abs/$(path_escape(id))",
                 ),
             )
             continue
@@ -2258,7 +2542,8 @@ function expected_badges(repo::Repository, settings::Settings, options::Reposito
         image =
             "https://img.shields.io/badge/platform-$(shields_escape(options.platform))" *
             "-lightgrey"
-        isempty(options.platform_logo) || (image *= "?logo=$(options.platform_logo)")
+        isempty(options.platform_logo) ||
+            (image *= "?logo=$(url_encode(options.platform_logo))")
         push!(badges, Badge("platform", "Platform", image, "#requirements"))
     end
     return badges

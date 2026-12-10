@@ -1996,4 +1996,301 @@ end
         @test occursin("github.com/org/Cli/", from_cli)
         @test !occursin("branch=dev", from_cli)
     end
+
+    @testset "review of 2026-12-10" begin
+        head = "name: CI\non: push\npermissions:\n  contents: read\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n"
+        ci(text) = fixture(".github/workflows/CI.yml" => text)
+        pins(text) = detail("workflow-pins", ci(text))
+        use = "actions/checkout@$SHA"
+        other = "julia-actions/setup-julia@" * "ab"^20
+
+        # lines of a text: a lone carriage return ends one, as in YAML and CommonMark
+        @test text_lines("a\rb") == ["a", "b"]
+        @test text_lines("a\r\nb\r\n") == ["a", "b"]
+        @test text_lines("a\n\n") == ["a", ""]
+        @test text_lines("") == [""]
+        @test text_lines("\ufeffa\r") == ["a"]
+        # lines as YAML counts them for its marks; a digit is no line break
+        @test yaml_lines("a\u2028b\u0085c\rd\r\ne\n") == ["a", "b", "c", "d", "e", ""]
+        @test yaml_lines("\ufeffx2028y85z2029") == ["x2028y85z2029"]
+
+        # every use of an action, where it ends, with the comment that follows it there
+        found(text; kw...) =
+            [(o.value, o.line, o.comment) for o in uses_occurrences(text; kw...)]
+        @test found(head * "      - uses: $use # v4.2.0\n") == [(use, 9, "v4.2.0")]
+        @test found(head * "      - {uses: $use, with: {x: 1}} # v3\n") == [(use, 9, "v3")]
+        @test found(head * "      - {name: \"é→ü\", \"uses\": '$use'} # v1\n") ==
+              [(use, 9, "v1")]
+        @test found("\ufeff" * head * "      - uses: \"$use\"  #v2\n") == [(use, 9, "v2")]
+        # an alias is the use of its anchor
+        @test found(head * "      - uses: &x $use # v5\n      - uses: *x\n") ==
+              [(use, 9, "v5")]
+        # the value on the line after its key
+        @test found(head * "      - uses:\n          $use\n") == [(use, 10, nothing)]
+        @test found(head * "      - uses:\n          $use # v7\n") == [(use, 10, "v7")]
+        # text that reads like a use is none
+        named = head * "      - name: \"uses: $use # v4\"\n        uses:\n          $use\n"
+        @test found(named) == [(use, 11, nothing)]
+        script = head * "      - run: |\n          uses: $use # v4\n      - uses: $use\n"
+        @test found(script) == [(use, 11, nothing)]
+        # one comment serves the last value of its line
+        inline = "jobs:\n  a:\n    steps: [{uses: $use}, {uses: $other}] # v2\n"
+        @test found(inline) == [(use, 3, nothing), (other, 3, "v2")]
+        # a block scalar has no comment, whatever stands on the line after it
+        folded = head * "      - uses: >-\n          $use\n      - run: x # v9\n"
+        @test found(folded) == [(use, 11, nothing)]
+        # line ends of a carriage return alone
+        alone = replace(head * "      - uses: $use\n      - run: echo # v4\n", "\n" => "\r")
+        @test found(alone) == [(use, 9, nothing)]
+        # a reusable workflow, a composite action
+        reused = "org/repo/.github/workflows/w.yml@$SHA"
+        @test found("jobs:\n  b:\n    uses: $reused # v1\n") == [(reused, 3, "v1")]
+        action = "runs:\n  using: composite\n  steps:\n    - uses: $use # v1\n"
+        @test found(action; action = true) == [(use, 4, "v1")]
+        @test isempty(found(action))
+        @test isempty(found(head * "      - run: x\n"))
+
+        # the check: only the use without a comment is reported, on its own line
+        second = "  b:\n    runs-on: ubuntu-latest\n    steps:\n      - uses:\n          $use\n"
+        @test pins(head * "      - uses: $use # v4.2.0\n" * second) ==
+              ".github/workflows/CI.yml:14: $use has no release comment"
+        @test pins(named) == ".github/workflows/CI.yml:11: $use has no release comment"
+        @test pins("name: CI\non: push\npermissions:\n  contents: read\n" * inline) ==
+              ".github/workflows/CI.yml:7: $use has no release comment"
+        @test pins(alone) == ".github/workflows/CI.yml:9: $use has no release comment"
+        digest = "docker://alpine@sha256:" * "0"^64
+        @test pins(head * "      - uses: $digest\n") == ""
+        @test pins(head * "      - uses: |\n          $digest\n") ==
+              ".github/workflows/CI.yml:11: $digest is not pinned by a digest"
+        # a value YAML accepts and no pattern could hold: a finding, not a failure
+        @test occursin(
+            "is not pinned by a commit SHA",
+            pins(head * "      - uses: \"actions/checkout@\\uD800\"\n"),
+        )
+        # a final newline is part of a value
+        @test pin_finding("a/b@" * "0"^40 * "\n", "v1") == "is not pinned by a commit SHA"
+        @test pin_finding(digest * "\n", nothing) == "is not pinned by a digest"
+        @test pin_finding("a/b@" * "0"^40, "v1") === nothing
+        @test !occursin(SLUG, "u/r\n") && occursin(SLUG, "u/r")
+        @test !occursin(RELEASE_TAG, "v1.2.3\n") && occursin(RELEASE_TAG, "v1.2.3")
+
+        # anchors and aliases are accepted in a workflow, a merge key is not
+        aliased = head * "      - uses: $use # v1\n  b:\n    runs-on: x\n    steps: *s\n"
+        aliased =
+            replace(aliased, "    steps:\n      - uses" => "    steps: &s\n      - uses")
+        @test pins(aliased) == ""
+        merged = "name: CI\non: push\npermissions:\n  contents: read\njobs:\n  a: &job\n    runs-on: x\n    steps:\n      - uses: $use # v1\n  b:\n    <<: *job\n"
+        @test first(load_yaml(merged))
+        @test merge_key(merged) && !merge_key(aliased)
+        refused = ".github/workflows/CI.yml: holds a merge key (<<), which GitHub does not accept in a workflow"
+        for id in ("workflow-pins", "workflow-permissions", "workflow-concurrency")
+            @test detail(id, ci(merged)) == refused
+        end
+        @test occursin(refused, detail("ci-matrix", ci(merged)))
+        composite = fixture(
+            "action.yml" => "runs:\n  using: composite\n  steps:\n    - &s\n      uses: $use # v1\n    - <<: *s\n",
+        )
+        @test occursin(
+            "action.yml: holds a merge key (<<), which GitHub does not accept",
+            detail("workflow-pins", composite),
+        )
+
+        # the error of a repeated key is YAML.jl's own
+        @test load_yaml("a: 1\na: 2\n") == (false, nothing)
+        @test !(ArgumentError <: YAML_ERRORS)
+
+        # cancel-in-progress: constants that never cancel
+        cancelling(flag) = cancels(Dict("group" => "g", "cancel-in-progress" => flag))
+        for flag in ("false", "0", "null", "''", "!true", "! true", "(false)", "( 0 )")
+            @test !cancelling("\${{ $flag }}")
+        end
+        # what is not one of these constants is not evaluated and counts as cancelling
+        for flag in ("true", "github.event_name == 'pull_request'", "!false", "(a) || (b)")
+            @test cancelling("\${{ $flag }}")
+        end
+        @test cancelling(true) && !cancelling(false) && !cancelling("true")
+
+        # Markdown: a heading on a comment line is none; paragraphs of the document
+        commented = "# Pkg\n\n- note\n  <!-- draft\n\n## How to cite\n\n```bibtex\n@software{pkg,\n  title = {Pkg}\n}\n```\n"
+        document = markdown_document(text_lines(commented))
+        @test [h.text for h in document.headings] == ["Pkg"]
+        @test detail("cite-section", fixture("README.md" => commented)) ==
+              "README.md: no heading on citing"
+        @test markdown_document(text_lines("# T\n\na\nb\n\n- c\n\n> d\n\ne\n")).paragraphs ==
+              [3:4, 10:10]
+        # the badge row ends where CommonMark ends its paragraph
+        B = "[![CI](https://x/badge.svg)](https://x)"
+        strays(text) = last(badge_row(text))
+        @test isempty(strays("# Pkg\n$B\n## Installation\n"))
+        @test isempty(strays("# Pkg\n\n$B\n- item\n"))
+        @test isempty(strays("# Pkg\n\n$B\n> quote\n"))
+        @test isempty(strays("# Pkg\n\n$B\n```\ncode\n```\n"))
+        @test strays("# Pkg\n\n$B\ntext\n") ==
+              ["README.md:4: the paragraph of the badge row goes on past the row"]
+        @test strays("# Pkg\n\n$B\n$B\n    indented\n") ==
+              ["README.md:5: the paragraph of the badge row goes on past the row"]
+        # under a line of hyphens the row is a heading
+        @test strays("# Pkg\n\n$B\n---\n") ==
+              ["README.md:3: the badge row is not a paragraph of its own"]
+        # a target in angle brackets is not read with its brackets
+        @test isempty(readme_badges("# T\n\n[![CI](<https://x/badge.svg>)](https://x)\n"))
+        @test length(readme_badges("# T\n\n$B $B\n")) == 2
+
+        # a matrix as GitHub expands it: entries are matched leaf by leaf, strings
+        # without regard to case, values of unlike types as numbers
+        matrix(body) = detail(
+            "ci-matrix",
+            ci(
+                "name: CI\non: push\njobs:\n  test:\n    runs-on: x\n    strategy:\n      matrix:\n" *
+                body *
+                "    steps: []\n",
+            ),
+        )
+        short = "no matrix holds all of: min, 1"
+        both = "        version: ['min', '1']\n"
+        @test matrix(both) == ""
+        @test matrix(
+            both *
+            "        os: [macos-latest]\n        exclude: [{version: '1', os: macOS-latest}]\n",
+        ) == short
+        @test matrix(
+            both *
+            "        os: [macos-latest]\n        exclude: [{version: '1', os: ubuntu-latest}]\n",
+        ) == ""
+        @test matrix(
+            both * "        os: [macos-latest]\n        exclude: [{Version: '1'}]\n",
+        ) == short
+        nested = both * "        platform: [{os: ubuntu-latest, arch: x64}]\n"
+        @test matrix(
+            nested * "        exclude: [{version: '1', platform: {os: ubuntu-latest}}]\n",
+        ) == short
+        @test matrix(
+            nested * "        exclude: [{version: '1', platform: {os: windows-latest}}]\n",
+        ) == ""
+        @test matrix(
+            nested *
+            "        exclude: [{version: '1', platform: {os: ubuntu-latest, gpu: true}}]\n",
+        ) == ""
+        @test matrix(
+            both *
+            "        threads: [1]\n        exclude: [{version: '1', threads: '1'}]\n",
+        ) == short
+        @test matrix(
+            both * "        threads: [1]\n        exclude: [{version: '1', threads: 2}]\n",
+        ) == ""
+        @test matrix(
+            both *
+            "        flags: [[a, b]]\n        exclude: [{version: min, flags: [A]}]\n",
+        ) == short
+        # an include entry that names the only combination is merged into it, and its
+        # version takes the place of the one an earlier entry added
+        @test matrix(
+            "        os: [ubuntu-latest]\n        include: [{version: min}, {os: Ubuntu-Latest, version: '1'}]\n",
+        ) == short
+        @test matrix(
+            "        os: [ubuntu-latest]\n        include: [{version: min}, {os: windows-latest, version: '1'}]\n",
+        ) == ""
+        # an expression is GitHub's to evaluate
+        @test matrix("        version: ['min', '1', '\${{ inputs.extra }}']\n") == ""
+        @test matrix(
+            both * "        include: [{version: '\${{ inputs.extra }}', os: x}]\n",
+        ) == ""
+        # matrices GitHub rejects, and one too large to run
+        none = "\nno Julia version matrix in any workflow"
+        job = ".github/workflows/CI.yml: job 'test': "
+        @test matrix(
+            "        include: [{version: min}, {version: '1'}]\n        exclude: [{os: windows-latest}]\n",
+        ) == job * "exclude key 'os' is no key of the matrix, which GitHub rejects" * none
+        @test matrix(both * "        exclude: [{}]\n") ==
+              job * "an exclude entry is empty, which GitHub rejects" * none
+        @test matrix(both * "        include: [{}]\n") ==
+              job * "an include entry is empty, which GitHub rejects" * none
+        @test matrix(
+            "        version: []\n        include: [{version: min}, {version: '1'}]\n",
+        ) == job * "matrix key 'version' has no values, which GitHub rejects" * none
+        wide(n) = "        a: [" * join(1:n, ", ") * "]\n"
+        @test matrix(both * wide(128)) == ""
+        @test matrix(both * wide(129)) ==
+              job *
+              "the matrix has 258 combinations before exclude, more than the 256 jobs GitHub generates for a run; it is not expanded" *
+              none
+        huge = join(["        k$i: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\n" for i in 1:12])
+        @test occursin("the matrix has 2000000000000 combinations", matrix(both * huge))
+        # the equality of GitHub's expressions
+        @test loose_equal("macOS", "macos") && !loose_equal("a", "b")
+        @test loose_equal(1, "1") && loose_equal("1.0", 1) && loose_equal("1e2", 100)
+        @test loose_equal(true, 1) && loose_equal(false, "") && loose_equal(nothing, 0)
+        @test loose_equal(nothing, nothing) && loose_equal(1, 1.0)
+        @test !loose_equal("x", 0) && !loose_equal("", "0") && !loose_equal("0x10", 16)
+        @test !loose_equal([1], [1]) && !loose_equal(Dict("a" => 1), Dict("a" => 1))
+        @test !loose_equal("true", true) && !loose_equal(nothing, "null")
+        @test isnan(expression_number("abc")) && isnan(expression_number([1]))
+        @test expression_number(" 12 ") == 12 && expression_number("") == 0
+
+        # CITATION.cff: a DOI as a resolver URL, arXiv numbers of before 2007
+        @test citation_record(Dict("doi" => "https://doi.org/10.21105/joss.01234")).dois ==
+              ["10.21105/joss.01234"]
+        @test citation_record(Dict("doi" => "DOI: 10.1000/x")).dois == ["10.1000/x"]
+        @test citation_record(Dict("doi" => "http://dx.doi.org/10.1000/X")).dois ==
+              ["10.1000/X"]
+        @test citation_record(Dict("doi" => "doi:")).dois == String[]
+        old = citation_record(
+            Dict(
+                "doi" => "10.48550/arXiv.hep-th/9901001",
+                "identifiers" =>
+                    [Dict("type" => "other", "value" => "arXiv:hep-th/9901001v2")],
+            ),
+        )
+        @test old == (; dois = String[], arxiv = ["hep-th/9901001"])
+        @test citation_record(Dict("doi" => "10.48550/arXiv.math.GT/0309136")).arxiv ==
+              ["math.GT/0309136"]
+        cff = "cff-version: 1.2.0\nmessage: \"Please cite.\"\ntitle: \"Pkg.jl\"\nauthors:\n  - family-names: Doe\n    given-names: Jane\n"
+        url = fixture(
+            "CITATION.cff" =>
+                cff *
+                "doi: https://doi.org/10.21105/joss.01234\npreferred-citation:\n  doi: 10.21105/joss.01234\n",
+        )
+        @test detail("citation", url) ==
+              "CITATION.cff: doi 'https://doi.org/10.21105/joss.01234' is not a DOI as CFF writes one (10.NNNN/suffix, without the resolver URL)"
+        @test passes(
+            "citation",
+            fixture("CITATION.cff" => cff * "doi: 10.21105/joss.01234\n"),
+        )
+        papers(repo) = [
+            (b.kind, b.image, b.link) for
+            b in expected_badges(repo, SETTINGS, NO_OPTIONS) if
+            b.kind in ("doi", "joss", "arxiv")
+        ]
+        @test [first(p) for p in papers(url)] == ["joss"]
+        ancient = fixture(
+            "CITATION.cff" =>
+                cff *
+                "doi: 10.48550/arXiv.hep-th/9901001\npreferred-citation:\n  doi: 10.1007/x\n  identifiers:\n    - type: other\n      value: \"arXiv:hep-th/9901001\"\n",
+        )
+        @test papers(ancient) == [(
+            "arxiv",
+            "https://img.shields.io/badge/arXiv-hep--th%2F9901001-b31b1b?logo=arxiv",
+            "https://arxiv.org/abs/hep-th/9901001",
+        )]
+
+        # a project file and a logo with characters that would end a URL
+        odd =
+            fixture("env#1/Project.toml" => "name = \"Pkg\"\n[compat]\njulia = \"1.10\"\n")
+        options = RepositoryOptions(
+            "env#1/Project.toml",
+            "Linux x86_64",
+            "a b",
+            "",
+            "",
+            Dict{String, String}(),
+        )
+        row = expected_badges(odd, SETTINGS, options)
+        julia_badge = only(b for b in row if b.kind == "julia")
+        @test occursin("%2Fmain%2Fenv%25231%2FProject.toml&query=", julia_badge.image)
+        platform = only(b for b in row if b.kind == "platform")
+        @test endswith(platform.image, "-lightgrey?logo=a%20b")
+        @test [
+            b.image for b in readme_badges("# Pkg\n\n" * join(markdown.(row), " ") * "\n")
+        ] == [b.image for b in row]
+    end
 end

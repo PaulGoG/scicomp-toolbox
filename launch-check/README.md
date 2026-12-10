@@ -65,20 +65,20 @@ Files count only when git tracks them. Workflows are the files
 | Check | What must hold |
 | :--- | :--- |
 | `license` | `LICENSE`, `LICENSE.md` or `LICENSE.txt` at the root has a holder line, `Copyright` followed by `(c)`, `©`, a year or a name; no holder line holds an e-mail address or the placeholders of a licence template (`[yyyy]`, `<year>`). The notice of the licence text itself (Free Software Foundation) and the template in the appendix of the Apache and GPL licences are part of their verbatim text |
-| `citation` | `CITATION.cff` at the root is a YAML mapping with `cff-version`, `message` and `title` as non-empty strings, and `authors` as a non-empty list of mappings |
+| `citation` | `CITATION.cff` at the root is a YAML mapping with `cff-version`, `message` and `title` as non-empty strings, and `authors` as a non-empty list of mappings; every DOI, under `doi` or as the value of an `identifiers` entry of type `doi`, at the top level and in `preferred-citation`, is written as CFF writes one, `10.NNNN/suffix` without the resolver URL |
 | `cite-section` | a README heading on citing, outside code blocks, with a fenced BibTeX entry before the next heading of the same or a higher level |
 | `manifest` | no `Manifest.toml`, `JuliaManifest.toml` or versioned manifest is tracked |
 | `compat` | every `Project.toml` and `JuliaProject.toml` has a `[compat]` entry for `julia` and for every name of `[deps]`, `[weakdeps]` and `[extras]` (exempt: a name with a `[sources]` path, and, in an environment without `uuid`, a package of this repository taken by UUID; a package that depends on another package of the same repository needs a compat entry for it); every entry is one the parser of Pkg accepts and has an upper bound, so `>= 1.2` and `≥ 1.2` fail as unbounded, `*` and an empty string as invalid |
 | `dependabot` | `.github/dependabot.yml` has an update entry for every ecosystem of `[dependabot].ecosystems`, each with a schedule interval, none with `open-pull-requests-limit: 0` |
 | `dependabot-cooldown` | every update entry has a `cooldown`; reported as a note, never a failure |
-| `workflow-pins` | a workflow exists; in the workflows and in the composite actions of the repository (`action.yml`), every `uses` value is local, a Docker image pinned by `@sha256:` digest, or pinned by a 40-digit commit SHA with a release comment (`# v4.2.2`) on its line |
+| `workflow-pins` | a workflow exists; in the workflows and in the composite actions of the repository (`action.yml`), every `uses` value is local, a Docker image pinned by `@sha256:` digest, or pinned by a 40-digit commit SHA with a release comment (`# v4.2.2`). The comment is read after the value, on the line where the value ends by the source position YAML.jl records, so that flow mappings, quoted keys, anchors and aliases are read as GitHub reads them; one comment serves the last value of its line, and a value that spans lines (a block scalar) has none. A workflow or composite action that holds a merge key (`<<`), which GitHub does not accept, is reported and not judged further |
 | `workflow-permissions` | every workflow declares read-only `permissions` at the top level (`{}`, `read-all`, or scopes that are each `read` or `none`); write scopes are granted per job, and no job grants `write-all` |
-| `workflow-concurrency` | every workflow has a `concurrency` group with `cancel-in-progress` true or an expression, at the top level or in every job |
-| `ci-matrix` | a job matrix lists Julia versions under a key of `version_keys` or in `include`; every version of a matrix, of its `include` entries and of a literal `with: version:` of `julia-actions/setup-julia` is a name of `required_versions` or `optional_versions`, and one matrix holds all of `required_versions` (a matrix counts with the versions its jobs run, after `exclude` and with `include` entries) |
+| `workflow-concurrency` | every workflow has a `concurrency` group with `cancel-in-progress` true or an expression, at the top level or in every job; an expression counts unless it is, stripped and taken out of enclosing parentheses, one of the constants `false`, `0`, `null`, `''` or `!true`. Whether another expression can be true is not evaluated |
+| `ci-matrix` | a job matrix lists Julia versions under a key of `version_keys` or in `include`; every version of a matrix, of its `include` entries and of a literal `with: version:` of `julia-actions/setup-julia` is a name of `required_versions` or `optional_versions`, an expression `${{ ... }}` aside, and one matrix holds all of `required_versions` (a matrix counts with the versions its jobs run, after `exclude` and with `include` entries). Entries are matched as GitHub matches them: a key names the matrix key it equals ignoring case, and values are compared leaf by leaf with the loose equality of GitHub's expressions, strings ignoring case and values of different types as numbers. A matrix that GitHub rejects, with a key without values, an empty `exclude` or `include` entry or an `exclude` key that is no key of the matrix, and a matrix of more than 256 combinations before `exclude`, more than GitHub generates for a run, are reported and not counted |
 | `format` | `.JuliaFormatter.toml` at the root and a workflow file whose name starts with `format`, in any case |
 | `changelog` | `CHANGELOG.md` at the root |
 | `readme-tree` | the first code block of `README.md` is a file tree of at most `tree_max_lines` lines, opening by line `tree_within_lines` |
-| `badges` | the badge row under the README title equals the generated one, in its image and link URLs and their order |
+| `badges` | the badge row under the README title equals the generated one, in its image and link URLs and their order, and is a paragraph of its own that ends with the row. Only the inline form `[![alt](image)](link)` directly under the title is read; link titles, targets in angle brackets, reference-style badges, a wrapper element such as `<p align="center">` and a row inside a list or a quote are not |
 | `docs` | `docs/make.jl` is tracked and a workflow step uses `julia-docdeploy` or runs `docs/make.jl` (comments do not count) |
 | `coverage` | workflows use `julia-actions/julia-processcoverage` and `codecov/codecov-action` |
 | `self-contained` | `workspace-audit --self-contained` of this toolbox finds no path leading out of the repository |
@@ -88,13 +88,18 @@ A version written as a number in the matrix, such as `1.10` unquoted, is loaded 
 the number 1.1 and reported as such; a quoted release number is reported as pinned.
 
 The README is read as Markdown with the CommonMark parser of CommonMark.jl: headings (ATX
-and setext), fenced and indented code blocks and HTML comments as the CommonMark
-specification defines them; lines of code blocks and comments count neither as headings
-nor as badges, and the title is the first level-1 heading. The limit of twenty lines on
-the file tree is `tree_max_lines` of `config.toml`. Workflow, Dependabot and citation
-files are read as YAML of one document; a second document or a key repeated in a mapping
-makes the file invalid, where YAML.jl alone would keep the first document and the last
-value; a merge key (`<<`) that overrides a merged key counts as a repeated key.
+and setext), paragraphs, fenced and indented code blocks and HTML comments as the
+CommonMark specification defines them; lines of code blocks and comments count neither as
+headings nor as badges, a heading that begins on a comment line does not count, and the
+title is the first level-1 heading. The limit of twenty lines on the file
+tree is `tree_max_lines` of `config.toml`. Workflow, Dependabot and citation files are
+read as YAML of one document; a second document or a key repeated in a mapping makes the
+file invalid, where YAML.jl alone would keep the first document and the last value; a
+merge key (`<<`) that overrides a merged key counts as a repeated key. GitHub accepts
+anchors and aliases in a workflow but no merge key, so `workflow-pins`,
+`workflow-permissions`, `workflow-concurrency` and `ci-matrix` report a workflow that holds
+one and judge it no further. The `uses` values and their comments are read from the
+source positions of the YAML nodes, not line by line from the text.
 
 The verdict describes the checkout, not a commit. Tracked files are read as they are in
 the work tree, so an uncommitted edit counts. A tracked file deleted from the work tree
@@ -120,7 +125,7 @@ The row follows the order below; a badge appears only when its condition holds.
 | Code style | `style = "blue"` or `style = "sciml"` in `.JuliaFormatter.toml` |
 | JuliaFormatter | a workflow `Format*.yml` |
 | Julia | a project file: `project_file` of `.launch-check.toml` or `--project-file`, else the root `Project.toml`; the badge reads its `compat.julia` from the default branch |
-| Paper | one per work of `CITATION.cff`, the top-level record and `preferred-citation`; a record that shares a DOI or an arXiv number with the top level is the same work. The badge is that of the work's first arXiv number (an `identifiers` entry of type `other` written `arXiv:NNNN.NNNNN`, or a DOI `10.48550/arXiv.NNNN.NNNNN`; four or five digits after the point, letter case free, a version suffix `vK` dropped), else of its first DOI of the Journal of Open Source Software (`10.21105/joss.…`, the journal's status badge), else of its first DOI (`doi`, then the `identifiers` of type `doi`; compared without regard to case). Values are stripped of surrounding whitespace, and blank ones are passed over |
+| Paper | one per work of `CITATION.cff`, the top-level record and `preferred-citation`; a record that shares a DOI or an arXiv number with the top level is the same work. The badge is that of the work's first arXiv number (an `identifiers` entry of type `other` written `arXiv:NNNN.NNNNN`, or a DOI `10.48550/arXiv.NNNN.NNNNN`; four or five digits after the point, or the archive and seven digits of a number of before April 2007, `hep-th/9901001`; letter case free, a version suffix `vK` dropped; a DOI is read without a resolver URL or `doi:` before it), else of its first DOI of the Journal of Open Source Software (`10.21105/joss.…`, the journal's status badge), else of its first DOI (`doi`, then the `identifiers` of type `doi`; compared without regard to case). Values are stripped of surrounding whitespace, and blank ones are passed over |
 | Platform | `platform` given, with `platform_logo` as the Simple Icons slug when set |
 
 Only the Blue and SciML styles have a badge; the default style and the others get none.
