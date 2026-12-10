@@ -14,10 +14,11 @@ else
     # package would not be seen. A manifest is therefore resolved again at every
     # activation, at the versions it holds. Where that fails, as it does when a bound
     # excludes one of them, every package is left free to move, as in a new clone, and a
-    # line on stderr says so. Where that fails as well and this environment's own project
-    # file has not changed, as without a registry or a network, or in a tree that cannot
-    # be written, a second line says so and the manifest stays as it is, which is what was
-    # loaded before.
+    # line on stderr says so. Where that fails as well, and the project file of this
+    # environment has not changed since its manifest was written, a second line says so
+    # and the script goes on with the manifest that is there: without a registry or a
+    # network, or in a tree that cannot be written, that is the manifest of before. Where
+    # the project file has changed, the script ends in the error, as the root script does.
     let current = Pkg.is_manifest_current(@__DIR__)
         if current !== nothing
             try

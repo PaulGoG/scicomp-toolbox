@@ -139,19 +139,24 @@ have ... in its dependencies" or run on a version its bound excludes. From Julia
 their scripts therefore resolve a manifest at every activation, in the same two steps.
 Where nothing has changed that costs the time of a resolution, a quarter of a second
 for a small environment and a few seconds for one of some hundred packages, and the
-manifest is not written. Where the manifest can be neither resolved nor updated and
-the project file of the environment itself has not changed, as without a registry or a
-network, with a held version withdrawn from the registry, or in a tree that cannot be
-written, a second line on stderr says so and the script goes on with the manifest as it
-is, which is what such an environment loaded before. On Julia 1.10 the scripts develop
-the package at every run, which resolves the environment each time, without a line on
-stderr.
+manifest is not written. Where the manifest can be neither resolved nor updated, and
+the project file of the environment itself has not changed since the manifest was
+written, a second line on stderr says so and the script goes on with the manifest that
+is there: without a registry or a network, or in a tree that cannot be written, that is
+the manifest such an environment loaded before. Where its own project file has changed,
+the script ends in the error, as the root script does. On Julia 1.10 the scripts
+develop the package at every run, which resolves the environment each time, without a
+line on stderr.
 
 What this does not cover:
 
 - A resolution at every activation follows the registry as well as the package. A held
   version that has been withdrawn (yanked) no longer resolves, and with a network the
   environment is then updated as a whole, with the line on stderr.
+- The update is tried whatever made the resolution fail, also where it cannot help, as
+  in a tree that cannot be written; with a network it refreshes the registry each time.
+  And an update that fails after it has written the manifest, as when a package then
+  fails to build, leaves the updated manifest behind the second line.
 - On Julia 1.10 the package is developed into the manifest of `docs/` and `bench/` at
   every run: there such an environment is not activated in a tree that cannot be
   written, nor under a bound of the package that no version meets.
