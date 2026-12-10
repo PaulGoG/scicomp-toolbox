@@ -19,7 +19,7 @@ Throws `ArgumentError`, before anything is changed, when no pair is given, when 
 listed twice or is not a row of the layout, when a height is not positive and finite,
 and when a row that is not listed has no height of its own.
 
-Throws as well, before anything is changed, in three cases in which fixing rows can
+Throws as well, before anything is changed, in four cases in which fixing rows can
 leave an axis without a frame, where the layout of Makie does not always come to rest
 (MakieOrg/Makie.jl#5939):
 
@@ -33,7 +33,10 @@ leave an axis without a frame, where the layout of Makie does not always come to
   axis goes without the aspect, or its row is left out of the call with a height of its
   own;
 - a row or a column of the figure, at any depth, has an `Aspect` size: it follows
-  another one and takes its room from its neighbours.
+  another one and takes its room from its neighbours;
+- a block stands in the layout that was made on the scene of the figure and placed in a
+  cell by hand (`ax = Axis(fig.scene); fig[1, 2] = ax`): the figure does not hold it
+  among its blocks, and its aspect would not be seen ([`placed_by_hand`](@ref)).
 
 Rows left low by the canvas, without an aspect, are what the function is for.
 
@@ -153,7 +156,9 @@ const HELD_TOLERANCE = 0.01
 
 """
 The axes of `fig`, of whatever kind, in the order of its blocks (`fig.content`). An axis
-made on the scene of the figure and placed in its layout by hand is not among them.
+made on the scene of the figure and placed in its layout by hand is not among them:
+[`size_to_panels!`](@ref) refuses a figure with such a block and [`fit_margins!`](@ref)
+leaves it as it is ([`placed_by_hand`](@ref)).
 """
 figure_axes(fig::Figure) = [block for block in fig.content if block isa Makie.AbstractAxis]
 
@@ -322,6 +327,18 @@ follows_another(fig::Figure) =
     limits_follow_frame(fig)
 
 """
+    placed_by_hand(fig::Figure) -> Bool
+
+Whether a block stands in the layout of `fig`, at any depth ([`layout_blocks`](@ref)),
+that the figure does not hold among its blocks (`fig.content`): one made on the scene of
+the figure and put into a cell by hand, as in `ax = Axis(fig.scene); fig[1, 2] = ax`. The
+functions of this file read the axes of a figure from its blocks
+([`figure_axes`](@ref)): such an axis would be counted neither for the room nor for the
+floors, and a change that spares every axis counted could press it to nothing.
+"""
+placed_by_hand(fig::Figure) = any(block -> !(block in fig.content), layout_blocks(fig))
+
+"""
     check_rows(fig::Figure, rows) -> Nothing
 
 Throw `ArgumentError` when fixing the heights of `rows`, counted as in `fig[row,
@@ -330,10 +347,19 @@ column]`, could change the width of a frame: an `Axis` with a locked aspect
 whatever else it spans; or a row or a column of the figure has an `Aspect` size, at any
 depth ([`aspect_sized`](@ref)). In both the size of one thing follows the height of a
 row, and an axis can be left without a frame by a call that found every frame in order.
+Throws as well when a block stands in the layout that the figure does not hold among its
+blocks ([`placed_by_hand`](@ref)): an axis among such blocks is not looked at here.
 Nothing is changed.
 """
 function check_rows(fig::Figure, rows)
     layout = fig.layout
+    placed_by_hand(fig) && throw(
+        ArgumentError(
+            "a block stands in the layout that the figure does not hold among its " *
+            "blocks, made on the scene of the figure and placed by hand: make it in " *
+            "its cell, as in Axis(fig[row, column])",
+        ),
+    )
     aspect_sized(layout) && throw(
         ArgumentError(
             "a row or a column of the figure has an Aspect size, which follows another " *
@@ -378,6 +404,20 @@ not come to rest after that change: the call ends in a stack overflow.
 function layout_height(fig::Figure)
     Makie.update_state_before_display!(fig)
     return round(Int, Makie.GridLayoutBase.tight_bbox(fig.layout).widths[2])
+end
+
+"""
+    layout_width(fig::Figure) -> Int
+
+Width [canvas units] the layout of `fig` measures for itself, columns, gaps and padding,
+rounded as a canvas is sized. Where a column has no width of its own the layout measures
+the width of the canvas. Where every column has one, as beside an axis given a width or
+in columns of `Fixed` size, or where a column is held at its least width of one unit, it
+can measure more: the columns then reach beyond the canvas. The limits are settled first.
+"""
+function layout_width(fig::Figure)
+    Makie.update_state_before_display!(fig)
+    return round(Int, Makie.GridLayoutBase.tight_bbox(fig.layout).widths[1])
 end
 
 # layoutobservables and entrygroups are not public API of Makie; its version is bounded in
@@ -951,9 +991,11 @@ The strings that `aside` holds do not count towards the excess. `floors` holds t
 and the height below which no axis may be taken, in the order of
 [`panel_sizes`](@ref). A pass that takes an axis below them ([`pressed`](@ref)), or
 after which the rows are higher than a canvas that could not follow them
-([`set_padding!`](@ref)), is taken back and, where its gain was above 1, made once more
-without gain, the smallest step that can serve its string. If that presses an axis as well, the work ends and the
-strings the pass was made for, those with the largest excess on the side, are returned.
+([`set_padding!`](@ref)), or after which the columns are wider than the canvas and wider
+than they were before it ([`layout_width`](@ref)), is taken back and, where its gain was
+above 1, made once more without gain, the smallest step that can serve its string. If
+that is taken back as well, the work ends and the strings the pass was made for, those
+with the largest excess on the side, are returned.
 No pass takes more than the axis with the least to give could give alone
 ([`spare_room`](@ref)), so that none is collapsed on the way; a pass that could take
 nothing counts as one that presses an axis, and in a figure with a row or column of
@@ -972,6 +1014,7 @@ function widen_side!(fig::Figure, margin, side, least_height, floors, aside)
         excess[side] > LAYOUT_TOLERANCE || break
         padding, canvas = layout_padding(fig), size(fig.scene)
         panels = panel_sizes(fig)
+        wide = layout_width(fig)
         by = zeros(4)
         # no pass takes more than the narrowest axis could give alone: a widening that
         # collapses an axis is taken back below, but the layout of Makie may not come to
@@ -980,10 +1023,13 @@ function widen_side!(fig::Figure, margin, side, least_height, floors, aside)
         made = by[side] > LAYOUT_TOLERANCE
         made && set_padding!(fig, padding .+ by, least_height)
         # room for the text is not bought with the panels, nor with rows left higher than
-        # a canvas that could not follow them
+        # a canvas that could not follow them, nor with columns that reach further beyond
+        # the canvas than they did: columns of set width are centred as a whole, and a
+        # wider padding on one side moves their frames out across the other
         if !made ||
            pressed(panel_sizes(fig), panels, floors) ||
-           layout_height(fig) > size(fig.scene)[2]
+           layout_height(fig) > size(fig.scene)[2] ||
+           layout_width(fig) > max(size(fig.scene)[1], wide)
             made && restore_padding!(fig, padding, canvas)
             if gain > 1 && !eased
                 gain, eased = 1.0, true
@@ -1073,9 +1119,10 @@ padding of the theme, 5 units at the base size. The standard layout leaves it fo
 labels of plain numbers: the 13 units of padding at the top hold the upper half of a
 label of digits at the upper end of a y-axis, the 28 on the right half of a last tick
 label of the x-axis up to 46 units wide, four digits. A label with an exponent at the
-upper end, a wider last tick label or a turned one is given room. A canvas whose rows have fixed heights, after
-[`size_to_panels!`](@ref), grows in height by what is added above and below once the
-room it has is used; its width is kept, and it never becomes lower than it was. One that
+upper end, a wider last tick label or a turned one is given room. A canvas whose rows
+have fixed heights, after [`size_to_panels!`](@ref), grows in height by what is added
+above and below once the room it has is used; its width is kept, and it never becomes
+lower than it was. One that
 is lower than its rows need takes their height first, following what the layout
 measures for up to four steps. Where the canvas has not come to rest at the height of
 its rows by then, as where a row follows the canvas, the figure is left as it is,
@@ -1087,8 +1134,12 @@ changes with the padding: a string attached to its panel moves by what is added 
 side, one centred on the panel by half of it, and the next pass is scaled by what the
 last one achieved. A pass that does not bring the strings of its side and of the one
 opposite in, taken together and by a quarter of what it added at least, is taken back,
-padding and size of the canvas exactly as they were: a string beside a column of fixed
-width cannot be given room by padding, and [`layout_findings`](@ref) reports it. A
+padding and size of the canvas exactly as they were. So is a pass after which the columns
+are wider than the canvas, and wider than they were: columns whose widths are all set, as
+beside an axis given a width or in columns of fixed size, stand in the middle of what the
+padding leaves, and a padding widened on one side would move their frames out across the
+other by half of what is added. A string beside such columns is given the room the canvas
+still has and no more, and [`layout_findings`](@ref) reports what is left of it. A
 string longer than the canvas is wide or high, less the two margins, is not looked at,
 and is reported as well. A side that could be helped keeps its widening whatever becomes
 of the sides across.
@@ -1104,10 +1155,11 @@ aside and no longer counts on that side and the one opposite: the two get back t
 padding they had and are widened anew for the other strings, so that a tick label beside
 such a title is still given its room. Once the others are served, the strings set aside
 are tried once more from where the figure then stands. A string all but served, with at
-most a unit of excess left when a pass presses an axis, keeps what it was given. Of two strings that cannot both
-be served, such as the two titles, one is, and which one follows from the order of the
-passes. The figure needs shorter text or another layout there, and `layout_findings`
-reports what leaves the canvas.
+most a unit of excess left when a pass presses an axis, keeps what it was given. Of two
+strings that cannot both be served, such as the two titles, one is at most, and which
+one follows from the order of the passes; where the room does not serve either alone,
+both are left. The figure needs shorter text or another layout there, and
+`layout_findings` reports what leaves the canvas.
 
 The work ends when going over the figure changes nothing, which a second call then
 finds as well. The numbers of rounds and repeats are bounded; a figure still changing
@@ -1142,8 +1194,10 @@ axes that reach beyond the canvas; a frame that does, and a string inside it, ar
 reported by none of its kinds.
 
 The axes counted, for the room, for what a pass may take and for the floors, are those
-the figure holds among its blocks. One made on the scene of the figure and placed in a
-cell by hand is not among them, and a widening can leave it without room.
+the figure holds among its blocks. A figure with a block made on its scene and placed in
+a cell by hand (`ax = Axis(fig.scene); fig[1, 2] = ax`) is therefore left as it is as
+well, padding and canvas ([`placed_by_hand`](@ref)): such an axis would be counted for
+none of the three, and a widening could press it to nothing.
 
 Throws `ArgumentError` when `margin` is negative, not finite or a `Bool`, when
 `least_panel` is not a number from 0 to 1 or is a `Bool`, when the padding is to be
@@ -1179,12 +1233,13 @@ function fit_margins!(
     # is no room to give, and the layout of Makie does not come to rest when the padding
     # of such a figure moves (the call would end in a stack overflow)
     room = check_room(fig)
-    # A figure in which one size follows another is left as it is. There a change that
+    # A figure in which one size follows another is left as it is, and so is one with a
+    # block the figure does not hold, whose axes are not counted here. There a change that
     # spares every axis counted here can leave another one without room (a wider
     # padding, the state without padding in which the floors are measured, a canvas
     # raised to the height of its rows), or the height the canvas is given is not the
     # one it then measures
-    if follows_another(fig)
+    if follows_another(fig) || placed_by_hand(fig)
         Makie.update_state_before_display!(fig)
         return fig
     end

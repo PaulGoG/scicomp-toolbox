@@ -1255,6 +1255,36 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     plain = only(FS.drawn_texts(lone_text(string, rotation, 60))).box
                     @test collect(computed .- plain) ≈ [offset..., offset...] atol = 1.0e-3
                 end
+                # an outline is drawn astride the contour of a glyph: the ink is larger by
+                # half its width on every side, whatever the size and the turn; at a
+                # pointed end the join of the stroke reaches a little further
+                for (string, rotation, fontsize) in (
+                        ("xg[", 0.0, 100),
+                        (L"10^{-3}", 0.0, 100),
+                        ("Slope: 3.98", pi / 2, 40),
+                    ),
+                    width in (4, 8)
+
+                    fig = Figure(; size = (600, 450))
+                    ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+                    hidedecorations!(ax)
+                    hidespines!(ax)
+                    stroke = (; strokewidth = width, strokecolor = :black)
+                    centred = (; rotation, fontsize, align = (:center, :center))
+                    text!(ax, 0.5, 0.5; text = string, centred..., stroke...)
+                    Makie.update_state_before_display!(fig)
+                    computed = only(FS.drawn_texts(fig)).box
+                    @test maximum(abs.(computed .- drawn_ink(fig))) <= 1.5
+                    fig = Figure(; size = (600, 450))
+                    ax = Axis(fig[1, 1]; limits = (0, 1, 0, 1))
+                    hidedecorations!(ax)
+                    hidespines!(ax)
+                    text!(ax, 0.5, 0.5; text = string, centred...)
+                    Makie.update_state_before_display!(fig)
+                    plain = only(FS.drawn_texts(fig)).box
+                    @test collect(computed .- plain) ≈ [-1, -1, 1, 1] .* (width / 2) atol =
+                        1.0e-3
+                end
                 # the line box Makie reports for "2" at 100 units is 100 high; its ink is
                 # the height of a figure of Computer Modern, about two thirds of the size
                 box = only(FS.drawn_texts(lone_text("2", 0.0, 100))).box
@@ -2771,6 +2801,136 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 fit_margins!(fig)
                 @test size(fig.scene) == (900, 675)
                 @test !(:canvas in kinds(layout_findings(fig)))
+            end
+            @testset "margins: columns of set width stay on the canvas" begin
+                # Where every column has a width of its own the columns stand in the
+                # middle of what the padding leaves: padding added on the left moves a
+                # frame right by half of it, by all of it under halign = :left. A string
+                # beyond the left edge by e is therefore served by 2e of padding, or e,
+                # and only while the columns, 520 wide with their decorations and the
+                # padding, stay within the canvas.
+                labels = ["a considerably longer tick label $k" for k in 0:2:10]
+                turned = (; xticklabelrotation = π / 4, xticks = (0:2:10, labels))
+                builders = (
+                    fig -> Axis(fig[1, 1]; turned..., width = 520),
+                    fig -> begin
+                        axis = Axis(fig[1, 1]; turned...)
+                        colsize!(fig.layout, 1, Fixed(520))
+                        axis
+                    end,
+                    fig -> begin
+                        axis = Axis(fig[1, 1]; turned...)
+                        colsize!(fig.layout, 1, Fixed(520))
+                        fig.layout.halign = :left
+                        axis
+                    end,
+                )
+                # the first label reaches further beyond the edge than the canvas has
+                # room: served, it would leave the frame cut at the right edge
+                for (k, build) in enumerate(builders)
+                    fig = Figure(; size = (700, 400))
+                    ax = build(fig)
+                    lines!(ax, 0:10, 0:10)
+                    xlims!(ax, 0, 20)
+                    Makie.update_state_before_display!(fig)
+                    before = padding(fig)
+                    room = 700 - FS.layout_width(fig)
+                    excess = FS.margin_excess(fig, 5.0)[1]
+                    @test room > 0
+                    @test (k == 3 ? 1 : 2) * excess > room
+                    fit_margins!(fig)
+                    @test frame(ax)[1] >= 0 && frame(ax)[3] <= 700
+                    @test frame(ax)[3] - frame(ax)[1] == 520
+                    @test FS.layout_width(fig) <= 700
+                    @test padding(fig).left >= before.left
+                    @test padding(fig).right == before.right
+                    @test :canvas in kinds(layout_findings(fig))
+                    state = (padding(fig), size(fig.scene))
+                    fit_margins!(fig)
+                    @test (padding(fig), size(fig.scene)) == state
+                end
+                # within the room of the canvas the string is served, by twice its excess
+                # where the columns are centred and by its excess where they stand left
+                for (halign, factor) in ((:center, 2), (:left, 1))
+                    fig = Figure(; size = (620, 400))
+                    ax = Axis(fig[1, 1]; width = 520, ylabel = "", yticklabelspace = 20.0)
+                    lines!(ax, 0:10, x -> 1.0e6 * x)
+                    fig.layout.halign = halign
+                    Makie.update_state_before_display!(fig)
+                    before, left = padding(fig), frame(ax)[1]
+                    room = 620 - FS.layout_width(fig)
+                    excess = FS.margin_excess(fig, 5.0)[1]
+                    @test 0 < factor * excess < room
+                    fit_margins!(fig)
+                    @test isapprox(
+                        padding(fig).left - before.left,
+                        factor * excess;
+                        atol = 1,
+                    )
+                    @test isapprox(frame(ax)[1] - left, excess; atol = 1)
+                    @test frame(ax)[3] <= 620 && FS.layout_width(fig) <= 620
+                    @test isapprox(
+                        minimum(t.box[1] for t in FS.drawn_texts(fig)),
+                        5;
+                        atol = 0.5,
+                    )
+                    @test layout_findings(fig) == LayoutFinding[]
+                end
+                # the measure itself: the canvas where a column is open, the columns
+                # with their padding where each has a width
+                fig = Figure(; size = (700, 400))
+                Axis(fig[1, 1])
+                @test FS.layout_width(fig) == 700
+                fig = Figure(; size = (700, 400))
+                ax = Axis(fig[1, 1]; width = 520, yticklabelspace = 20.0, ylabel = "")
+                hidexdecorations!(ax)
+                # the frame, what the axis draws beside it, and the padding
+                Makie.update_state_before_display!(fig)
+                beside = ax.layoutobservables.protrusions[]
+                @test FS.layout_width(fig) == round(
+                    Int,
+                    520 +
+                    beside.left +
+                    beside.right +
+                    padding(fig).left +
+                    padding(fig).right,
+                )
+                @test FS.layout_width(fig) < 700
+            end
+            @testset "a block the figure does not hold" begin
+                labels = ["a considerably longer tick label $k" for k in 0:2:10]
+                turned = (; xticklabelrotation = π / 4, xticks = (0:2:10, labels))
+                build(by_hand) = begin
+                    fig = Figure(; size = (700, 400))
+                    a = Axis(fig[1, 2]; turned..., width = 520)
+                    lines!(a, 0:10, 0:10)
+                    xlims!(a, 0, 20)
+                    b = by_hand ? Axis(fig.scene) : Axis(fig[1, 1])
+                    by_hand && (fig.layout[1, 1] = b)
+                    Makie.update_state_before_display!(fig)
+                    fig, a, b
+                end
+                fig, a, b = build(false)
+                @test !FS.placed_by_hand(fig)
+                @test length(FS.figure_axes(fig)) == 2
+                # made on the scene and put into its cell by hand, the second axis is not
+                # among the blocks of the figure: the figure is left as it is, and the
+                # axis keeps the width it had, where a widening took it to one unit
+                fig, a, b = build(true)
+                @test FS.placed_by_hand(fig)
+                @test length(FS.figure_axes(fig)) == 1
+                state = (padding(fig), size(fig.scene), frame(a), frame(b))
+                @test frame(b)[3] - frame(b)[1] > 50
+                fit_margins!(fig)
+                @test (padding(fig), size(fig.scene), frame(a), frame(b)) == state
+                @test :canvas in kinds(layout_findings(fig))
+                # the heights of its rows are not fixed either
+                @test_throws "does not hold among its blocks" size_to_panels!(fig, 1 => 200)
+                @test (padding(fig), size(fig.scene), frame(a), frame(b)) == state
+                # an inset placed by a bounding box stands in no cell and changes nothing
+                fig, a, b = build(false)
+                Axis(fig; bbox = Makie.BBox(200, 300, 200, 300))
+                @test !FS.placed_by_hand(fig)
             end
 
             @testset "margins: sides that interact, and the canvas given back as it was" begin

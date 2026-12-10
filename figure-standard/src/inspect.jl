@@ -238,20 +238,31 @@ function glyph_collections(plot)
 end
 
 """
-    outlined(plot, j) -> Vector{Bool}
+    outline_widths(plot, j) -> Vector{Float64}
 
-For each glyph of string `j` of the text plot `plot`, whether it is drawn with an
-outline: a stroke of some width in a colour that is seen, as the plot hands both to the
-backend glyph by glyph. A plain string and a LaTeX string take the stroke of the plot,
-which holds it once or per string; rich text is drawn without an outline whatever the
-plot says.
+For each glyph of string `j` of the text plot `plot`, the width [canvas units] of the
+outline it is drawn with, 0 for a glyph without one: a stroke of some width in a colour
+that is seen, as the plot hands both to the backend glyph by glyph. A plain string and a
+LaTeX string take the stroke of the plot, which holds it once or per string; rich text is
+drawn without an outline whatever the plot says.
 """
-function outlined(plot, j)
+function outline_widths(plot, j)
     block = Makie.to_value(plot.text_blocks)[j]
     widths = Makie.to_value(plot.text_strokewidth)
     colours = Makie.to_value(plot.text_strokecolor)
-    return Bool[per_glyph(widths, k) > 0 && !unseen(per_glyph(colours, k)) for k in block]
+    return Float64[
+        (per_glyph(widths, k) > 0 && !unseen(per_glyph(colours, k))) ?
+        per_glyph(widths, k) : 0.0 for k in block
+    ]
 end
+
+"""
+    outlined(plot, j) -> Vector{Bool}
+
+For each glyph of string `j` of the text plot `plot`, whether it is drawn with an outline
+([`outline_widths`](@ref)).
+"""
+outlined(plot, j) = outline_widths(plot, j) .> 0
 
 "The colour of glyph `i` of `collection`, or `nothing` where the collection holds none."
 function glyph_colour(collection, i)
@@ -310,7 +321,8 @@ Turn [rad] and rectangle of the ink of each string of the text plot `plot`, the 
 `(u0, v0, u1, v1)` in the frame of the string: the coordinates in which the plot sizes its
 glyphs, turned back by the turn. The rectangle is the union of the outlines of the glyphs
 and of the strokes the plot draws with them (fraction bars, radicals), where Makie's own
-boxes are those of the line. A stroke belongs to the string whose glyphs it lies nearest
+boxes are those of the line. A glyph drawn with an outline is larger by half the width of
+that stroke on every side, which is drawn astride the contour of the glyph. A stroke belongs to the string whose glyphs it lies nearest
 to; one in a fully transparent colour or of no width, as a string that is not drawn has
 them, is left out. A string without ink has a rectangle of infinite corners; a plot
 without a glyph has none.
@@ -326,7 +338,8 @@ function ink_rectangles(plot)
     offsets = Makie.to_value(plot.offset)
     k = 0
     for (j, collection) in enumerate(collections)
-        outline = outlined(plot, j)
+        strokes = outline_widths(plot, j)
+        outline = strokes .> 0
         offset = offsets isa AbstractVector{<:Number} ? offsets : offsets[min(j, end)]
         first_inked =
             findfirst(i -> inked(collection, i, outline[i]), eachindex(collection.glyphs))
@@ -349,8 +362,13 @@ function ink_rectangles(plot)
             lo, hi = minimum(ink), maximum(ink)
             scale = per_glyph(collection.scales, i)
             glyph_angle = turn_angle(per_glyph(collection.rotations, i))
-            for cx in (lo[1], hi[1]), cy in (lo[2], hi[2])
-                corner = turned((cx * scale[1], cy * scale[2]), glyph_angle)
+            # an outline is drawn astride the contour: half its width lies outside
+            half = strokes[i] / 2
+            for (cx, sx) in ((lo[1], -1), (hi[1], 1)), (cy, sy) in ((lo[2], -1), (hi[2], 1))
+                corner = turned(
+                    (cx * scale[1] + sx * half, cy * scale[2] + sy * half),
+                    glyph_angle,
+                )
                 u, v = turned((at[1] + corner[1], at[2] + corner[2]), -angle)
                 u0, v0, u1, v1 = min(u0, u), min(v0, v), max(u1, u), max(v1, v)
             end

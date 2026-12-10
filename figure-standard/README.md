@@ -347,9 +347,13 @@ that, and the function scales its next step by what the last one achieved. A can
 whose rows have fixed heights, after `size_to_panels!`, grows in height by what is added
 above and below once the room it has is used, keeps its width and never becomes lower.
 Padding is never reduced, and a widening that does not bring its string in is taken
-back, padding and canvas as they were: a label wider than the canvas, or one beside a
-column of fixed width, cannot be given room by padding and is left to the check below,
-while the sides that could be helped keep their room. Room is not bought with the
+back, padding and canvas as they were: a label wider than the canvas cannot be given
+room by padding and is left to the check below, while the sides that could be helped
+keep their room. Columns whose widths are all set, beside an axis given a width or of
+`Fixed` size, stand in the middle of what the padding leaves, so that padding added on
+one side moves their frames towards the other by half of it: a widening after which
+such columns are wider than the canvas is taken back as well, and a string beside them
+is given the room the canvas still has and no more. Room is not bought with the
 panels either: no widening takes an axis below the share `least_panel`, half by default,
 of the width and height it has without padding, nor below 10 units at the base size
 whatever the share. A title too long for where its panel can
@@ -357,9 +361,12 @@ stand, or the titles of two panels side by side that are longer than their panel
 come inside the canvas only with the panels pressed to nothing. Such a string is set
 aside and left to the check below; the strings beside it, a tick label that ends beyond
 the edge, are still given their room. A string all but served, with at most a unit left
-when a widening would press an axis, keeps what it was given. Of two strings that cannot both be served, such as
-those two titles, one is. The function goes over the figure until that changes nothing,
-so a second call finds nothing to do. A figure whose canvas is too small for what it
+when a widening would press an axis, keeps what it was given. Of two strings that cannot
+both be served, such as those two titles, one is at most; where the room serves neither
+alone, both are left. The function goes over the figure until that changes nothing, so
+that a second call finds nothing to do; the numbers of its rounds are bounded, and a
+figure still changing at the bound is left as the last pass made it. A figure whose
+canvas is too small for what it
 holds, so that an axis is left less than 10 units wide or high at the base size, is
 refused with an `ArgumentError` and left as it is: it needs a larger canvas or fewer
 panels, not padding. An axis given a small size of its own, or one in a row or column
@@ -376,8 +383,9 @@ height follows the width of its column; for an `Axis` in the layout whose limits
 its frame (`autolimitaspect`), whose tick labels change with its height; and for a row
 of the layout of the figure, or a gap between two of its rows, of `Relative` size, which
 follows the canvas while the canvas follows its rows. A label or an axis placed by a
-bounding box of its own, as an inset can be, stands in no cell and does not count. Rows sized in proportion to one another, `Auto(ratio)`, or by fixed
-heights, with gaps of fixed size, are served, and so is a `Relative` row in a layout
+bounding box of its own, as an inset can be, stands in no cell and does not count. Rows
+sized in proportion to one another, `Auto(ratio)`, or by fixed heights, with gaps of
+fixed size, are served, and so is a `Relative` row in a layout
 nested in that of the figure. Of what is left out there `layout_findings` reports the
 strings outside the axes that reach beyond the canvas, not a frame that does, nor a
 string inside it. A canvas lower than its rows takes their height by following what the
@@ -388,8 +396,9 @@ row under half a unit high is held at one unit by the layout, which then measure
 more than any canvas has; and under a fixed row higher than the canvas, open rows of
 very unequal shares leave their least height a unit of canvas at a time, shares of 1 to
 4 at the second step, shares of 1 to 16 not within four. The axes counted are those the
-figure holds among its blocks: one made on the scene of the figure and placed in a cell
-by hand is not, and a widening can leave it without room.
+figure holds among its blocks. A block made on the scene of the figure and put into a
+cell by hand (`ax = Axis(fig.scene); fig[1, 2] = ax`) is not among them: a figure with
+such a block is left as it is as well, and `size_to_panels!` refuses it.
 
 `layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
 `LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the
@@ -437,9 +446,10 @@ save_figure("signal.pdf", fig)       # warns about what is left
 ```
 
 The check measures each string by the rectangle of its ink, turned as the string is: the
-outlines of its glyphs and the strokes of fractions and roots, exact to about a canvas
-unit, so that tick labels turned by 45° are judged by their own rectangles and not by
-the boxes around them. Data are the lines and line segments of positive width, widened
+outlines of its glyphs, with half the width of a stroke drawn around them
+(`strokewidth`), and the strokes of fractions and roots, exact to about a canvas unit, so
+that tick labels turned by 45° are judged by their own rectangles and not by the boxes
+around them. Data are the lines and line segments of positive width, widened
 by half their width and cut where their stroke ends at the frame of their axis, and the
 markers of scatter plots, by their outline in each direction and half their stroke, as
 far as the frame leaves them. Markers drawn hollow, a transparent face inside a stroke,
