@@ -208,6 +208,164 @@ function stale_manifest_checks(
     return nothing
 end
 
+"""
+    follows_package_checks(dir, environment, name, bound; julia, resolves) -> Nothing
+
+Tests that the `activate.jl` of the auxiliary `environment` of the generated package
+`dir` follows a change in the project file of the package, which it takes by path, in a
+copy of `dir` that keeps its manifests. First the package gains a dependency, the
+standard library Dates: the manifest of the environment is current by its own project
+file, and has to name Dates under the package afterwards. Then the `[compat]` entry
+`bound` of the registered dependency `name` of the package is set below the version the
+manifest of the environment holds: it has to hold an older one afterwards. `resolves`
+says whether the script resolves the manifest itself, as from Julia 1.11 on, and then
+has to say on stderr that it did not resolve; before that the package is developed at
+every run, without a word.
+"""
+function follows_package_checks(
+    dir::AbstractString,
+    environment::AbstractString,
+    name::AbstractString,
+    bound::AbstractString;
+    julia::Cmd = Base.julia_cmd(),
+    resolves::Bool = true,
+)
+    copy = joinpath(mktempdir(), basename(dir))
+    cp(dir, copy)
+    place = joinpath(copy, environment)
+    project_path = joinpath(copy, "Project.toml")
+    generated = read(project_path, String)
+    package = TOML.parse(generated)["name"]
+    of_package() =
+        only(TOML.parsefile(joinpath(place, "Manifest.toml"))["deps"][package])["deps"]
+    @test activation(copy, environment; julia)[1] == 0
+    @test !("Dates" in of_package())
+    @test count("[deps]\n", generated) == 1
+    gained = replace(
+        generated,
+        "[deps]\n" => "[deps]\nDates = \"ade2ca70-3891-5945-98fb-dc099432e06a\"\n",
+    )
+    write(project_path, gained)
+    status, _, err = activation(copy, environment; julia)
+    @test status == 0
+    @test !occursin("activate:", err)
+    @test "Dates" in of_package()
+    entry = "$name = \"$bound\""
+    @test count(entry, gained) == 1
+    held = held_version(place, name)
+    write(project_path, replace(gained, entry => "$name = \"< $held\""))
+    status, _, err = activation(copy, environment; julia)
+    @test status == 0
+    @test occursin(
+        "activate: the manifest of $environment does not resolve at its versions (",
+        err,
+    ) == resolves
+    @test VersionNumber(held_version(place, name)) < VersionNumber(held)
+    return nothing
+end
+
+"""
+    falls_back_checks(dir, environment, name, bound; julia) -> Nothing
+
+Tests of what the `activate.jl` of the auxiliary `environment` of the generated package
+`dir` does, from Julia 1.11 on, where its manifest can be neither resolved nor updated,
+each in a copy of `dir` that keeps its manifests. `name` is a registered dependency of
+the package and `bound` its `[compat]` entry.
+
+With the bound of the package set to a version no registry has, the project file of the
+environment unchanged: two lines on stderr, the manifest as it was, and the environment
+activated. The same for a manifest written by another patch release of Julia in a tree
+that cannot be written, where the resolution would rewrite it. With a bound in the
+project file of the environment itself that nothing meets: the first line and an error,
+as in the root script.
+"""
+function falls_back_checks(
+    dir::AbstractString,
+    environment::AbstractString,
+    name::AbstractString,
+    bound::AbstractString;
+    julia::Cmd = Base.julia_cmd(),
+)
+    first_line = "activate: the manifest of $environment does not resolve at its versions ("
+    second_line = "activate: $environment could not be updated either ("
+    kept = "); going on with its manifest as it is\n"
+    fresh() = (copy = joinpath(mktempdir(), basename(dir)); cp(dir, copy); copy)
+
+    copy = fresh()
+    manifest = joinpath(copy, environment, "Manifest.toml")
+    @test activation(copy, environment; julia)[1] == 0
+    project_path = joinpath(copy, "Project.toml")
+    generated = read(project_path, String)
+    entry = "$name = \"$bound\""
+    @test count(entry, generated) == 1
+    write(project_path, replace(generated, entry => "$name = \"=99.99.99\""))
+    before = read(manifest, String)
+    status, _, err = activation(copy, environment; julia)
+    @test status == 0
+    @test occursin(first_line, err) && occursin(second_line, err) && occursin(kept, err)
+    @test read(manifest, String) == before
+
+    copy = fresh()
+    manifest = joinpath(copy, environment, "Manifest.toml")
+    @test activation(copy, environment; julia)[1] == 0
+    running = VersionNumber(readchomp(`$julia --startup-file=no -e 'print(VERSION)'`))
+    other = VersionNumber(
+        running.major,
+        running.minor,
+        running.patch == 0 ? 1 : running.patch - 1,
+    )
+    text = read(manifest, String)
+    @test count("julia_version = \"$running\"", text) == 1
+    write(
+        manifest,
+        replace(text, "julia_version = \"$running\"" => "julia_version = \"$other\""),
+    )
+    before = read(manifest, String)
+    run(`chmod -R a-w $copy`)
+    if can_write(joinpath(copy, environment))
+        @info "tree that cannot be written not tested: this user writes into it all the same"
+    else
+        status, _, err = activation(copy, environment; julia)
+        @test status == 0
+        @test occursin(first_line, err) && occursin(second_line, err)
+        @test read(manifest, String) == before
+    end
+    run(`chmod -R u+w $copy`)
+
+    copy = fresh()
+    @test activation(copy, environment; julia)[1] == 0
+    own_path = joinpath(copy, environment, "Project.toml")
+    own = read(own_path, String)
+    package = TOML.parsefile(joinpath(copy, "Project.toml"))["name"]
+    @test count("[compat]\n", own) == 1
+    @test !occursin("\n$package = \"", split(own, "[compat]\n")[2])
+    write(own_path, replace(own, "[compat]\n" => "[compat]\n$package = \"99\"\n"))
+    status, _, err = activation(copy, environment; julia)
+    @test status != 0
+    @test occursin(first_line, err)
+    @test !occursin(second_line, err)
+    return nothing
+end
+
+"Whether a file can be made in `dir`, which a mode of 0555 does not settle for root."
+function can_write(dir::AbstractString)
+    probe = joinpath(dir, "probe")
+    try
+        touch(probe)
+    catch err
+        err isa Base.IOError || rethrow()
+        return false
+    end
+    rm(probe)
+    return true
+end
+
+"Lines of `text` that are no comments, on one line with single spaces."
+code_of(text::AbstractString) = replace(
+    join(filter(line -> !startswith(lstrip(line), "#"), split(text, '\n')), ' '),
+    r"\s+" => " ",
+)
+
 "Statuses of the launch check of `dir`: check id => `ok`, `FAIL`, `note` or `waived`."
 function launch_statuses(dir::AbstractString, slug::AbstractString)
     script = joinpath(TOOLBOX, "launch-check", "launch-check.jl")
@@ -704,18 +862,35 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
         @test julia_status(dir, ["bench/benchmarks.jl"]) == 0
         @test julia_status(dir, ["docs/make.jl"]) == 0
         @test isfile(joinpath(dir, "docs", "build", "index.html"))
-        # a manifest older than its project file is resolved again by every activation
-        # script: the four end in the same lines, from the question about the manifest on
-        question = "(VERSION < v\"1.11\" ? Pkg.is_manifest_current() : Pkg.is_manifest_current(@__DIR__))"
+        # the root script resolves a manifest older than its project file; those of the
+        # auxiliary environments, which take the package by path, resolve any manifest
+        # from Julia 1.11 on, and go on with it where that cannot be done
         scripts = [
-            texts[path] for path in
+            code_of(texts[path]) for path in
             ("activate.jl", "bench/activate.jl", "docs/activate.jl", "test/activate.jl")
         ]
-        @test all(script -> count(question, script) == 1, scripts)
-        endings = [script[first(findfirst(question, script)):end] for script in scripts]
-        @test all(==(first(endings)), endings)
-        @test occursin("Pkg.resolve(", first(endings))
-        @test endswith(first(endings), "Pkg.instantiate(; io=devnull)\n")
+        @test all(script -> count("Pkg.resolve(", script) == 1, scripts)
+        @test all(script -> count("Pkg.update(", script) == 1, scripts)
+        @test count("=== false", scripts[1]) == 1
+        @test !occursin("!== nothing", scripts[1])
+        @test !occursin("going on with its manifest as it is", scripts[1])
+        @test all(script -> count("!== nothing", script) == 1, scripts[2:4])
+        @test all(
+            script -> count("going on with its manifest as it is", script) == 1,
+            scripts[2:4],
+        )
+        # the gallery of FigureStandard takes its package by path as well: its script is
+        # that of an auxiliary environment without the branch for Julia 1.10
+        template =
+            code_of(read(joinpath(TOOL_DIR, "templates", "activate_sub.jl.tpl"), String))
+        branch = "if VERSION < v\"1.11\" Pkg.develop(Pkg.PackageSpec(; path = dirname(@__DIR__)); io = devnull) else "
+        @test count(branch, template) == 1
+        @test count(" end Pkg.instantiate", template) == 1
+        gallery = code_of(
+            read(joinpath(TOOLBOX, "figure-standard", "gallery", "activate.jl"), String),
+        )
+        @test gallery ==
+              replace(template, branch => "", " end Pkg.instantiate" => " Pkg.instantiate")
         # the root script and, where the auxiliary environments do not develop the
         # package first, that of bench/ are run on such a manifest
         stale_manifest_checks(dir, "", "DrWatson", root["compat"]["DrWatson"])
@@ -726,7 +901,16 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
                 "BenchmarkTools",
                 bench["compat"]["BenchmarkTools"],
             )
+            falls_back_checks(dir, "bench", "DrWatson", root["compat"]["DrWatson"])
         end
+        # bench/ follows a change in the project file of the package it takes by path
+        follows_package_checks(
+            dir,
+            "bench",
+            "DrWatson",
+            root["compat"]["DrWatson"];
+            resolves = VERSION >= v"1.11",
+        )
         # the compat floor, when PROJECT_SCAFFOLD_FLOOR_JULIA names a Julia of its series:
         # the path of an executable (spaces allowed) or a command line such as `julia +lts`
         floor_julia = strip(get(ENV, "PROJECT_SCAFFOLD_FLOOR_JULIA", ""))
@@ -758,6 +942,14 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
                 "DrWatson",
                 root["compat"]["DrWatson"];
                 julia,
+            )
+            follows_package_checks(
+                floor_dir,
+                "bench",
+                "DrWatson",
+                root["compat"]["DrWatson"];
+                julia,
+                resolves = VersionNumber(series) >= v"1.11",
             )
         end
         # manifests and the built site are ignored: the tree is still clean

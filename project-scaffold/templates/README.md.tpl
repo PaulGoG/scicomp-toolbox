@@ -25,9 +25,10 @@ julia -i activate.jl                        # REPL in the project environment
 ```
 
 A manifest older than the project file of its environment is resolved again when the
-environment is activated. `test/`, `docs/` and `bench/` take the package by path: from
-Julia 1.11 on, a new dependency or a changed `[compat]` bound of the package reaches
-them with `Pkg.resolve()` in that environment, or when its manifest is removed.
+environment is activated. `test/`, `docs/` and `bench/` take the package by path and
+resolve their manifest at every activation, so that a new dependency or a changed
+`[compat]` bound of the package reaches them; where that cannot be done, as without a
+network, they say so on stderr and go on with the manifest they have.
 
 ## Entry points
 

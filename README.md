@@ -86,9 +86,12 @@ whether `[compat]` still admits it or not. The versions of the manifest are kept
 it still resolves at them, which a changed bound that admits them does without network;
 where it does not, the environment is updated as a whole, with one line on stderr that
 says why. An environment that takes a package by path, as
-`figure-standard/gallery` takes FigureStandard, does not see a change in the project
-file of that package: `Pkg.resolve()` there after such a change. A first run writes the
-manifest, so a tool is run once before a job array starts it many times over. Linux is
+`figure-standard/gallery` takes FigureStandard, is judged by its own project file and
+would not see a change in that package: its manifest is resolved again at every
+activation, which adds about 3 s there. Where it can be neither resolved nor updated,
+as without a registry or a network, or in a tree that cannot be written, two lines on
+stderr say so and the manifest is used as it is. A first run writes the manifest, so a
+tool is run once before a job array starts it many times over. Linux is
 the primary platform and the one CI covers;
 `hardware-diagnostics` has also run on macOS/arm64 with the Metal backend. GPU packages
 (`CUDA`, `AMDGPU`, `Metal`, `oneAPI`) are not dependencies of any tool: the one matching
