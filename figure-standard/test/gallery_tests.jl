@@ -391,6 +391,40 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             end
             # a refused call has drawn nothing
             @test isempty(readdir(dir))
+            # a place that cannot take the figures is refused before one is drawn
+            occupied = joinpath(dir, "occupied")
+            write(occupied, "a file")
+            @test_throws "exists and is not a directory" gallery_main("--out-dir", occupied)
+            target = joinpath(dir, "taken")
+            mkpath(joinpath(target, "scaling.pdf"))
+            @test_throws "is a directory: no figure can be written there" gallery_main(
+                "--out-dir",
+                target,
+                "--only",
+                "time-series",
+                "--only",
+                "scaling",
+            )
+            @test readdir(target) == ["scaling.pdf"]
+            sealed = joinpath(dir, "sealed.toml")
+            cp(shipped, sealed)
+            chmod(sealed, 0o000)
+            readable = try
+                read(sealed)
+                true
+            catch
+                false
+            end
+            readable || @test_throws "cannot be read" gallery_main(
+                "--out-dir",
+                target,
+                "--config",
+                sealed,
+            )
+            chmod(sealed, 0o644)
+            rm(occupied)
+            rm(target; recursive = true)
+            rm(sealed)
             # a configuration that holds for a vector format is checked again for PNG
             mktempdir() do other
                 config = joinpath(other, "config.toml")
@@ -519,15 +553,51 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             digest = Gallery.drawing_digest(copy)
             @test digest == Gallery.drawing_digest()
             @test occursin(r"^[0-9a-f]{64}$", digest)
+            # what this process drew with is what is on disk
+            @test Gallery.LOADED_SOURCES == digest
+            # the sources of the package, then the script, the configuration and the two
+            # project files, which hold the bounds and the source of the package
+            sources = Gallery.drawing_sources(tool)
+            @test sources[(end - 3):end] == [
+                "gallery/gallery.jl",
+                "config.toml",
+                "Project.toml",
+                "gallery/Project.toml",
+            ]
+            @test sources[1:(end - 4)] ==
+                  sort!(["src/" * file for file in readdir(joinpath(tool, "src"))])
             # one byte more in any of the sources changes it
-            for file in ("src/theme.jl", "gallery/gallery.jl", "config.toml")
+            for file in (
+                "src/theme.jl",
+                "gallery/gallery.jl",
+                "config.toml",
+                "Project.toml",
+                "gallery/Project.toml",
+            )
                 path = joinpath(copy, file)
                 original = read(path)
                 write(path, vcat(original, UInt8[0x20]))
                 @test Gallery.drawing_digest(copy) != digest
+                # sources other than those loaded are not drawn from
+                settings = Gallery.load_settings(shipped)
+                assets = joinpath(dir, "assets")
+                @test_throws "have changed since this process loaded them" Gallery.render_documentation(
+                    assets,
+                    settings;
+                    commit = "0"^40,
+                    dirty = false,
+                    tool = copy,
+                )
+                @test !ispath(assets)
                 write(path, original)
             end
             @test Gallery.drawing_digest(copy) == digest
+            # a source below the first level of src/ counts as well
+            mkpath(joinpath(copy, "src", "kinds"))
+            write(joinpath(copy, "src", "kinds", "extra.jl"), "# more\n")
+            @test "src/kinds/extra.jl" in Gallery.drawing_sources(copy)
+            @test issorted(Gallery.drawing_sources(copy)[1:(end - 4)])
+            @test Gallery.drawing_digest(copy) != digest
         end
     end
 
@@ -558,6 +628,13 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             @test render["px_per_unit"] ≈ 4 / 3
             @test render["julia"] == string(VERSION)
             @test render["sources_sha256"] == Gallery.drawing_digest()
+            @test render["machine"] == Sys.MACHINE
+            manifest = joinpath(dirname(Base.active_project()), "Manifest.toml")
+            @test render["manifest_sha256"] ==
+                  (isfile(manifest) ? bytes2hex(open(sha256, manifest)) : "")
+            # extensions are no packages: two of one name were recorded as one before
+            @test haskey(render["packages"], "StaticArrays")
+            @test !any(endswith("Ext"), keys(render["packages"]))
             # every package that drew, the font and rasterisation libraries among them
             for name in
                 ("CairoMakie", "FigureStandard", "Makie", "PairPlots", "MathTeXEngine")
@@ -577,6 +654,17 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             short = joinpath(dir, "short.png")
             write(short, "not a PNG")
             @test_throws ArgumentError Gallery.png_size(short)
+            # long enough, and no PNG
+            write(short, "not a PNG but long enough!")
+            @test_throws "is not a PNG" Gallery.png_size(short)
+            # the first 24 bytes of a PNG 300 by 200 pixels, written out: signature,
+            # length of the first chunk, its type, width and height
+            signature = UInt8[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+            sizes = UInt8[0x00, 0x00, 0x01, 0x2c, 0x00, 0x00, 0x00, 0xc8]
+            write(short, vcat(signature, UInt8[0x00, 0x00, 0x00, 0x0d], b"IHDR", sizes))
+            @test Gallery.png_size(short) == (300, 200)
+            write(short, vcat(signature, UInt8[0x00, 0x00, 0x00, 0x0d], b"IDAT", sizes))
+            @test_throws "is not a PNG" Gallery.png_size(short)
         end
 
         # the requested width in pixels, an existing file replaced

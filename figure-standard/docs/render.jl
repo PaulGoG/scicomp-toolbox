@@ -1,6 +1,6 @@
 # Renders the images of docs/gallery.md into docs/assets/ and writes their record,
-# docs/assets/PROVENANCE.toml: the commit and seed they were drawn from, the versions of
-# the packages that drew them, and the size and SHA-256 of every file.
+# docs/assets/PROVENANCE.toml: the commit and seed they were drawn from, the machine and
+# the versions of the packages that drew them, and the size and SHA-256 of every file.
 #
 #     julia figure-standard/docs/render.jl
 
@@ -25,17 +25,51 @@ end
 
 Render every figure of the gallery under the shipped configuration into `docs/assets/`
 and write their record ([`Gallery.render_documentation`](@ref)). The commit and the
-state of the working tree are taken before the images change it; the images themselves
-do not count as changes of the source. Prints the path of the record.
+state of the working tree, untracked files included, are taken before the images change
+it; the images themselves do not count as changes of the source. Every drawing source
+([`Gallery.drawing_sources`](@ref)) must be tracked by git, or nothing is drawn. Commit
+and working tree are read again once the images are drawn; when either differs from the
+first reading, the record is removed and an `ErrorException` thrown. Prints the path of
+the record.
 """
 function main()
     tool = dirname(@__DIR__)
     assets = joinpath(@__DIR__, "assets")
     settings = Gallery.load_settings(joinpath(tool, "config.toml"))
-    commit = git_output("rev-parse", "HEAD")
-    # everything of the tool but the images and their record
-    changes = git_output("status", "--porcelain", "--", tool, ":(exclude)$assets")
+    # everything of the tool but the images and their record; untracked files are listed
+    # whatever the user's setting, so that they cannot make the tree read as clean
+    read_state() = (
+        git_output("rev-parse", "HEAD"),
+        git_output(
+            "status",
+            "--porcelain",
+            "--untracked-files=all",
+            "--",
+            tool,
+            ":(exclude)$assets",
+        ),
+    )
+    commit, changes = read_state()
+    sources = Gallery.drawing_sources(tool)
+    tracked = success(
+        pipeline(
+            `git -C $tool ls-files --error-unmatch -- $sources`;
+            stdout = devnull,
+            stderr = devnull,
+        ),
+    )
+    tracked || error(
+        "a drawing source is not tracked by git: the record would name a commit that " *
+        "does not hold it",
+    )
     path = Gallery.render_documentation(assets, settings; commit, dirty = !isempty(changes))
+    if read_state() != (commit, changes)
+        rm(path)
+        error(
+            "the commit or the working tree changed while the images were drawn; " *
+            "the record was not kept: draw again",
+        )
+    end
     println(path)
     return nothing
 end

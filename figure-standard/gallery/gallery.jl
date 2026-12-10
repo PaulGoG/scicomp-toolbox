@@ -204,14 +204,17 @@ end
 """
     load_settings(path::AbstractString) -> Settings
 
-Parse the TOML file at `path` and validate it with [`validate_settings`](@ref). A missing
-or unparsable file is an `ArgumentError`.
+Parse the TOML file at `path` and validate it with [`validate_settings`](@ref). A missing,
+unreadable or unparsable file is an `ArgumentError`.
 """
 function load_settings(path::AbstractString)
     isfile(path) || throw(ArgumentError("configuration file not found: $path"))
     raw = try
         TOML.parsefile(path)
     catch err
+        if err isa Union{SystemError, Base.IOError}
+            throw(ArgumentError("$path: cannot be read: $(sprint(showerror, err))"))
+        end
         err isa TOML.ParserError || rethrow()
         throw(ArgumentError("$path: $(sprint(showerror, err))"))
     end
@@ -1298,31 +1301,53 @@ end
     png_size(path::AbstractString) -> Tuple{Int, Int}
 
 Width and height in pixels of the PNG at `path`, read from its IHDR chunk: bytes 17 to 24
-of the file, two big-endian `UInt32`. Throws an `ArgumentError` for a file shorter than
-that.
+of the file, two big-endian `UInt32`. Throws an `ArgumentError` unless the file holds at
+least 24 bytes, opens with the PNG signature and has `IHDR` as its first chunk type
+(bytes 13 to 16).
 """
 function png_size(path::AbstractString)
     bytes = open(io -> read(io, 24), path)
-    length(bytes) == 24 || throw(ArgumentError("$path is too short to be a PNG"))
+    signature = UInt8[0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]
+    (length(bytes) == 24 && bytes[1:8] == signature && bytes[13:16] == codeunits("IHDR")) ||
+        throw(ArgumentError("$path is not a PNG"))
     word(at) = Int(ntoh(only(reinterpret(UInt32, bytes[at:(at + 3)]))))
     return (word(17), word(21))
 end
 
-"Files of the tool the images are drawn from, relative to its directory."
-drawing_sources(tool::AbstractString) = vcat(
-    sort!([
-        joinpath("src", f) for f in readdir(joinpath(tool, "src")) if endswith(f, ".jl")
-    ]),
-    [joinpath("gallery", "gallery.jl"), "config.toml"],
-)
+"""
+    drawing_sources(tool::AbstractString) -> Vector{String}
+
+Files of the tool the images are drawn from, relative to `tool` and with `/` as separator
+on every platform, in a fixed order: every `.jl` file below `src/` at any depth, sorted as
+strings, then `gallery/gallery.jl`, `config.toml`, `Project.toml` and
+`gallery/Project.toml`.
+"""
+function drawing_sources(tool::AbstractString)
+    sources = String[]
+    for (root, _, files) in walkdir(joinpath(tool, "src"))
+        for file in files
+            endswith(file, ".jl") || continue
+            relative = relpath(joinpath(root, file), tool)
+            push!(sources, join(splitpath(relative), '/'))
+        end
+    end
+    sort!(sources)
+    return vcat(
+        sources,
+        ["gallery/gallery.jl", "config.toml", "Project.toml", "gallery/Project.toml"],
+    )
+end
 
 """
     drawing_digest(tool::AbstractString = <figure-standard>) -> String
 
-SHA-256, in hexadecimal, over the files an image of the gallery is drawn from: the
-sources of the package (`src/*.jl`), `gallery/gallery.jl` and `config.toml`, each as its
-relative path and its bytes, in a fixed order. Any edit of these files changes it, so an
-image recorded with another digest may be older than the code that would draw it.
+SHA-256, in hexadecimal, over the files an image of the gallery is drawn from
+([`drawing_sources`](@ref)): the sources of the package (every `.jl` file below `src/`),
+`gallery/gallery.jl`, `config.toml`, and the project files `Project.toml` and
+`gallery/Project.toml`, which hold the bounds of the dependencies and the source of the
+package the images are drawn with; each as its relative path and its bytes, in a fixed
+order. Any edit of these files changes it, so an image recorded with another digest may be
+older than the code that would draw it.
 """
 function drawing_digest(tool::AbstractString = dirname(@__DIR__))
     context = SHA.SHA256_CTX()
@@ -1336,25 +1361,90 @@ function drawing_digest(tool::AbstractString = dirname(@__DIR__))
 end
 
 """
+Digest of the drawing sources as they were when this file was loaded: what this process
+draws with.
+"""
+const LOADED_SOURCES = drawing_digest()
+
+"""
+    is_extension(loaded::Module) -> Bool
+
+Whether `loaded` is a package extension: its `pkgdir` holds a `JuliaProject.toml` or
+`Project.toml` whose `name` differs from the name of the module, that of the package it
+extends. A module without a `pkgdir`, or whose project file cannot be read or names no
+package, is not taken for one.
+"""
+function is_extension(loaded::Module)
+    directory = pkgdir(loaded)
+    directory === nothing && return false
+    # Julia reads JuliaProject.toml in preference to Project.toml
+    candidates = joinpath.(directory, ("JuliaProject.toml", "Project.toml"))
+    index = findfirst(isfile, candidates)
+    index === nothing && return false
+    project = try
+        TOML.parsefile(candidates[index])
+    catch err
+        err isa Union{SystemError, Base.IOError, TOML.ParserError} || rethrow()
+        return false
+    end
+    name = get(project, "name", nothing)
+    return name isa AbstractString && name != String(nameof(loaded))
+end
+
+"""
+    loaded_packages() -> Dict{String, Any}
+
+Name => version string of every loaded package that has a version (`pkgversion`), read
+from `Base.loaded_modules_array()`, which takes the lock under which packages are loaded.
+Extensions are left out ([`is_extension`](@ref)). When two packages of one name are
+loaded, the second and later ones are recorded as `"Name [uuid]"`, with the UUID of their
+`Base.PkgId`.
+"""
+function loaded_packages()
+    packages = Dict{String, Any}()
+    for loaded in Base.loaded_modules_array()
+        version = pkgversion(loaded)
+        (version === nothing || is_extension(loaded)) && continue
+        id = Base.PkgId(loaded)
+        name = haskey(packages, id.name) ? "$(id.name) [$(id.uuid)]" : id.name
+        packages[name] = string(version)
+    end
+    return packages
+end
+
+"""
     render_documentation(assets_dir::AbstractString, settings::Settings;
-                         commit::AbstractString, dirty::Bool) -> String
+                         commit::AbstractString, dirty::Bool,
+                         tool::AbstractString = <figure-standard>) -> String
 
 Draw every figure of [`FIGURES`](@ref) into `assets_dir/<name>.png` at
 `PAGE_PX_PER_UNIT` pixels per canvas unit ([`render_page_image`](@ref)) and write the
 record `assets_dir/PROVENANCE.toml`: under `[render]` the `commit` of the source and
 whether its working tree was `dirty`, as the caller found them, the digest of the files
-the images are drawn from ([`drawing_digest`](@ref)), the seed, the pixels per unit, the
-Julia version and the version of every package loaded once the images are drawn, which
-includes the font, LaTeX and rasterisation libraries; under `[assets]` the size in bytes,
-the SHA-256 and the pixel size of every image. Existing images and an existing record are
-replaced. Returns the path of the record.
+the images are drawn from as this process loaded them ([`LOADED_SOURCES`](@ref)), the
+seed, the pixels per unit, the Julia version, the `machine` (`Sys.MACHINE`), the SHA-256
+of the `Manifest.toml` beside the active project file (`manifest_sha256`, empty when there
+is none) and the version of every package loaded once the images are drawn
+([`loaded_packages`](@ref)), which includes the font, LaTeX and rasterisation libraries;
+under `[assets]` the size in bytes, the SHA-256 and the pixel size of every image.
+Existing images and an existing record are replaced. Returns the path of the record.
+
+Throws an `ErrorException`, before anything is drawn, when the drawing sources on disk,
+those of `tool`, differ from those this process loaded ([`drawing_digest`](@ref)), and,
+after the last image and before the record is written, when they changed while the images
+were drawn.
 """
 function render_documentation(
     assets_dir::AbstractString,
     settings::Settings;
     commit::AbstractString,
     dirty::Bool,
+    tool::AbstractString = dirname(@__DIR__),
 )
+    drawing_digest(tool) == LOADED_SOURCES || error(
+        "the drawing sources have changed since this process loaded them; " *
+        "start a new process to draw from what is on disk",
+    )
     assets = Dict{String, Any}()
     for figure in FIGURES
         width_px = round(Int, PAGE_PX_PER_UNIT * figure.canvas[1])
@@ -1367,20 +1457,24 @@ function render_documentation(
             "height_px" => height,
         )
     end
-    packages = Dict{String, Any}()
-    for (id, loaded) in Base.loaded_modules
-        version = pkgversion(loaded)
-        version === nothing || (packages[id.name] = string(version))
-    end
+    drawing_digest(tool) == LOADED_SOURCES || error(
+        "the drawing sources changed while the images were drawn; the images in " *
+        "$assets_dir belong to no one state of the sources: draw again",
+    )
+    project = Base.active_project()
+    manifest = project === nothing ? "" : joinpath(dirname(project), "Manifest.toml")
+    manifest_sha256 = isfile(manifest) ? bytes2hex(open(sha256, manifest)) : ""
     record = Dict{String, Any}(
         "render" => Dict{String, Any}(
             "commit" => String(commit),
             "dirty" => dirty,
-            "sources_sha256" => drawing_digest(),
+            "sources_sha256" => LOADED_SOURCES,
             "seed" => settings.seed,
             "px_per_unit" => PAGE_PX_PER_UNIT,
             "julia" => string(VERSION),
-            "packages" => packages,
+            "machine" => Sys.MACHINE,
+            "manifest_sha256" => manifest_sha256,
+            "packages" => loaded_packages(),
         ),
         "assets" => assets,
     )
@@ -1388,8 +1482,8 @@ function render_documentation(
     open(path, "w") do io
         println(io, "# Record of the images of gallery.md, written by docs/render.jl: the")
         println(io, "# commit, the digest of the drawing sources and the seed they were")
-        println(io, "# drawn from, the versions of the packages that drew them, and each")
-        println(io, "# file.")
+        println(io, "# drawn from, the machine and the versions of the packages that drew")
+        println(io, "# them, and each file.")
         println(io)
         TOML.print(io, record; sorted = true)
     end
@@ -1467,7 +1561,10 @@ created when missing (a relative path resolves against the working directory). P
 one line per figure to `io`: name, printed width [mm] and path. `--list` and `--help`
 print and render nothing. Returns 0. An unknown option,
 a missing value, a missing `--out-dir`, an invalid format or an unknown figure name is
-an `ArgumentError`.
+an `ArgumentError`, as are, before the first figure is drawn, an `--out-dir` that exists
+and is not a directory or cannot be created, and a target file of a selected figure that
+is an existing directory. An `ArgumentError` thrown while a figure is drawn or exported is
+rethrown as an `ErrorException` naming the figure; other exceptions pass unchanged.
 """
 function main(
     args::Vector{String} = ARGS;
@@ -1520,9 +1617,32 @@ function main(
         check_raster(settings)
     end
     directory = abspath(out_dir)
-    mkpath(directory)
+    (ispath(directory) && !isdir(directory)) &&
+        throw(ArgumentError("--out-dir '$out_dir' exists and is not a directory"))
+    try
+        mkpath(directory)
+    catch err
+        err isa Union{SystemError, Base.IOError} || rethrow()
+        throw(
+            ArgumentError(
+                "--out-dir '$out_dir' cannot be created: $(sprint(showerror, err))",
+            ),
+        )
+    end
+    # every target is checked before the first figure is drawn
     for figure in selected
-        path = render(figure, settings, directory)
+        target = joinpath(directory, figure.name * "." * settings.format)
+        isdir(target) &&
+            throw(ArgumentError("$target is a directory: no figure can be written there"))
+    end
+    for figure in selected
+        # a failure inside the drawing or the export is not a fault of the command line
+        path = try
+            render(figure, settings, directory)
+        catch err
+            err isa ArgumentError || rethrow()
+            error("drawing $(figure.name) failed: $(err.msg)")
+        end
         printed = print_width(figure.canvas[1])
         println(io, @sprintf("%-16s %5.1f mm  %s", figure.name, printed, path))
     end
