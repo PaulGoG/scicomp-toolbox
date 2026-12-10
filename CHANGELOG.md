@@ -30,9 +30,10 @@ a change belongs to it.
   as numbers. Reported, and not counted: a matrix that GitHub rejects (a key that is no
   list or has no values, an empty entry, an `exclude` key that is no key of the matrix);
   one whose jobs are known only when the workflow runs (a key, an `include` or an
-  `exclude` that is an expression as a whole, or any expression beside `include` or
-  `exclude` entries); one with a plain scalar that YAML 1.1 and YAML 1.2 read as
-  different values, such as `016` or a date; and one that generates more than 256 jobs.
+  `exclude` that is an expression as a whole, an expression as a key or as a whole item
+  of a list, or any expression beside `include` or `exclude` entries); one with a scalar
+  in a form that YAML 1.1 and YAML 1.2 can read as different values, such as `016`,
+  `08` or a date; and one that generates more than 256 jobs.
 - `launch-check`, `citation`: a DOI written as its resolver URL is a finding; for the
   badges such a DOI is read without the prefix, and arXiv numbers of before April 2007
   (`hep-th/9901001`) are read as well.
