@@ -1,14 +1,18 @@
 using Pkg
 Pkg.activate(@__DIR__; io = devnull)
 # A manifest resolved before the project file last changed can hold versions that its
-# [compat] entries no longer admit, and Julia would load them. It is resolved again at
-# the versions it holds, which needs no network; where a bound excludes one of them that
-# fails, and every package is left free to move, as in a new clone.
+# [compat] entries no longer admit, and Julia would load them. It is resolved again at the
+# versions it holds, which needs no network. Where the resolver refuses, as it does when a
+# bound excludes one of them, every package is left free to move, as in a new clone, and a
+# line on stderr says so. Any other failure ends the script: an interrupt, a download that
+# failed or a tree that cannot be written is no reason to move versions.
+# Pkg.Resolve.ResolverError is what the resolver throws from Julia 1.10 to 1.14; it is not
+# exported.
 if Pkg.is_manifest_current(@__DIR__) === false
     try
         Pkg.resolve(; io = devnull)
     catch err
-        err isa InterruptException && rethrow()
+        err isa Pkg.Resolve.ResolverError || rethrow()
         println(
             stderr,
             "activate: the manifest of ",

@@ -127,43 +127,63 @@ manifest is written, and none is tracked.
 Every `activate.jl` resolves the manifest of its environment again when the project file
 of that environment has changed since it was resolved, after a raised `[compat]` bound
 for instance: at the versions the manifest holds where the bounds still admit them, and
-with every package free to move, and one line on stderr, where that fails, as it does
-when a bound excludes one. `Pkg.instantiate` only warns about such a manifest, and Julia
-loads the versions it names whether `[compat]` admits them or not. Before Julia 1.11
+with every package free to move, and one line on stderr, where the resolver refuses, as
+it does when a bound excludes one. Any other failure of the resolution ends the script:
+an interrupt, a download that failed or a tree that cannot be written is no reason to
+move versions. `Pkg.instantiate` only warns about such a manifest, and Julia loads the
+versions it names whether `[compat]` admits them or not. Before Julia 1.11
 `Pkg.is_manifest_current` takes no path, hence the branch on `VERSION` in the scripts.
+The refusal of the resolver is told from other failures by its type,
+`Pkg.Resolve.ResolverError`, which Pkg does not export; it is the type thrown from Julia
+1.10 to 1.14, and the suite fails where that changes.
 
 `test/`, `docs/` and `bench/` take the package by path, and Pkg judges their manifests
 by their own project files: a dependency added to the package, or a bound changed in its
 `Project.toml`, would not reach them, and the package would fail to load with "does not
 have ... in its dependencies" or run on a version its bound excludes. From Julia 1.11 on
-their scripts therefore resolve a manifest at every activation, in the same two steps.
-Where nothing has changed that costs the time of a resolution, a quarter of a second
-for a small environment and a few seconds for one of some hundred packages, and the
-manifest is not written. Where the manifest can be neither resolved nor updated, and
-the project file of the environment itself has not changed since the manifest was
-written, a second line on stderr says so and the script goes on with the manifest that
-is there: without a registry or a network, or in a tree that cannot be written, that is
-the manifest such an environment loaded before. Where its own project file has changed,
-the script ends in the error, as the root script does. On Julia 1.10 the scripts
-develop the package at every run, which resolves the environment each time, without a
-line on stderr.
+their scripts therefore resolve a manifest at every activation. Where nothing has
+changed that costs the time of a resolution, a quarter of a second for a small
+environment and a few seconds for one of some hundred packages, and the manifest is not
+written. Where the resolver refuses, the environment is updated as a whole, with the line
+on stderr; where the update fails as well, a second line says so and the script goes on
+with the manifest that is there. Where the resolution fails for another reason, as
+without a registry or in a tree that cannot be written, nothing is updated: one line
+says so and the script goes on with the manifest the environment loaded before. It does
+not go on after an interrupt, also one that reaches it inside the error of a task of
+Pkg, nor where Pkg reads the project file of the environment itself as changed since the
+manifest was written: the script then ends in the error, as the root script does. On
+Julia 1.10 the scripts develop the package at every run, which resolves the environment
+each time, without a line on stderr.
 
 What this does not cover:
 
 - A resolution at every activation follows the registry as well as the package. A held
-  version that has been withdrawn (yanked) no longer resolves, and with a network the
-  environment is then updated as a whole, with the line on stderr.
-- The update is tried whatever made the resolution fail, also where it cannot help, as
-  in a tree that cannot be written; with a network it refreshes the registry each time.
-  And an update that fails after it has written the manifest, as when a package then
-  fails to build, leaves the updated manifest behind the second line.
-- On Julia 1.10 the package is developed into the manifest of `docs/` and `bench/` at
-  every run: there such an environment is not activated in a tree that cannot be
-  written, nor under a bound of the package that no version meets.
-- A manifest written by another Julia minor can count as stale without any change: one
-  written by 1.13 reads as current on 1.12 and as stale on 1.11 and 1.10, and one
-  written by 1.10 as stale on all three. Going back and forth between the floor and the
-  release on one tree resolves the environment at every switch.
+  version that the registry no longer knows does not resolve, and the environment is
+  then updated as a whole, with the line on stderr. Whether a version that was only
+  withdrawn (yanked) is refused in the same way has not been tried.
+- An update that fails after it has written the manifest, as when a package then fails
+  to build, leaves the updated manifest behind the second line. An update needs no
+  network where the depot already holds newer versions: it then moves every package by
+  the registry as installed.
+- Pkg tells a changed project file by a hash that it does not compute alike in every
+  Julia minor; from 1.13.1 on the `[sources]` table is part of it. After a change of the
+  Julia minor, in either direction, the manifest of an auxiliary environment therefore
+  reads as stale although nothing has changed: it is resolved for the Julia that runs,
+  and in a tree that cannot be written the script ends in the error instead of going on.
+  The manifest of the root environment, which has no `[sources]`, reads as current
+  between 1.12 and 1.13 and as stale against 1.11 and 1.10. Going back and forth between
+  the floor and the release on one tree resolves the environments at every switch.
+- A manifest without a `project_hash`, as one written by hand, is not resolved again:
+  Pkg does not say whether it is current, and the scripts leave it to `Pkg.instantiate`.
+- An interrupt while Pkg installs packages is not always answered by Pkg itself: on
+  Julia 1.13.5 one activation in sixteen interrupted there kept waiting, a second
+  interrupt included, and another went on to its end. The scripts cannot help that; what
+  they do is move no version after an interrupt.
+- On Julia 1.10 the package is developed at every run, into the manifest of `docs/` and
+  `bench/` and into a temporary copy of the environment of `test/`: there such an
+  environment is not activated in a tree that cannot be written (`docs/`, `bench/`), nor
+  under a bound of the package that no version meets, nor without the versions it needs
+  in the depot.
 - The first activation after a change writes the manifest. Processes started in
   parallel on such a tree each write it: activate once before starting them.
 

@@ -268,16 +268,19 @@ end
     falls_back_checks(dir, environment, name, bound; julia) -> Nothing
 
 Tests of what the `activate.jl` of the auxiliary `environment` of the generated package
-`dir` does, from Julia 1.11 on, where its manifest can be neither resolved nor updated,
-each in a copy of `dir` that keeps its manifests. `name` is a registered dependency of
-the package and `bound` its `[compat]` entry.
+`dir` does, from Julia 1.11 on, where its manifest cannot be resolved again, each in a
+copy of `dir` that keeps its manifests. `name` is a registered dependency of the package
+and `bound` its `[compat]` entry.
 
 With the bound of the package set to a version no registry has, the project file of the
-environment unchanged: two lines on stderr, the manifest as it was, and the environment
-activated. The same for a manifest written by another patch release of Julia in a tree
-that cannot be written, where the resolution would rewrite it. With a bound in the
-project file of the environment itself that nothing meets: the first line and an error,
-as in the root script.
+environment unchanged: the resolver refuses twice, two lines on stderr, the manifest as
+it was, and the environment activated. For a manifest written by another patch release
+of Julia in a tree that cannot be written, where the resolution would rewrite it: no
+refusal of the resolver, so no update is tried, one line, the manifest as it was, and the
+environment activated. With a bound in the project file of the environment itself that
+nothing meets: the first line and an error, as in the root script. And in a tree that
+cannot be written under a changed project file of the environment itself: the error,
+without a line and without an update.
 """
 function falls_back_checks(
     dir::AbstractString,
@@ -289,6 +292,8 @@ function falls_back_checks(
     first_line = "activate: the manifest of $environment does not resolve at its versions ("
     second_line = "activate: $environment could not be updated either ("
     kept = "); going on with its manifest as it is\n"
+    third_line = "activate: the manifest of $environment could not be resolved again ("
+    left = "); going on with it as it is\n"
     fresh() = (copy = joinpath(mktempdir(), basename(dir)); cp(dir, copy); copy)
 
     copy = fresh()
@@ -327,7 +332,22 @@ function falls_back_checks(
     else
         status, _, err = activation(copy, environment; julia)
         @test status == 0
-        @test occursin(first_line, err) && occursin(second_line, err)
+        @test occursin(third_line, err) && occursin(left, err)
+        @test !occursin(first_line, err) && !occursin(second_line, err)
+        @test read(manifest, String) == before
+        # the same tree under a project file of the environment that has changed: Pkg
+        # reads the manifest as stale, and the script ends in what stopped the resolution
+        run(`chmod -R u+w $copy`)
+        own_path = joinpath(copy, environment, "Project.toml")
+        own = read(own_path, String)
+        package = TOML.parsefile(joinpath(copy, "Project.toml"))["name"]
+        @test count("[compat]\n", own) == 1
+        write(own_path, replace(own, "[compat]\n" => "[compat]\n$package = \"0\"\n"))
+        @test activation(copy, environment; julia, activate = false)[2] == "false"
+        run(`chmod -R a-w $copy`)
+        status, _, err = activation(copy, environment; julia)
+        @test status != 0
+        @test !occursin("activate:", err)
         @test read(manifest, String) == before
     end
     run(`chmod -R u+w $copy`)
@@ -879,6 +899,18 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
             script -> count("going on with its manifest as it is", script) == 1,
             scripts[2:4],
         )
+        # an update only where the resolver has refused; an interrupt, which can arrive
+        # inside the error of a task of Pkg, ends every script
+        @test count("err isa Pkg.Resolve.ResolverError || rethrow()", scripts[1]) == 1
+        @test all(
+            script -> count("if err isa Pkg.Resolve.ResolverError", script) == 1,
+            scripts[2:4],
+        )
+        @test all(
+            script -> count("occursin(\"InterruptException\", shown)", script) == 2,
+            scripts[2:4],
+        )
+        @test all(script -> count("could not be resolved again", script) == 1, scripts[2:4])
         # the gallery of FigureStandard takes its package by path as well: its script is
         # that of an auxiliary environment without the branch for Julia 1.10
         template =

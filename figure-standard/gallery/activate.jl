@@ -3,40 +3,57 @@ Pkg.activate(@__DIR__; io = devnull)
 # FigureStandard is taken by path, and whether a manifest is current is judged by the
 # project file of this environment alone: a bound or a dependency changed in the package
 # would not be seen. A manifest is therefore resolved again at every activation, at the
-# versions it holds. Where that fails, as it does when a bound excludes one of them, every
-# package is left free to move, as in a new clone, and a line on stderr says so. Where
-# that fails as well, and the project file of this environment has not changed since its
-# manifest was written, a second line says so and the script goes on with the manifest
-# that is there: without a registry or a network, or in a tree that cannot be written,
-# that is the manifest of before. Where the project file has changed, the script ends in
-# the error, as the root script does.
+# versions it holds. Where the resolver refuses, as it does when a bound excludes one of
+# them, every package is left free to move, as in a new clone, and a line on stderr says so;
+# where that fails as well, a second line says so and the script goes on with the manifest
+# that is there. Where the resolution fails for another reason, as without a registry or in
+# a tree that cannot be written, no version is moved: a line says so and the script goes on
+# with the manifest as it is. It does not go on after an interrupt, which can arrive inside
+# the error of a task of Pkg, whose text then names it, nor where Pkg reads the project file
+# of this environment itself as changed since the manifest was written, which it also does
+# after a change of the Julia minor: the script then ends in the error, as the root script
+# does. Pkg.Resolve.ResolverError is what the resolver throws from Julia 1.10 to 1.14; it is
+# not exported.
 let current = Pkg.is_manifest_current(@__DIR__)
     if current !== nothing
         try
             Pkg.resolve(; io = devnull)
         catch err
-            err isa InterruptException && rethrow()
-            println(
-                stderr,
-                "activate: the manifest of ",
-                basename(@__DIR__),
-                " does not resolve at its versions (",
-                first(split(sprint(showerror, err), '\n')),
-                "); updating the environment",
-            )
-            try
-                Pkg.update(; io = devnull)
-            catch again
-                # where the project file of this environment itself has changed there is
-                # no going on, as in the root script
-                (again isa InterruptException || current === false) && rethrow()
+            shown = sprint(showerror, err)
+            occursin("InterruptException", shown) && rethrow()
+            if err isa Pkg.Resolve.ResolverError
                 println(
                     stderr,
-                    "activate: ",
+                    "activate: the manifest of ",
                     basename(@__DIR__),
-                    " could not be updated either (",
-                    first(split(sprint(showerror, again), '\n')),
-                    "); going on with its manifest as it is",
+                    " does not resolve at its versions (",
+                    first(split(shown, '\n')),
+                    "); updating the environment",
+                )
+                try
+                    Pkg.update(; io = devnull)
+                catch again
+                    shown = sprint(showerror, again)
+                    (occursin("InterruptException", shown) || current === false) &&
+                        rethrow()
+                    println(
+                        stderr,
+                        "activate: ",
+                        basename(@__DIR__),
+                        " could not be updated either (",
+                        first(split(shown, '\n')),
+                        "); going on with its manifest as it is",
+                    )
+                end
+            else
+                current === false && rethrow()
+                println(
+                    stderr,
+                    "activate: the manifest of ",
+                    basename(@__DIR__),
+                    " could not be resolved again (",
+                    first(split(shown, '\n')),
+                    "); going on with it as it is",
                 )
             end
         end
