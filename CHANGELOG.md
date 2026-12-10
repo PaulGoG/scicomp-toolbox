@@ -23,10 +23,13 @@ a change belongs to it.
   beside one was left 1 unit wide when the padding below was widened. Rows sized by
   `Auto(ratio)` or by fixed heights, with gaps of fixed size, are served as before, and
   so is a `Relative` row in a nested layout.
-- `FigureStandard` 0.3.0: in `fit_margins!` a canvas takes the height of its rows only
-  where the layout measures that height again afterwards. Beside an open row, a row
-  under half a unit high is held at one unit by GridLayoutBase, and the layout then
-  measures a unit more than any canvas has: every call raised the canvas by a unit.
+- `FigureStandard` 0.3.0: in `fit_margins!` a canvas takes the height of its rows in one
+  step, and only where the layout measures no more than that height afterwards. Beside
+  an open row, a row under half a unit high is held at one unit by GridLayoutBase, and
+  the layout then measures a unit more than any canvas has: every call raised the canvas
+  by a unit. The one step also leaves a canvas lower than its rows where a second step
+  would have come to rest, as under a fixed row higher than the canvas with open rows
+  of unequal shares below it; `layout_findings` reports the strings beyond it.
 - `FigureStandard` 0.3.0: the documentation of `fit_margins!` no longer says that
   `layout_findings` reports whatever is left out on a figure the function leaves as it
   is. It reports the strings outside the axes that reach beyond the canvas there, and
