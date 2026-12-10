@@ -821,11 +821,15 @@ Give the layout of `fig` the `padding` (left, right, bottom, top) and let the la
 follow. Rows of fixed height cannot give way: the canvas takes the height its layout then
 measures, never less than `least_height`, at its width.
 
-A greater height is taken only where the layout measures that height again once it has
-it. Where it measures more, its rows follow the canvas, and a canvas that followed them
-would be raised by every call: it keeps the height it had. So it is beside an open row
-with a row that GridLayoutBase holds at its least height of one unit, which adds that
-unit to whatever the canvas has.
+A greater height is taken in one step, and only where the layout measures no more than
+that height once the canvas has it. Where it measures more, the canvas is set back to
+the height it had: its rows follow the canvas, and the canvas does not follow them in
+turn. Beside an open row, a row that GridLayoutBase holds at its least height of one
+unit adds that unit to whatever the canvas has, and a canvas that followed would be
+raised by every call. The step is also turned down where a second one would have come
+to rest: under a fixed row higher than the canvas, open rows of unequal shares leave
+their least height one after the other, and the layout measures a unit more once. Such
+a canvas stays lower than its rows.
 """
 function set_padding!(fig::Figure, padding, least_height)
     fig.layout.alignmode = Makie.GridLayoutBase.Outside(padding...)
@@ -1055,9 +1059,10 @@ label of the x-axis up to 46 units wide, four digits. A label with an exponent a
 upper end, a wider last tick label or a turned one is given room. A canvas whose rows have fixed heights, after
 [`size_to_panels!`](@ref), grows in height by what is added above and below once the
 room it has is used; its width is kept, and it never becomes lower than it was. One that
-is lower than its rows need takes their height first. A height is taken only where the
-layout measures it again afterwards: where the rows follow the canvas, it keeps the
-height it has.
+is lower than its rows need takes their height first, in one step, and only where the
+layout measures no more than that height afterwards: where the rows follow the canvas,
+or would come to rest a step later, it keeps the height it has, and `layout_findings`
+reports the strings left beyond it.
 
 The sides are widened one after the other, each in six passes at most, since the layout
 changes with the padding: a string attached to its panel moves by what is added on its

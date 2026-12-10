@@ -371,18 +371,21 @@ on the way the layout of Makie 0.24 can fail to come to rest
 one size follows another is left as it is, padding and canvas: there a wider padding or
 a canvas raised to the height of its rows can leave an axis a unit wide, or the canvas
 grows with every call. That holds for a row or column of `Aspect` size, at any depth;
-for a `Label` wrapped to its width (`word_wrap = true`), whose height follows the width
-of its column; for an `Axis` whose limits follow its frame (`autolimitaspect`), whose
-tick labels change with its height; and for a row of the layout of the figure, or a gap
-between two of its rows, of `Relative` size, which follows the canvas while the canvas
-follows its rows. Rows sized in proportion to one another, `Auto(ratio)`, or by fixed
+for a `Label` in the layout that is wrapped to its width (`word_wrap = true`), whose
+height follows the width of its column; for an `Axis` in the layout whose limits follow
+its frame (`autolimitaspect`), whose tick labels change with its height; and for a row
+of the layout of the figure, or a gap between two of its rows, of `Relative` size, which
+follows the canvas while the canvas follows its rows. A label or an axis placed by a
+bounding box of its own, as an inset can be, stands in no cell and does not count. Rows sized in proportion to one another, `Auto(ratio)`, or by fixed
 heights, with gaps of fixed size, are served, and so is a `Relative` row in a layout
 nested in that of the figure. Of what is left out there `layout_findings` reports the
 strings outside the axes that reach beyond the canvas, not a frame that does, nor a
-string inside it. A canvas takes the height of its rows only where the layout measures
-that height again afterwards; beside an open row, a row under half a unit high is held
-at one unit by the layout, which then measures a unit more than any canvas has, and the
-canvas is left as it is. The axes counted are those the figure holds among its blocks:
+string inside it. A canvas takes the height of its rows in one step, and only where the
+layout measures no more than that height afterwards; otherwise it is left as it is.
+Beside an open row, a row under half a unit high is held at one unit by the layout,
+which then measures a unit more than any canvas has. And under a fixed row higher than
+the canvas, open rows of unequal shares can make the layout measure a unit more once,
+where a second step would have come to rest: that canvas stays lower than its rows. The axes counted are those the figure holds among its blocks:
 one made on the scene of the figure and placed in a cell by hand is not, and a widening
 can leave it without room.
 

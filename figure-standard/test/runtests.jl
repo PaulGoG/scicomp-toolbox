@@ -3763,6 +3763,43 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 before = (state(fig), FS.panel_sizes(fig))
                 @test fit_margins!(fig; margin = 40) isa Figure
                 @test (state(fig), FS.panel_sizes(fig)) == before
+                # The raise is one step. Under a row fixed at 400 on a canvas 300 high, two
+                # open rows without axes that share what is left as 1 to 2 leave the layout
+                # at rest at the height it first measures, and the canvas takes it. Shared
+                # as 1 to 4, the layout measures a unit more at that height, where it would
+                # rest: the step is turned down, the canvas stays lower than its rows, and
+                # the strings beyond it are reported
+                open_rows(share) = begin
+                    fig = Figure(; size = (700, 300))
+                    Axis(fig[1, 1])
+                    Box(fig[2, 1])
+                    Box(fig[3, 1])
+                    rowsize!(fig.layout, 1, Fixed(400))
+                    rowsize!(fig.layout, 3, Auto(share))
+                    Makie.update_state_before_display!(fig)
+                    fig
+                end
+                fig = open_rows(2)
+                measured = FS.layout_height(fig)
+                @test measured > 400
+                @test fit_margins!(fig) isa Figure
+                @test size(fig.scene) == (700, measured)
+                @test FS.layout_height(fig) == measured
+                @test !any(finding -> finding.kind == :canvas, layout_findings(fig))
+                raised = (state(fig), FS.panel_sizes(fig))
+                @test fit_margins!(fig) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == raised
+                fig = open_rows(4)
+                measured = FS.layout_height(fig)
+                resize!(fig, 700, measured)
+                @test FS.layout_height(fig) == measured + 1
+                resize!(fig, 700, 300)
+                before = (state(fig), FS.panel_sizes(fig))
+                for _ in 1:2
+                    @test fit_margins!(fig) isa Figure
+                    @test (state(fig), FS.panel_sizes(fig)) == before
+                end
+                @test any(finding -> finding.kind == :canvas, layout_findings(fig))
                 # An axis placed by a bounding box of its own stands in no cell, and no
                 # column follows its tick labels: with autolimitaspect on such an inset the
                 # figure is served
