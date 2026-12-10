@@ -22,13 +22,17 @@ a change belongs to it.
   throw.
 - `launch-check` reads the release comment of a `uses` value at the place YAML gives the
   value in the file, in place of patterns over lines. One comment serves the last value
-  of its line, a value that spans lines has none, and a workflow or composite action
-  with a merge key (`<<`), which GitHub does not accept, is reported.
+  of its line, a block scalar has none, and a workflow or composite action with a merge
+  key (`<<`), which GitHub does not accept, is reported. The positions are internals of
+  YAML.jl, which is pinned to one release for it.
 - `launch-check`, `ci-matrix`: `exclude` and `include` entries are matched as GitHub
   matches them, leaf by leaf, strings without regard to case and values of unlike types
-  as numbers. A matrix that GitHub rejects (a key without values, an empty entry, an
-  `exclude` key that is no key of the matrix) or that has more than 256 combinations is
-  reported and not counted.
+  as numbers. An expression among the values matches whatever an entry asks of it, so
+  that a version is counted only where GitHub runs it whatever the expression becomes.
+  A matrix that GitHub rejects (a key without values, an empty entry, an `exclude` key
+  that is no key of the matrix), one with a key, an `include` or an `exclude` that is an
+  expression as a whole, and one that generates more than 256 jobs are reported and not
+  counted.
 - `launch-check`, `citation`: a DOI written as its resolver URL is a finding; for the
   badges such a DOI is read without the prefix, and arXiv numbers of before April 2007
   (`hep-th/9901001`) are read as well.
@@ -52,15 +56,16 @@ a change belongs to it.
 
 ### Fixed
 
-- `FigureStandard` 0.3.1: `fit_margins!` no longer moves a frame beyond the canvas.
-  Columns whose widths are all set, beside an axis given a width or of `Fixed` size,
-  stand in the middle of what the padding leaves, so that padding added on one side
-  moved their frames out across the other: an axis 520 wide with long turned tick labels
-  on a canvas 700 wide came back with 276 units of padding on the left, its frame 48
-  units beyond the right edge, and nothing for `layout_findings` to report. A widening
-  after which the columns are wider than the canvas, and wider than before it, is now
-  taken back; the string is given the room the canvas has, and what is left of it is
-  reported.
+- `FigureStandard` 0.3.1: `fit_margins!` no longer moves a frame beyond the canvas. A
+  block of set width, an axis given one or one in columns of `Fixed` size, stands in the
+  middle of what the padding leaves it, so that padding added on one side moved it out
+  across the other: an axis 520 wide with long turned tick labels on a canvas 700 wide
+  came back with 276 units of padding on the left, its frame 48 units beyond the right
+  edge, and nothing for `layout_findings` to report. The same held for such an axis in a
+  cell over two columns and in a nested layout, where the columns of the figure say
+  nothing of it. A widening that moves a block beyond the canvas, an axis by its frame,
+  is now taken back: a string beside such a block is served while the block has room to
+  move, and one that needs more is left as it was and reported.
 - `FigureStandard` 0.3.1: a figure with a block made on its scene and put into a cell by
   hand (`ax = Axis(fig.scene); fig[1, 2] = ax`) is left as it is by `fit_margins!` and
   refused by `size_to_panels!`. The figure does not hold such a block among its own, so
