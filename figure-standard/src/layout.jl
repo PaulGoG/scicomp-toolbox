@@ -909,7 +909,10 @@ function layout_padding(fig::Figure)
     return Float64[padding.left, padding.right, padding.bottom, padding.top]
 end
 
-"The padding of the layout of `fig` ([`layout_padding`](@ref)), `nothing` where it carries none as `Outside` padding."
+"""
+The padding of the layout of `fig` ([`layout_padding`](@ref)), `nothing` where the
+layout carries none as `Outside` padding.
+"""
 layout_padding_or_nothing(fig::Figure) =
     fig.layout.alignmode[] isa Makie.GridLayoutBase.Outside ? layout_padding(fig) : nothing
 
