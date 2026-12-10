@@ -21,9 +21,6 @@ hardware_benchmark_*
 # [compat] bounds of its Project.toml
 Manifest*.toml
 
-# lock of an activation script while it resolves its environment
-.activate.pid
-
 # editor and OS metadata
 *.swp
 *~
