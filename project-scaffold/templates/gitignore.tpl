@@ -1,6 +1,9 @@
 # manifests are not tracked: an environment is resolved where it runs, within the
 # [compat] bounds of its Project.toml
 Manifest*.toml
+
+# lock of an activation script while it resolves its environment
+.activate.pid
 <<IGNORE_RUNS>>
 # documentation build
 docs/build/

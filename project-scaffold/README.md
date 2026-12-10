@@ -80,7 +80,7 @@ Spectra/
 │   └── workflows/
 │       ├── CI.yml          # tests on the compat floor and the stable release, coverage, documentation
 │       └── Format.yml      # JuliaFormatter gate with the pinned version
-├── .gitignore              # manifests, documentation build, coverage; /data/ and /plots/ with the pipeline
+├── .gitignore              # manifests, activation lock, documentation build, coverage; /data/ and /plots/ with the pipeline
 ├── .JuliaFormatter.toml
 ├── CITATION.cff
 ├── LICENSE
@@ -124,29 +124,41 @@ temporary copy of the test environment, since a package developed into
 `test/Manifest.toml` makes `Pkg.test` refuse to merge the projects on Julia 1.10. No
 manifest is written, and none is tracked.
 
-Every `activate.jl` resolves the manifest of its environment again when the project file
-of that environment has changed since it was resolved, after a raised `[compat]` bound
-for instance: at the versions the manifest holds where the bounds still admit them, and
-with every package free to move, and one line on stderr, where that fails, as it does
-when a bound excludes one. `Pkg.instantiate` only warns about such a manifest, and Julia
-loads the versions it names whether `[compat]` admits them or not. Before Julia 1.11
-`Pkg.is_manifest_current` takes no path, hence the branch on `VERSION` in the scripts.
+The root `activate.jl` resolves the manifest of its environment again when the project
+file has changed since it was resolved, after a raised `[compat]` bound for instance: at
+the versions the manifest holds where the bounds still admit them, and with every
+package free to move, and one line on stderr, where that fails, as it does when a bound
+excludes one. `Pkg.instantiate` only warns about such a manifest, and Julia loads the
+versions it names whether `[compat]` admits them or not. Before Julia 1.11
+`Pkg.is_manifest_current` takes no path, hence the branch on `VERSION` in the script.
+
+`test/`, `docs/` and `bench/` take the package by path, and Pkg judges their manifests
+by their own project files: a dependency added to the package, or a bound changed in its
+`Project.toml`, would not reach them. From Julia 1.11 on their scripts therefore resolve
+a manifest at every activation, in the same two steps; where nothing has changed that
+costs the time of a resolution without network, a quarter of a second for a small
+environment and a few seconds for one of some hundred packages. On Julia 1.10 they
+develop the package at every run, which resolves the environment each time, without a
+line on stderr.
+
+While it resolves and instantiates, an activation script holds a lock, the pidfile
+`.activate.pid` beside the project file, which `.gitignore` names: processes started
+together, as the tasks of a job array are, wait for one another instead of each writing
+the manifest. A lock left behind by a process that was killed is taken over after half
+a minute, one from another host, whose process cannot be asked, after two and a half. In
+a directory that cannot be written, as in a container image, no lock is taken and no
+manifest is written; an environment that is current there is activated as before. On
+Julia 1.10 `test/activate.jl` works in a temporary copy of its environment and takes
+none.
 
 What this does not cover:
 
-- `test/`, `docs/` and `bench/` take the package by path, and Pkg judges their manifests
-  by their own project files. From Julia 1.11 on, a dependency added to the package or
-  a bound changed in its `Project.toml` does not reach them: the scripts go on with the
-  old manifest, and a new dependency ends in "does not have ... in its dependencies".
-  `Pkg.resolve()` in that environment, or removing its manifest, follows the package.
-  On Julia 1.10 their scripts develop the package at every run, which resolves the
-  environment each time, without a line on stderr.
 - A manifest written by another Julia minor can count as stale without any change: one
   written by 1.13 reads as current on 1.12 and as stale on 1.11 and 1.10, and one
   written by 1.10 as stale on all three. Going back and forth between the floor and the
   release on one tree resolves the environment at every switch.
-- The first activation after a change writes the manifest. Processes started in
-  parallel on such a tree each write it: activate once before starting them.
+- The lock is that of the activation scripts. `Pkg` commands given by hand, and
+  `Pkg.test`, do not take it.
 
 ## Before the launch
 

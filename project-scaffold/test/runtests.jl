@@ -208,6 +208,110 @@ function stale_manifest_checks(
     return nothing
 end
 
+"""
+    follows_package_checks(dir, environment, name, bound; julia, resolves) -> Nothing
+
+Tests that the `activate.jl` of the auxiliary `environment` of the generated package
+`dir` follows a change in the project file of the package, which it takes by path, in a
+copy of `dir` that keeps its manifests. First the package gains a dependency, the
+standard library Dates: the manifest of the environment is current by its own project
+file, and has to name Dates under the package afterwards. Then the `[compat]` entry
+`bound` of the registered dependency `name` of the package is set below the version the
+manifest of the environment holds: it has to hold an older one afterwards. `resolves`
+says whether the script resolves the manifest itself, as from Julia 1.11 on, and then
+has to say on stderr that it did not resolve; before that the package is developed at
+every run, without a word.
+"""
+function follows_package_checks(
+    dir::AbstractString,
+    environment::AbstractString,
+    name::AbstractString,
+    bound::AbstractString;
+    julia::Cmd = Base.julia_cmd(),
+    resolves::Bool = true,
+)
+    copy = joinpath(mktempdir(), basename(dir))
+    cp(dir, copy)
+    place = joinpath(copy, environment)
+    project_path = joinpath(copy, "Project.toml")
+    generated = read(project_path, String)
+    package = TOML.parse(generated)["name"]
+    of_package() =
+        only(TOML.parsefile(joinpath(place, "Manifest.toml"))["deps"][package])["deps"]
+    @test activation(copy, environment; julia)[1] == 0
+    @test !("Dates" in of_package())
+    @test count("[deps]\n", generated) == 1
+    gained = replace(
+        generated,
+        "[deps]\n" => "[deps]\nDates = \"ade2ca70-3891-5945-98fb-dc099432e06a\"\n",
+    )
+    write(project_path, gained)
+    status, _, err = activation(copy, environment; julia)
+    @test status == 0
+    @test !occursin("activate:", err)
+    @test "Dates" in of_package()
+    entry = "$name = \"$bound\""
+    @test count(entry, gained) == 1
+    held = held_version(place, name)
+    write(project_path, replace(gained, entry => "$name = \"< $held\""))
+    status, _, err = activation(copy, environment; julia)
+    @test status == 0
+    @test occursin(
+        "activate: the manifest of $environment does not resolve at its versions (",
+        err,
+    ) == resolves
+    @test VersionNumber(held_version(place, name)) < VersionNumber(held)
+    return nothing
+end
+
+"""
+    activation_under_lock(dir; julia, hold = 6) -> Tuple{Int, Float64, Bool}
+
+Exit status and wall time [s] of an activation of the root environment of the generated
+package `dir` that is started while another process holds the lock of that environment,
+`.activate.pid`, for `hold` seconds more, and whether that process ended well.
+"""
+function activation_under_lock(
+    dir::AbstractString;
+    julia::Cmd = Base.julia_cmd(),
+    hold::Real = 6,
+)
+    code = """
+    using FileWatching: FileWatching
+    lock = FileWatching.Pidfile.mkpidlock(ARGS[1]; stale_age = 30)
+    println("held")
+    sleep($hold)
+    close(lock)
+    """
+    pidfile = joinpath(dir, ".activate.pid")
+    holder = open(`$julia --startup-file=no -e $code $pidfile`)
+    line = readline(holder)
+    began = time()
+    status = line == "held" ? activation(dir, ""; julia)[1] : -1
+    elapsed = time() - began
+    wait(holder)
+    return status, elapsed, success(holder)
+end
+
+"Whether a file can be made in `dir`, which a mode of 0555 does not settle for root."
+function can_write(dir::AbstractString)
+    probe = joinpath(dir, "probe")
+    try
+        touch(probe)
+    catch err
+        err isa Base.IOError || rethrow()
+        return false
+    end
+    rm(probe)
+    return true
+end
+
+"Lines of `text` that are no comments, on one line with single spaces."
+code_of(text::AbstractString) = replace(
+    join(filter(line -> !startswith(lstrip(line), "#"), split(text, '\n')), ' '),
+    r"\s+" => " ",
+)
+
 "Statuses of the launch check of `dir`: check id => `ok`, `FAIL`, `note` or `waived`."
 function launch_statuses(dir::AbstractString, slug::AbstractString)
     script = joinpath(TOOLBOX, "launch-check", "launch-check.jl")
@@ -268,6 +372,31 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
         @test floor_command(link) == Cmd([link])
         @test julia_status(dir, ["-e", "exit(0)"]; julia = floor_command(link)) == 0
         @test floor_command("julia +lts") == `julia +lts`
+    end
+
+    @testset "activation scripts of the workbench" begin
+        # the templates carry the lines of the scripts of the workbench. The tools
+        # activate by one text; the root template differs from it by its question to
+        # Pkg, asked in two ways for a floor of Julia 1.10, and the gallery of
+        # FigureStandard, which takes its package by path, by asking whether there is a
+        # manifest at all
+        tools =
+            filter(name -> isfile(joinpath(TOOLBOX, name, "activate.jl")), readdir(TOOLBOX))
+        @test "project-scaffold" in tools
+        script = code_of(read(joinpath(TOOLBOX, "project-scaffold", "activate.jl"), String))
+        @test all(
+            name -> code_of(read(joinpath(TOOLBOX, name, "activate.jl"), String)) == script,
+            tools,
+        )
+        template = code_of(read(joinpath(TOOL_DIR, "templates", "activate.jl.tpl"), String))
+        question = "(VERSION < v\"1.11\" ? Pkg.is_manifest_current() : Pkg.is_manifest_current(@__DIR__))"
+        @test count(question, template) == 1
+        @test replace(template, question => "Pkg.is_manifest_current(@__DIR__)") == script
+        gallery = code_of(
+            read(joinpath(TOOLBOX, "figure-standard", "gallery", "activate.jl"), String),
+        )
+        @test count("=== false", script) == 1
+        @test gallery == replace(script, "=== false" => "!== nothing")
     end
 
     @testset "settings" begin
@@ -704,18 +833,20 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
         @test julia_status(dir, ["bench/benchmarks.jl"]) == 0
         @test julia_status(dir, ["docs/make.jl"]) == 0
         @test isfile(joinpath(dir, "docs", "build", "index.html"))
-        # a manifest older than its project file is resolved again by every activation
-        # script: the four end in the same lines, from the question about the manifest on
-        question = "(VERSION < v\"1.11\" ? Pkg.is_manifest_current() : Pkg.is_manifest_current(@__DIR__))"
+        # every activation script takes the lock and resolves in one place; the root
+        # script asks whether its manifest is older than its project file, those of the
+        # auxiliary environments, which take the package by path, whether there is one
         scripts = [
             texts[path] for path in
             ("activate.jl", "bench/activate.jl", "docs/activate.jl", "test/activate.jl")
         ]
-        @test all(script -> count(question, script) == 1, scripts)
-        endings = [script[first(findfirst(question, script)):end] for script in scripts]
-        @test all(==(first(endings)), endings)
-        @test occursin("Pkg.resolve(", first(endings))
-        @test endswith(first(endings), "Pkg.instantiate(; io=devnull)\n")
+        @test all(script -> count("mkpidlock(", script) == 1, scripts)
+        @test all(script -> count("Pkg.resolve(", script) == 1, scripts)
+        @test all(script -> count("Pkg.update(", script) == 1, scripts)
+        @test count("=== false", scripts[1]) == 1
+        @test !occursin("!== nothing", scripts[1])
+        @test all(script -> count("!== nothing", script) == 1, scripts[2:4])
+        @test all(script -> !occursin("=== false", script), scripts[2:4])
         # the root script and, where the auxiliary environments do not develop the
         # package first, that of bench/ are run on such a manifest
         stale_manifest_checks(dir, "", "DrWatson", root["compat"]["DrWatson"])
@@ -727,6 +858,34 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
                 bench["compat"]["BenchmarkTools"],
             )
         end
+        # bench/ follows a change in the project file of the package it takes by path
+        follows_package_checks(
+            dir,
+            "bench",
+            "DrWatson",
+            root["compat"]["DrWatson"];
+            resolves = VERSION >= v"1.11",
+        )
+        # an activation waits for the process that holds the lock of its environment
+        status, elapsed, held = activation_under_lock(dir; hold = 6)
+        @test (status, held) == (0, true)
+        @test elapsed >= 5
+        # and takes none in a directory that cannot be written, where a current
+        # environment is activated all the same
+        sealed = joinpath(mktempdir(), basename(dir))
+        cp(dir, sealed)
+        chmod(sealed, 0o555)
+        if can_write(sealed)
+            @info "unwritable directory not tested: this user writes into a mode of 0555"
+        else
+            @test activation(sealed, "")[1:2] == (0, "true")
+        end
+        chmod(sealed, 0o755)
+        # no lock is left behind
+        @test !any(
+            environment -> isfile(joinpath(dir, environment, ".activate.pid")),
+            ("", "bench", "docs", "test"),
+        )
         # the compat floor, when PROJECT_SCAFFOLD_FLOOR_JULIA names a Julia of its series:
         # the path of an executable (spaces allowed) or a command line such as `julia +lts`
         floor_julia = strip(get(ENV, "PROJECT_SCAFFOLD_FLOOR_JULIA", ""))
@@ -758,6 +917,14 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
                 "DrWatson",
                 root["compat"]["DrWatson"];
                 julia,
+            )
+            follows_package_checks(
+                floor_dir,
+                "bench",
+                "DrWatson",
+                root["compat"]["DrWatson"];
+                julia,
+                resolves = VersionNumber(series) >= v"1.11",
             )
         end
         # manifests and the built site are ignored: the tree is still clean
