@@ -379,7 +379,12 @@ follows its rows. Rows sized in proportion to one another, `Auto(ratio)`, or by 
 heights, with gaps of fixed size, are served, and so is a `Relative` row in a layout
 nested in that of the figure. Of what is left out there `layout_findings` reports the
 strings outside the axes that reach beyond the canvas, not a frame that does, nor a
-string inside it.
+string inside it. A canvas takes the height of its rows only where the layout measures
+that height again afterwards; beside an open row, a row under half a unit high is held
+at one unit by the layout, which then measures a unit more than any canvas has, and the
+canvas is left as it is. The axes counted are those the figure holds among its blocks:
+one made on the scene of the figure and placed in a cell by hand is not, and a widening
+can leave it without room.
 
 `layout_findings(fig; clearance = 0)` measures the figure as drawn and returns a
 `LayoutFinding` for each defect, with its `kind`, a `message` naming the strings and the

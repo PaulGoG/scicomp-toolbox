@@ -263,21 +263,19 @@ relative_heights(fig::Figure) =
 """
     layout_blocks(fig::Figure) -> Vector{Any}
 
-The blocks of `fig`: those it holds itself (`fig.content`), then those its layout holds
-at any depth without the figure knowing them, as a block made on the scene of the figure
-and placed in a cell by hand is.
+The blocks that stand in the layout of `fig`, at any depth of nested layouts, whether
+the figure holds them among its blocks (`fig.content`) or not, as it does not hold one
+made on its scene and placed in a cell by hand. A block placed by a bounding box of its
+own, as an inset can be, stands in no cell and is not among them: no row or column
+follows it.
 """
-function layout_blocks(fig::Figure)
-    blocks = Any[block for block in fig.content]
-    collect_blocks!(blocks, fig.layout)
-    return blocks
-end
+layout_blocks(fig::Figure) = collect_blocks!(Any[], fig.layout)
 
 function collect_blocks!(blocks, layout)
     for item in layout.content
         if item.content isa Makie.GridLayout
             collect_blocks!(blocks, item.content)
-        elseif !any(block -> block === item.content, blocks)
+        else
             push!(blocks, item.content)
         end
     end
@@ -287,10 +285,10 @@ end
 """
     wrapped_label(fig::Figure) -> Bool
 
-Whether `fig` holds a `Label` whose text is wrapped to its width (`word_wrap = true`),
-among its blocks or in its layout ([`layout_blocks`](@ref)). The height of such a label
-follows the width of its column: made narrower it can take another line, and the rows
-beside it give the height.
+Whether a `Label` whose text is wrapped to its width (`word_wrap = true`) stands in the
+layout of `fig` ([`layout_blocks`](@ref)). The height of such a label follows the width
+of its column: made narrower it can take another line, and the rows beside it give the
+height.
 """
 wrapped_label(fig::Figure) =
     any(block -> block isa Makie.Label && block.word_wrap[], layout_blocks(fig))
@@ -298,10 +296,10 @@ wrapped_label(fig::Figure) =
 """
     limits_follow_frame(fig::Figure) -> Bool
 
-Whether `fig` holds an `Axis` whose limits follow its frame (`autolimitaspect`), among
-its blocks or in its layout ([`layout_blocks`](@ref)). A lower frame then has other
-limits and other tick labels, wider or narrower, and the columns beside the axis take
-or give the difference: a change in height reaches the widths.
+Whether an `Axis` whose limits follow its frame (`autolimitaspect`) stands in the layout
+of `fig` ([`layout_blocks`](@ref)). A lower frame then has other limits and other tick
+labels, wider or narrower, and the columns beside the axis take or give the difference:
+a change in height reaches the widths.
 """
 limits_follow_frame(fig::Figure) =
     any(block -> block isa Axis && block.autolimitaspect[] !== nothing, layout_blocks(fig))
@@ -822,13 +820,25 @@ end
 Give the layout of `fig` the `padding` (left, right, bottom, top) and let the layout
 follow. Rows of fixed height cannot give way: the canvas takes the height its layout then
 measures, never less than `least_height`, at its width.
+
+A greater height is taken only where the layout measures that height again once it has
+it. Where it measures more, its rows follow the canvas, and a canvas that followed them
+would be raised by every call: it keeps the height it had. So it is beside an open row
+with a row that GridLayoutBase holds at its least height of one unit, which adds that
+unit to whatever the canvas has.
 """
 function set_padding!(fig::Figure, padding, least_height)
     fig.layout.alignmode = Makie.GridLayoutBase.Outside(padding...)
     # the layout follows a changed padding only after update!
     Makie.GridLayoutBase.update!(fig.layout)
-    canvas = (size(fig.scene)[1], max(layout_height(fig), least_height))
-    size(fig.scene) == canvas || resize!(fig, canvas...)
+    width, height = size(fig.scene)
+    measured = max(layout_height(fig), least_height)
+    if measured > height
+        resize!(fig, width, measured)
+        layout_height(fig) > measured && resize!(fig, width, height)
+    elseif measured < height
+        resize!(fig, width, measured)
+    end
     return fig
 end
 
@@ -1045,7 +1055,9 @@ label of the x-axis up to 46 units wide, four digits. A label with an exponent a
 upper end, a wider last tick label or a turned one is given room. A canvas whose rows have fixed heights, after
 [`size_to_panels!`](@ref), grows in height by what is added above and below once the
 room it has is used; its width is kept, and it never becomes lower than it was. One that
-is lower than its rows need takes their height first.
+is lower than its rows need takes their height first. A height is taken only where the
+layout measures it again afterwards: where the rows follow the canvas, it keeps the
+height it has.
 
 The sides are widened one after the other, each in six passes at most, since the layout
 changes with the padding: a string attached to its panel moves by what is added on its
@@ -1089,10 +1101,10 @@ reason a figure in which one size follows another is left as it is, padding and 
 whatever its strings need ([`follows_another`](@ref)):
 
   - one with a row or a column of `Aspect` size, at any depth;
-  - one with a `Label` wrapped to its width (`word_wrap = true`), whose height follows
-    the width of its column;
-  - one with an `Axis` whose limits follow its frame (`autolimitaspect`), whose tick
-    labels, and with them the widths beside it, change with its height;
+  - one with a `Label` wrapped to its width (`word_wrap = true`) in its layout, whose
+    height follows the width of its column;
+  - one with an `Axis` in its layout whose limits follow its frame (`autolimitaspect`),
+    whose tick labels, and with them the widths beside it, change with its height;
   - one in which a row of the layout of the figure, or a gap between two of its rows,
     has a `Relative` size, a share of what the canvas leaves its rows: where the rows
     are higher than the canvas it would take their height, that share would grow with
@@ -1105,6 +1117,10 @@ size, are served, and so is a `Relative` row in a layout nested in that of the f
 Of what is left out in these figures `layout_findings` reports the strings outside the
 axes that reach beyond the canvas; a frame that does, and a string inside it, are
 reported by none of its kinds.
+
+The axes counted, for the room, for what a pass may take and for the floors, are those
+the figure holds among its blocks. One made on the scene of the figure and placed in a
+cell by hand is not among them, and a widening can leave it without room.
 
 Throws `ArgumentError` when `margin` is negative, not finite or a `Bool`, when
 `least_panel` is not a number from 0 to 1 or is a `Bool`, when the padding is to be

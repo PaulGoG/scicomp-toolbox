@@ -3708,6 +3708,80 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test fit_margins!(fig; margin = 40) isa Figure
                 @test (state(fig), FS.panel_sizes(fig)) == before
                 @test isempty(seen)
+                # A row under half a unit high beside open rows is held at one unit by
+                # GridLayoutBase once the rows are solved, and the layout then measures a
+                # unit more than the canvas has, whatever its height: every call raised the
+                # canvas by a unit. The canvas takes a height only where the layout measures
+                # that height again; the unit by which the rows then pass the canvas can
+                # still cost a tick label its margin, which padding serves
+                thin(height) = begin
+                    fig = Figure(; size = (700, 300))
+                    Axis(fig[1, 1])
+                    Axis(fig[3, 1])
+                    rowsize!(fig.layout, 2, Fixed(height))
+                    Makie.update_state_before_display!(fig)
+                    fig
+                end
+                @test FS.layout_height(thin(0)) == 301
+                for height in (0, 0.3, 0.7)
+                    fig = thin(height)
+                    @test !FS.follows_another(fig)
+                    @test fit_margins!(fig) isa Figure
+                    @test size(fig.scene) == (700, 300)
+                    settled = (state(fig), FS.panel_sizes(fig))
+                    @test fit_margins!(fig) isa Figure
+                    @test (state(fig), FS.panel_sizes(fig)) == settled
+                end
+                # A raise that is at rest is taken as before, also over a layout nested in
+                # an open row that holds a row of Relative size: the rows of the figure do
+                # not follow it
+                fig = Figure(; size = (700, 300))
+                Axis(fig[1, 1])
+                rowsize!(fig.layout, 1, Fixed(400))
+                inner = GridLayout(fig[2, 1])
+                Axis(inner[1, 1])
+                Box(inner[2, 1])
+                rowsize!(inner, 1, Fixed(50))
+                rowsize!(inner, 2, Relative(0.5))
+                Makie.update_state_before_display!(fig)
+                @test !FS.follows_another(fig)
+                @test fit_margins!(fig) isa Figure
+                @test size(fig.scene)[1] == 700
+                @test size(fig.scene)[2] > 400
+                raised = (state(fig), FS.panel_sizes(fig))
+                @test fit_margins!(fig) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == raised
+                # A wrapped label placed by hand in a nested layout is found there
+                fig = Figure(; size = (500, 300))
+                inner = GridLayout(fig[1, 1])
+                label = Label(fig.scene, repeat("word ", 18); word_wrap = true)
+                inner[1, 1] = label
+                Axis(fig[2, 1])
+                Makie.update_state_before_display!(fig)
+                @test !any(block -> block === label, fig.content)
+                @test FS.follows_another(fig)
+                before = (state(fig), FS.panel_sizes(fig))
+                @test fit_margins!(fig; margin = 40) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == before
+                # An axis placed by a bounding box of its own stands in no cell, and no
+                # column follows its tick labels: with autolimitaspect on such an inset the
+                # figure is served
+                fig = Figure(; size = (700, 400))
+                Axis(
+                    fig[1, 1];
+                    xticklabelrotation = pi / 4,
+                    xticks = (0:2:10, ["a rather long tick label $k" for k in 0:2:10]),
+                )
+                inset =
+                    Axis(fig; bbox = Makie.BBox(400, 600, 200, 350), autolimitaspect = 1)
+                lines!(inset, [0, 1], [0, 1])
+                Makie.update_state_before_display!(fig)
+                @test !FS.follows_another(fig)
+                @test fit_margins!(fig) isa Figure
+                @test FS.layout_padding(fig)[1] > 100
+                served = (state(fig), FS.panel_sizes(fig))
+                @test fit_margins!(fig) isa Figure
+                @test (state(fig), FS.panel_sizes(fig)) == served
                 # a frame that fills a thin cell at the far side of a wide canvas, where
                 # the single precision of the edges of the cell is coarsest, is not taken
                 # for one its aspect holds. The cell has the ratio of the aspect, by a
