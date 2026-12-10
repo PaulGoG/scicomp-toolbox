@@ -2025,9 +2025,12 @@ end
         # an alias is the use of its anchor
         @test found(head * "      - uses: &x $use # v5\n      - uses: *x\n") ==
               [(use, 9, "v5")]
-        # the value on the line after its key
+        # the value on the line after its key, also after an anchor or a tag left there
         @test found(head * "      - uses:\n          $use\n") == [(use, 10, nothing)]
         @test found(head * "      - uses:\n          $use # v7\n") == [(use, 10, "v7")]
+        @test found(head * "      - uses: &a\n          $use # v4\n") == [(use, 10, "v4")]
+        @test found(head * "      - uses: !!str\n          $use # v4\n") ==
+              [(use, 10, "v4")]
         # text that reads like a use is none
         named = head * "      - name: \"uses: $use # v4\"\n        uses:\n          $use\n"
         @test found(named) == [(use, 11, nothing)]
@@ -2087,6 +2090,11 @@ end
             @test detail(id, ci(merged)) == refused
         end
         @test occursin(refused, detail("ci-matrix", ci(merged)))
+        # a merge key that overrides what it merges, its common use, reads as a key twice
+        @test !first(load_yaml(merged * "    runs-on: y\n"))
+        @test detail("workflow-pins", ci(merged * "    runs-on: y\n")) == refused
+        @test detail("workflow-pins", ci("jobs: [1, 2\n")) ==
+              ".github/workflows/CI.yml: not valid YAML"
         composite = fixture(
             "action.yml" => "runs:\n  using: composite\n  steps:\n    - &s\n      uses: $use # v1\n    - <<: *s\n",
         )
@@ -2208,24 +2216,107 @@ end
         @test matrix(
             "        version: []\n        include: [{version: min}, {version: '1'}]\n",
         ) == job * "matrix key 'version' has no values, which GitHub rejects" * none
+        @test matrix(
+            "        version: ['min']\n        include: [{version: min, Version: '1', os: x}]\n",
+        ) ==
+              job *
+              "an include entry holds a key twice, in different case, which GitHub rejects" *
+              none
+        # GitHub runs 256 jobs of a matrix at most, counted after exclude and include
         wide(n) = "        a: [" * join(1:n, ", ") * "]\n"
         @test matrix(both * wide(128)) == ""
-        @test matrix(both * wide(129)) ==
+        many =
+            job *
+            "the matrix generates 258 jobs, more than the 256 GitHub runs for a matrix"
+        @test matrix(both * wide(129)) == many * none
+        @test matrix(both * wide(129) * "        exclude: [{a: 129}]\n") == ""
+        @test matrix(both * wide(128) * "        include: [{version: min, a: 0}]\n") ==
               job *
-              "the matrix has 258 combinations before exclude, more than the 256 jobs GitHub generates for a run; it is not expanded" *
+              "the matrix generates 257 jobs, more than the 256 GitHub runs for a matrix" *
               none
+        # a product that is not built at all
         huge = join(["        k$i: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9]\n" for i in 1:12])
-        @test occursin("the matrix has 2000000000000 combinations", matrix(both * huge))
+        @test matrix(both * huge) ==
+              job *
+              "the matrix has 2000000000000 combinations before exclude, more than the 4096 that are expanded here; it is not judged" *
+              none
+        # what an expression stands for is known only when the workflow runs. A key, an
+        # include or an exclude that is one as a whole: the matrix is not judged
+        unknown(what) =
+            job *
+            "$what is no list: what an expression gives it is known only when the workflow runs, and the matrix is not judged" *
+            none
+        @test matrix(
+            "        os: \${{ fromJSON('[\"ubuntu-latest\"]') }}\n" *
+            both *
+            "        exclude: [{os: ubuntu-latest, version: 'min'}]\n",
+        ) == unknown("matrix key 'os'")
+        @test matrix(both * "        include: \${{ fromJSON(inputs.more) }}\n") ==
+              unknown("matrix include")
+        @test matrix(both * "        exclude: \${{ fromJSON(inputs.less) }}\n") ==
+              unknown("matrix exclude")
+        # an expression as one value matches whatever an entry asks of it: a version is
+        # counted only where GitHub runs it whatever the expression becomes
+        asked = "        exclude: [{os: windows-latest, version: min}]\n"
+        @test matrix(both * "        os: [ubuntu-latest, '\${{ inputs.os }}']\n" * asked) ==
+              ""
+        @test matrix(both * "        os: ['\${{ inputs.os }}']\n" * asked) == short
+        @test matrix(
+            both *
+            "        os: [ubuntu-latest]\n        exclude: [{os: '\${{ inputs.os }}', version: min}]\n",
+        ) == short
+        @test matrix(
+            "        os: [ubuntu-latest]\n        include: [{version: min}, {os: '\${{ inputs.os }}', version: '1'}]\n",
+        ) == short
+        # numbers as GitHub reads them from strings, dates as text
+        @test matrix(
+            both *
+            "        threads: [16]\n        exclude: [{version: min, threads: '0x10'}]\n",
+        ) == short
+        @test matrix(
+            both *
+            "        day: [2024-01-01]\n        exclude: [{version: min, day: 2024-01-01}]\n",
+        ) == short
+        @test matrix(
+            both *
+            "        day: [2024-01-01]\n        exclude: [{version: min, day: '2024-01-01'}]\n",
+        ) == short
+        @test matrix(
+            both *
+            "        day: [2024-01-01]\n        exclude: [{version: min, day: 2024-01-02}]\n",
+        ) == ""
+        @test matrix(
+            both * "        mode: [on]\n        exclude: [{version: min, mode: 'ON'}]\n",
+        ) == short
         # the equality of GitHub's expressions
         @test loose_equal("macOS", "macos") && !loose_equal("a", "b")
         @test loose_equal(1, "1") && loose_equal("1.0", 1) && loose_equal("1e2", 100)
         @test loose_equal(true, 1) && loose_equal(false, "") && loose_equal(nothing, 0)
         @test loose_equal(nothing, nothing) && loose_equal(1, 1.0)
-        @test !loose_equal("x", 0) && !loose_equal("", "0") && !loose_equal("0x10", 16)
+        @test !loose_equal("x", 0) && !loose_equal("", "0") && loose_equal("0x10", 16)
         @test !loose_equal([1], [1]) && !loose_equal(Dict("a" => 1), Dict("a" => 1))
         @test !loose_equal("true", true) && !loose_equal(nothing, "null")
         @test isnan(expression_number("abc")) && isnan(expression_number([1]))
         @test expression_number(" 12 ") == 12 && expression_number("") == 0
+        # the forms the runner parses: sign, point, exponent, leading zeros; hexadecimal
+        # and octal as 32-bit integers; the two infinities
+        for (text, number) in (
+            "+1" => 1,
+            ".5" => 0.5,
+            "1." => 1,
+            "016" => 16,
+            "-2.5e1" => -25,
+            "0x10" => 16,
+            "0xFFFFFFFF" => -1,
+            "0o17" => 15,
+            "Infinity" => Inf,
+            "-Infinity" => -Inf,
+        )
+            @test expression_number(text) == number
+        end
+        for text in ("0x", "0x1FFFFFFFF", "0o8", "1,000", "infinity", "1e", "--1", "0b1")
+            @test isnan(expression_number(text))
+        end
 
         # CITATION.cff: a DOI as a resolver URL, arXiv numbers of before 2007
         @test citation_record(Dict("doi" => "https://doi.org/10.21105/joss.01234")).dois ==

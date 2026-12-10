@@ -63,8 +63,13 @@ const ARXIV_DOI =
     r"^10\.48550/arXiv\.(\d{4}\.\d{4,5}|[a-z-]+(?:\.[a-z]{2})?/\d{7})(?:v\d+)?\z"i
 # a DOI as CFF writes one: no resolver URL, no `doi:` prefix
 const CFF_DOI = r"^10\.\d{4,9}(?:\.\d+)?/\S+\z"
-# a number as the expression language of GitHub Actions reads it from a string (JSON)
-const JSON_NUMBER = r"^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?\z"
+# a decimal number as the expression language of GitHub Actions reads one from a string:
+# an optional sign, digits with an optional point, an optional exponent
+const DECIMAL_NUMBER = r"^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?\z"
+# jobs GitHub generates for one matrix at most
+const MATRIX_JOB_LIMIT = 256
+# combinations of a matrix, before exclude, up to which it is expanded here
+const MATRIX_PRODUCT_LIMIT = 4096
 const ACTION_NAMES = ("action.yml", "action.yaml")
 const SETUP_JULIA = "julia-actions/setup-julia@"
 const BADGE = r"\[!\[([^\]]*)\]\(([^)\s<>]+)\)\]\(([^)\s<>]+)\)"
@@ -651,14 +656,18 @@ end
 const YAML_ERRORS =
     Union{YAML.ScannerError, YAML.ParserError, YAML.ComposerError, YAML.ConstructorError}
 
-# compose, EventStream, TokenStream, Resolver and the node types with their marks are not
-# public API of YAML.jl; its version is bounded in [compat]
+# compose, EventStream, TokenStream, Resolver and the node types with their marks and
+# styles are not public API of YAML.jl, and patch releases have changed what the marks
+# count; its version is pinned in [compat], and the suite holds the cases
 
 "Tag of a string scalar in the node tree of YAML.jl."
 const YAML_STR = "tag:yaml.org,2002:str"
 
 "Tag of a merge key `<<` in the node tree of YAML.jl."
 const YAML_MERGE = "tag:yaml.org,2002:merge"
+
+"Why a workflow with a merge key is not judged."
+const MERGE_KEY_PROBLEM = "holds a merge key (<<), which GitHub does not accept in a workflow"
 
 """
     yaml_lines(text::AbstractString) -> Vector{SubString{String}}
@@ -689,8 +698,8 @@ yaml_tree(text::AbstractString) = YAML.compose(
     merge_key(text::AbstractString) -> Bool
 
 Whether a mapping of the node tree of `text` ([`yaml_tree`](@ref)), at any depth, has a
-merge key `<<`. Called only on a text that [`load_yaml`](@ref) has found valid and whose
-value is a mapping.
+merge key `<<`. The text has to compose: one that [`load_yaml`](@ref) found valid, or
+one it refused for a repeated key ([`refused_merge_key`](@ref)).
 """
 function merge_key(text::AbstractString)
     pending = Any[yaml_tree(text)]
@@ -710,6 +719,22 @@ function merge_key(text::AbstractString)
         end
     end
     return false
+end
+
+"""
+    refused_merge_key(text::AbstractString) -> Bool
+
+Whether a text that [`load_yaml`](@ref) refused holds a merge key: one that overrides a
+key it merges reads as a key given twice, and the text is then refused for that. `false`
+for a text that does not compose at all.
+"""
+function refused_merge_key(text::AbstractString)
+    return try
+        merge_key(text)
+    catch err
+        err isa YAML_ERRORS || rethrow()
+        false
+    end
 end
 
 """
@@ -768,10 +793,13 @@ function read_workflows(repo::Repository)
         problem = "not valid YAML"
         if text !== nothing
             valid, value = load_yaml(text)
-            if valid && value isa AbstractDict
+            if !valid
+                # a merge key that overrides a merged key reads as a key given twice
+                refused_merge_key(text) && (problem = MERGE_KEY_PROBLEM)
+            elseif value isa AbstractDict
                 # GitHub accepts anchors and aliases in a workflow, but no merge key
                 if merge_key(text)
-                    problem = "holds a merge key (<<), which GitHub does not accept in a workflow"
+                    problem = MERGE_KEY_PROBLEM
                 else
                     document = Dict{Any, Any}(value)
                     problem = ""
@@ -868,8 +896,8 @@ job's own and those of the mapping elements of its `steps` sequence; of a compos
 (`action = true`), those of the mapping elements of `runs.steps`. A node reached again
 through an alias counts once. Occurrences come in the order of their end in the text.
 The comment is [`trailing_comment`](@ref) of what follows the value on its last line;
-`nothing` for a value that spans lines (a block scalar), for a value that another one
-follows on its line (one comment serves the last value of a line), and for a line beyond
+`nothing` for a block scalar (`|`, `>`), for a value that another one follows on its line
+(one comment serves the last value of a line), and for a line beyond
 [`yaml_lines`](@ref). Called only on a text that [`load_yaml`](@ref) has found valid and
 whose value is a mapping.
 """
@@ -917,7 +945,10 @@ function uses_occurrences(text::AbstractString; action::Bool = false)
         line = node.end_mark.line
         followed = k < length(nodes) && nodes[k + 1].end_mark.line == line
         comment = nothing
-        if node.start_mark.line == line && !followed && 1 <= line <= length(lines)
+        # a block scalar ends on the line after its last one; an anchor or a tag on the
+        # line before a value starts the node there, and the value still has its line
+        block = node.style in ('|', '>')
+        if !block && !followed && 1 <= line <= length(lines)
             # a mark counts characters from 0: the first `column` end with the value
             source = lines[line]
             column = node.end_mark.column
@@ -950,23 +981,6 @@ function pin_details(path::AbstractString, text::AbstractString; action::Bool = 
         push!(details, "$path:$(occurrence.line): $shown $finding")
     end
     return details
-end
-
-"""
-    action_uses(document::AbstractDict) -> Vector{String}
-
-The distinct string `uses` values of the steps of a composite action (`runs.steps`).
-"""
-function action_uses(document::AbstractDict)
-    values = String[]
-    runs = get(document, "runs", nothing)
-    steps = runs isa AbstractDict ? get(runs, "steps", nothing) : nothing
-    steps isa AbstractVector || return values
-    for step in steps
-        value = step isa AbstractDict ? get(step, "uses", nothing) : nothing
-        (value isa AbstractString && !(value in values)) && push!(values, value)
-    end
-    return values
 end
 
 """
@@ -1407,12 +1421,13 @@ function check_workflow_pins(repo::Repository, ::Settings, ::RepositoryOptions)
     for path in filter(path -> basename(path) in ACTION_NAMES, repo.tracked)
         text = read_tracked(repo, path)
         valid, document = text === nothing ? (false, nothing) : load_yaml(text)
-        if !(valid && document isa AbstractDict)
-            push!(details, "$path: not valid YAML")
+        if (valid && document isa AbstractDict) ? merge_key(text) :
+           (text !== nothing && !valid && refused_merge_key(text))
+            push!(details, "$path: holds a merge key (<<), which GitHub does not accept")
             continue
         end
-        if merge_key(text)
-            push!(details, "$path: holds a merge key (<<), which GitHub does not accept")
+        if !(valid && document isa AbstractDict)
+            push!(details, "$path: not valid YAML")
             continue
         end
         append!(details, pin_details(path, text; action = true))
@@ -1508,8 +1523,11 @@ end
     expression_number(value) -> Float64
 
 `value` converted to a number as the expression language of GitHub Actions does when the
-types of an equality differ: `nothing` is 0, `true` 1 and `false` 0, a real number itself;
-a string is stripped, `""` is 0, a JSON number its value and anything else `NaN`; every
+types of an equality differ (actions/runner, `ExpressionUtility.ParseNumber`): `nothing`
+is 0, `true` 1 and `false` 0, a real number itself. A string is stripped; `""` is 0; a
+decimal number with an optional sign, point and exponent is its value (`+1`, `.5`, `1.`,
+`016`); `0x` with up to eight hexadecimal digits and `0o` with octal digits are read as
+32-bit integers; `Infinity` and `-Infinity` are infinite; anything else is `NaN`. Every
 other value (a mapping, a sequence) is `NaN`.
 """
 function expression_number(value)
@@ -1519,7 +1537,17 @@ function expression_number(value)
     value isa AbstractString || return NaN
     text = strip(value)
     isempty(text) && return 0.0
-    return occursin(JSON_NUMBER, text) ? parse(Float64, text) : NaN
+    occursin(DECIMAL_NUMBER, text) && return parse(Float64, text)
+    text == "Infinity" && return Inf
+    text == "-Infinity" && return -Inf
+    for (prefix, base, digits) in
+        (("0x", 16, r"^[0-9a-fA-F]{1,8}\z"), ("0o", 8, r"^[0-7]+\z"))
+        (startswith(text, prefix) && occursin(digits, SubString(text, 3))) || continue
+        number = tryparse(UInt32, SubString(text, 3); base)
+        # read as a 32-bit integer in two's complement, as the runner does
+        return number === nothing ? NaN : Float64(reinterpret(Int32, number))
+    end
+    return NaN
 end
 
 """
@@ -1529,9 +1557,15 @@ The `==` of the expression language of GitHub Actions
 (https://docs.github.com/en/actions/reference/workflows-and-actions/expressions): two
 strings are equal ignoring case, two Booleans, two `nothing` and two other real numbers
 compare as they are, a mapping or a sequence on either side equals nothing, and values of
-different types compare by [`expression_number`](@ref).
+different types compare by [`expression_number`](@ref). A scalar that YAML.jl reads as
+something else than these, a date for one, which GitHub's YAML reads as a string, is
+compared by its text.
 """
 function loose_equal(a, b)
+    plain(x) =
+        x isa Union{Nothing, Bool, Real, AbstractString, AbstractDict, AbstractVector} ? x :
+        string(x)
+    a, b = plain(a), plain(b)
     (a isa AbstractString && b isa AbstractString) && return lowercase(a) == lowercase(b)
     (a isa Bool && b isa Bool) && return a == b
     (a === nothing && b === nothing) && return true
@@ -1542,6 +1576,14 @@ function loose_equal(a, b)
 end
 
 """
+    is_expression(value) -> Bool
+
+Whether `value` is a string that holds an expression `\${{ ... }}`, which GitHub evaluates
+when the workflow runs.
+"""
+is_expression(value) = value isa AbstractString && occursin("\${{", value)
+
+"""
     entry_matches(value, entry) -> Bool
 
 Whether the matrix value `value` matches the value `entry` of an `exclude` or `include`
@@ -1550,8 +1592,14 @@ mapping `entry` matches when each of its values matches the value `value` holds 
 same key ignoring case (`nothing` when `value` is no mapping or holds no such key), a
 sequence `entry` when each of its elements matches the element of `value` at its index
 (`nothing` when there is none), any other `entry` by [`loose_equal`](@ref).
+
+An expression on either side ([`is_expression`](@ref)) matches whatever stands across:
+what it will be is not known here, and an entry that may match is taken to match, which
+removes a combination or overwrites a value added to it, and so never counts a version
+that GitHub may not run.
 """
 function entry_matches(value, entry)
+    (is_expression(value) || is_expression(entry)) && return true
     if entry isa AbstractDict
         return all(entry) do (k, v)
             name = lowercase(string(k))
@@ -1586,10 +1634,15 @@ combinations of their own, as GitHub expands a matrix: a key of an entry names t
 key it equals ignoring case, and values are compared leaf by leaf with the loose equality
 of GitHub's expressions ([`entry_matches`](@ref)). Every version of a matrix list, of its
 `include` entries and of a literal `with: version:` of `julia-actions/setup-julia` is an
-allowed name, not a number; an expression `\${{ ... }}` is not judged. A matrix that
-GitHub rejects (a key without values, an empty `exclude` or `include` entry, an `exclude`
-key that is no key of the matrix) or that has more than 256 combinations before
-`exclude` is reported and neither expanded nor counted.
+allowed name, not a number; an expression `\${{ ... }}` is not judged, and inside the
+matrix it matches whatever an entry asks of it, so that the versions counted are those
+GitHub runs whatever the expression becomes. Reported, and neither expanded nor counted:
+a matrix that GitHub rejects (a key without values, an empty `exclude` or `include`
+entry, an entry with one key twice in different case, an `exclude` key that is no key of
+the matrix); one with a key, an `include` or an `exclude` that is no list, such as an
+expression for the whole of it, which is known only when the workflow runs; one of more
+than `MATRIX_PRODUCT_LIMIT` combinations before `exclude`; and one that generates more
+than the 256 jobs GitHub runs for a matrix.
 """
 function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptions)
     allowed = union(settings.required_versions, settings.optional_versions)
@@ -1622,7 +1675,7 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
             matrix = get(strategy, "matrix", nothing)
             matrix isa AbstractDict || continue
             # an expression is evaluated by GitHub, as for `with: version:`
-            expression(entry) = entry isa AbstractString && occursin("\${{", entry)
+            expression = is_expression
             for key in settings.version_keys
                 versions = get(matrix, key, nothing)
                 versions isa AbstractVector || continue
@@ -1666,10 +1719,40 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
             end
             exclusions = get(matrix, "exclude", nothing)
             exclude_entries = exclusions isa AbstractVector ? exclusions : Any[]
-            # a matrix that GitHub rejects or does not run in full is neither expanded nor
-            # counted
+            # a matrix that GitHub rejects, does not run in full, or expands only when the
+            # workflow runs is neither expanded nor counted
             prefix = "$(workflow.path): job '$id': "
             rejections = String[]
+            for key in matrix_keys
+                matrix[only(k for k in keys(matrix) if string(k) == key)] isa
+                AbstractVector || push!(
+                    rejections,
+                    prefix *
+                    "matrix key '$key' is no list: what an expression gives it is " *
+                    "known only when the workflow runs, and the matrix is not judged",
+                )
+            end
+            for (name, value) in (("include", additions), ("exclude", exclusions))
+                (value === nothing || value isa AbstractVector) || push!(
+                    rejections,
+                    prefix *
+                    "matrix $name is no list: what an expression gives it is known " *
+                    "only when the workflow runs, and the matrix is not judged",
+                )
+            end
+            for (name, entries) in
+                (("include", include_entries), ("exclude", exclude_entries))
+                for e in entries
+                    e isa AbstractDict || continue
+                    names = [lowercase(string(k)) for k in keys(e)]
+                    allunique(names) || push!(
+                        rejections,
+                        prefix *
+                        "an $name entry holds a key twice, in different case, which " *
+                        "GitHub rejects",
+                    )
+                end
+            end
             for (key, values) in dimensions
                 isempty(values) && push!(
                     rejections,
@@ -1700,11 +1783,11 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
             end
             # from the lengths alone, before a combination is built
             n = prod((big(length(last(d))) for d in dimensions); init = big(1))
-            n > 256 && push!(
+            n > MATRIX_PRODUCT_LIMIT && push!(
                 rejections,
                 prefix *
-                "the matrix has $n combinations before exclude, more than the 256 jobs " *
-                "GitHub generates for a run; it is not expanded",
+                "the matrix has $n combinations before exclude, more than the " *
+                "$MATRIX_PRODUCT_LIMIT that are expanded here; it is not judged",
             )
             if !isempty(rejections)
                 append!(details, rejections)
@@ -1749,6 +1832,16 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
                     merged = true
                 end
                 merged || push!(created, entry)
+            end
+            jobs = length(combinations) + length(created)
+            if jobs > MATRIX_JOB_LIMIT
+                push!(
+                    details,
+                    prefix *
+                    "the matrix generates $jobs jobs, more than the $MATRIX_JOB_LIMIT " *
+                    "GitHub runs for a matrix",
+                )
+                continue
             end
             effective = Any[]
             for c in Iterators.flatten((combinations, created)),

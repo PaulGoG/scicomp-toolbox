@@ -12,5 +12,5 @@ Logging = "1"
 Printf = "1"
 TOML = "1"
 Test = "1"
-YAML = "0.4.18"
+YAML = "=0.4.18"  # exact: the source marks of its nodes are read, which patch releases have changed
 julia = "1.12"
