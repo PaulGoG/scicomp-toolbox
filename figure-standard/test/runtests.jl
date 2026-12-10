@@ -2855,7 +2855,7 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     fit_margins!(fig)
                     @test frame(ax)[1] >= 0 && frame(ax)[3] <= 700
                     @test frame(ax)[3] - frame(ax)[1] == 520
-                    @test all(iszero, FS.blocks_reach(fig))
+                    @test all(reach -> all(iszero, reach), FS.frames_reach(fig))
                     @test padding(fig).left >= before.left
                     @test padding(fig).right == before.right
                     @test :canvas in kinds(layout_findings(fig))
@@ -2894,16 +2894,100 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     )
                     @test layout_findings(fig) == LayoutFinding[]
                 end
-                # the measure: nothing for a figure of the standard; an inset given a
-                # place beyond the right edge reaches beyond it by that much, less the
-                # unit a block keeps from the edge
+                # a block already beyond the canvas does not hide a frame that is moved
+                # out: the frames are compared one by one
+                fig = Figure(; size = (700, 700))
+                ax = Axis(fig[1, 1]; turned..., width = 520)
+                lines!(ax, 0:10, 0:10)
+                xlims!(ax, 0, 20)
+                hidedecorations!(Axis(fig; bbox = Makie.BBox(650, 750, 600, 690)))
+                Makie.update_state_before_display!(fig)
+                @test 700 - frame(ax)[3] < FS.margin_excess(fig, 5.0)[1]
+                fit_margins!(fig)
+                @test frame(ax)[3] <= 700
+                @test FS.frames_reach(fig) == [(0.0, 0.0, 0.0, 0.0), (0.0, 51.0, 0.0, 0.0)]
+                # What moves with a block of set width can be a string: the tick labels of
+                # a colour bar beside it. A pass on the left is kept where the excess of
+                # both sides goes down together, by what the labels on the right had to
+                # spare, and they end beyond the edge, which no pass on the right can
+                # mend. The left and right padding are then given back as they were.
+                fig = Figure(; size = (700, 400))
+                short_labels = ["a rather long tick label $k" for k in 0:2:10]
+                ax = Axis(
+                    fig[1, 1];
+                    width = 480,
+                    xticklabelrotation = π / 4,
+                    xticks = (0:2:10, short_labels),
+                )
+                hm = heatmap!(ax, 0:20, 0:10, [1.0e5 * i * j for i in 0:20, j in 0:10])
+                xlims!(ax, 0, 20)
+                Colorbar(fig[1, 2], hm)
+                Makie.update_state_before_display!(fig)
+                rightmost(fig) = maximum(t.box[3] for t in FS.drawn_texts(fig))
+                before, excess = padding(fig), FS.margin_excess(fig, 5.0)
+                spare, right = 695 - rightmost(fig), rightmost(fig)
+                # the trade a pass would make: kept, and the labels on the right cut
+                @test excess[2] == 0 && 2 * spare + 10 < excess[1] <= 4 * spare
+                fit_margins!(fig)
+                @test (padding(fig).left, padding(fig).right) == (before.left, before.right)
+                @test rightmost(fig) ≈ right atol = 0.5
+                @test FS.margin_excess(fig, 5.0)[2] == 0
+                @test :canvas in kinds(layout_findings(fig))
+                state = (padding(fig), size(fig.scene))
+                fit_margins!(fig)
+                @test (padding(fig), size(fig.scene)) == state
+                # a legend of its own width over open columns moves with the padding as
+                # well, and its boxes are no frames: a pass on the left may bring it to
+                # the right edge, where the pass on the right mends it. Both sides served
+                for names in
+                    ("A series with a long name", "A series with quite a long name")
+                    fig = Figure(; size = (900, 600))
+                    categories = ["a considerably longer category $k" for k in 1:6]
+                    ax = Axis(
+                        fig[1, 1];
+                        xticklabelrotation = π / 4,
+                        xticks = (1:6, categories),
+                    )
+                    for k in 1:5
+                        lines!(ax, 1:6, (1:6) .* k; label = "$names $k")
+                    end
+                    legend = Legend(fig[0, 1], ax)
+                    fit_legend!(fig, legend)
+                    Makie.update_state_before_display!(fig)
+                    @test FS.margin_excess(fig, 5.0)[1] > 100
+                    fit_margins!(fig)
+                    @test all(<=(0.5), FS.margin_excess(fig, 5.0))
+                    @test layout_findings(fig) == LayoutFinding[]
+                end
+                # the measure, frame by frame: nothing for a figure of the standard; an
+                # inset given a place beyond the right edge reaches beyond it by that
+                # much, less the unit a frame keeps from the edge; a colour bar counts
+                # with the ticks it draws outwards
                 fig = Figure(; size = (700, 400))
                 Axis(fig[1, 1])
-                @test FS.blocks_reach(fig) == zeros(4)
+                @test FS.frames_reach(fig) == [(0.0, 0.0, 0.0, 0.0)]
                 Axis(fig; bbox = Makie.BBox(650, 750, 100, 200))
-                @test FS.blocks_reach(fig) == [0, 51, 0, 0]
                 Axis(fig; bbox = Makie.BBox(-20, 80, -7, 200))
-                @test FS.blocks_reach(fig) == [21, 51, 8, 0]
+                bar = Colorbar(fig; bbox = Makie.BBox(690, 710, 100, 300))
+                Label(fig, "beyond"; bbox = Makie.BBox(690, 800, 300, 350))
+                ticks = Float64(bar.ticksize[])
+                @test ticks > 0
+                box = bar.layoutobservables.computedbbox[]
+                beyond = Float64(box.origin[1] + box.widths[1]) - 699
+                @test 5 < beyond <= 11
+                @test FS.frames_reach(fig) == [
+                    (0.0, 0.0, 0.0, 0.0),
+                    (0.0, 51.0, 0.0, 0.0),
+                    (21.0, 0.0, 8.0, 0.0),
+                    (0.0, beyond + ticks, 0.0, 0.0),
+                ]
+                @test FS.further_out([(0.0, 3.0, 0.0, 0.0)], [(0.0, 2.0, 0.0, 0.0)])
+                @test !FS.further_out([(0.0, 3.0, 0.0, 0.0)], [(0.0, 2.0, 0.0, 0.0)], 3:4)
+                @test !FS.further_out([(0.0, 2.4, 0.0, 0.0)], [(0.0, 2.0, 0.0, 0.0)])
+                @test FS.further_out(
+                    [(0.0, 51.0, 0.0, 0.0), (0.0, 48.0, 0.0, 0.0)],
+                    [(0.0, 51.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)],
+                )
             end
             @testset "a block the figure does not hold" begin
                 labels = ["a considerably longer tick label $k" for k in 0:2:10]

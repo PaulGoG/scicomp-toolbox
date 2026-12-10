@@ -407,41 +407,65 @@ function layout_height(fig::Figure)
 end
 
 """
-Length [canvas units] a block keeps from the edge of the canvas to count as within it
-([`blocks_reach`](@ref)): half a spine and the rounding of a frame.
+Length [canvas units] a frame keeps from the edge of the canvas to count as within it
+([`frames_reach`](@ref)): half a spine and the rounding of a frame.
 """
-const BLOCK_CLEARANCE = 1.0
+const FRAME_CLEARANCE = 1.0
 
 """
-    blocks_reach(fig::Figure) -> Vector{Float64}
+    frames_reach(fig::Figure) -> Vector{NTuple{4, Float64}}
 
-By how much a block of `fig` reaches beyond the canvas on its left, right, bottom and top
-side, less `BLOCK_CLEARANCE`: the largest over the blocks the figure holds, an axis by its
-frame, any other block (a colour bar, a legend, a label, a box) by the box the layout
-gives it. 0 for a side on which every block is within the canvas. The strings around the
-blocks are not looked at here: their ink is measured by [`outside_excess`](@ref). The
-limits are settled first.
+For every axis, of whatever kind, and every colour bar among the blocks of `fig`
+(`fig.content`), in their order: by how much it reaches beyond the canvas on its left,
+right, bottom and top side, less `FRAME_CLEARANCE`; 0 for a side on which it is within.
+An axis is read by its frame, a colour bar by its bar with the ticks it draws outwards.
+The strings around them are not looked at here, their ink is measured by
+[`outside_excess`](@ref); nor are legends and labels, whose boxes hold nothing but
+strings and what stands between them. The limits are settled first.
 
-The layout itself cannot tell: where a block of set width stands in a cell that spans
-open columns, or in a layout nested in such a cell, the columns of the figure measure the
-width of the canvas whatever becomes of the block.
+The layout itself cannot tell where a frame stands: a block of set width in a cell that
+spans open columns, or in a layout nested in such a cell, leaves the columns of the
+figure at the width of the canvas whatever becomes of it.
 """
-function blocks_reach(fig::Figure)
+function frames_reach(fig::Figure)
     Makie.update_state_before_display!(fig)
     width, height = size(fig.scene)
-    reach = zeros(4)
+    reaches = NTuple{4, Float64}[]
     for block in fig.content
-        box =
-            block isa Makie.AbstractAxis ? block.scene.viewport[] :
-            block.layoutobservables.computedbbox[]
-        left, bottom = Float64.(box.origin)
-        right, top = left + Float64(box.widths[1]), bottom + Float64(box.widths[2])
-        reach[1] = max(reach[1], BLOCK_CLEARANCE - left)
-        reach[2] = max(reach[2], right - (width - BLOCK_CLEARANCE))
-        reach[3] = max(reach[3], BLOCK_CLEARANCE - bottom)
-        reach[4] = max(reach[4], top - (height - BLOCK_CLEARANCE))
+        (block isa Makie.AbstractAxis || block isa Makie.Colorbar) || continue
+        box, around = if block isa Makie.AbstractAxis
+            block.scene.viewport[], 0.0
+        else
+            ticks = block.ticksvisible[] ? Float64(block.ticksize[]) : 0.0
+            block.layoutobservables.computedbbox[], ticks
+        end
+        left, bottom = Float64.(box.origin) .- around
+        right = Float64(box.origin[1] + box.widths[1]) + around
+        top = Float64(box.origin[2] + box.widths[2]) + around
+        push!(
+            reaches,
+            (
+                max(0.0, FRAME_CLEARANCE - left),
+                max(0.0, right - (width - FRAME_CLEARANCE)),
+                max(0.0, FRAME_CLEARANCE - bottom),
+                max(0.0, top - (height - FRAME_CLEARANCE)),
+            ),
+        )
     end
-    return reach
+    return reaches
+end
+
+"""
+    further_out(now, before, sides = 1:4) -> Bool
+
+Whether a frame reaches further beyond the canvas on one of `sides` than it did: `now`
+and `before` are the reaches of the same frames ([`frames_reach`](@ref)), compared frame
+by frame, so that one already beyond the canvas does not hide another that is moved out.
+"""
+function further_out(now, before, sides = 1:4)
+    return any(zip(now, before)) do (reach, was)
+        return any(reach[k] > was[k] + LAYOUT_TOLERANCE for k in sides)
+    end
 end
 
 # layoutobservables and entrygroups are not public API of Makie; its version is bounded in
@@ -885,6 +909,10 @@ function layout_padding(fig::Figure)
     return Float64[padding.left, padding.right, padding.bottom, padding.top]
 end
 
+"The padding of the layout of `fig` ([`layout_padding`](@ref)), `nothing` where it carries none as `Outside` padding."
+layout_padding_or_nothing(fig::Figure) =
+    fig.layout.alignmode[] isa Makie.GridLayoutBase.Outside ? layout_padding(fig) : nothing
+
 """
     set_padding!(fig::Figure, padding, least_height) -> Figure
 
@@ -1015,8 +1043,9 @@ The strings that `aside` holds do not count towards the excess. `floors` holds t
 and the height below which no axis may be taken, in the order of
 [`panel_sizes`](@ref). A pass that takes an axis below them ([`pressed`](@ref)), or
 after which the rows are higher than a canvas that could not follow them
-([`set_padding!`](@ref)), or after which a block reaches further beyond the canvas than
-it did before it ([`blocks_reach`](@ref)), is taken back and, where its gain was above 1,
+([`set_padding!`](@ref)), or after which the frame of an axis or a colour bar reaches
+further beyond the canvas than before it ([`frames_reach`](@ref)), is taken back and,
+where its gain was above 1,
 made once more without gain, the smallest step that can serve its string. If that is
 taken back as well, the work ends and the strings the pass was made for, those with the
 largest excess on the side, are returned.
@@ -1038,7 +1067,7 @@ function widen_side!(fig::Figure, margin, side, least_height, floors, aside)
         excess[side] > LAYOUT_TOLERANCE || break
         padding, canvas = layout_padding(fig), size(fig.scene)
         panels = panel_sizes(fig)
-        reach = blocks_reach(fig)
+        reach = frames_reach(fig)
         by = zeros(4)
         # no pass takes more than the narrowest axis could give alone: a widening that
         # collapses an axis is taken back below, but the layout of Makie may not come to
@@ -1047,13 +1076,13 @@ function widen_side!(fig::Figure, margin, side, least_height, floors, aside)
         made = by[side] > LAYOUT_TOLERANCE
         made && set_padding!(fig, padding .+ by, least_height)
         # room for the text is not bought with the panels, nor with rows left higher than
-        # a canvas that could not follow them, nor with a block moved beyond the canvas:
+        # a canvas that could not follow them, nor with a frame moved beyond the canvas:
         # blocks of set width are centred in what the padding leaves them, and a wider
         # padding on one side moves them out across the other
         if !made ||
            pressed(panel_sizes(fig), panels, floors) ||
            layout_height(fig) > size(fig.scene)[2] ||
-           any(blocks_reach(fig) .> reach .+ LAYOUT_TOLERANCE)
+           further_out(frames_reach(fig), reach)
             made && restore_padding!(fig, padding, canvas)
             if gain > 1 && !eased
                 gain, eased = 1.0, true
@@ -1158,16 +1187,22 @@ changes with the padding: a string attached to its panel moves by what is added 
 side, one centred on the panel by half of it, and the next pass is scaled by what the
 last one achieved. A pass that does not bring the strings of its side and of the one
 opposite in, taken together and by a quarter of what it added at least, is taken back,
-padding and size of the canvas exactly as they were. So is a pass that moves a block
-beyond the canvas, an axis by its frame, or further beyond it than it was: a block of set
-width, an axis given one or one in columns of fixed size, stands in the middle of what the
-padding leaves it, and a padding widened on one side moves it towards the other by half
-of what is added. A string beside such a block is served as far as the block has room to
-move; one that needs more is set aside, left as it was, and [`layout_findings`](@ref)
-reports it. A
-string longer than the canvas is wide or high, less the two margins, is not looked at,
-and is reported as well. A side that could be helped keeps its widening whatever becomes
-of the sides across.
+padding and size of the canvas exactly as they were. So is a pass that moves the frame
+of an axis, or a colour bar, beyond the canvas, or further beyond it than it was: a block
+of set width, an axis given one or one in columns of fixed size, stands in the middle of
+what the padding leaves it, and a padding widened on one side moves it towards the other
+by half of what is added. A string beside such a block is served as far as the frame has
+room to move; one that needs more is set aside, left as it was, and
+[`layout_findings`](@ref) reports it. What moves with such a block can be a string as
+well, the tick labels of a colour bar beside it: when the two sides across from each
+other have been gone over, the left and right padding, or the bottom and top one, are
+given back as they were at the call where a string that stood within the margin on one
+of the two sides has ended beyond it, or a frame further beyond the canvas. Room for a
+string on one side is not taken from what stood whole on the other; a string that was
+beyond the margin at the call, one that cannot be served, may still be moved by what
+serves another. A string longer than the canvas is wide or high, less the two margins,
+is not looked at, and is reported as well. The left and right sides are judged apart
+from the bottom and top ones: one pair keeps its widening whatever becomes of the other.
 
 Room for the text is not bought with the panels: no widening takes an axis below the
 share `least_panel`, half by default, of the width and of the height it has without any
@@ -1288,6 +1323,13 @@ function fit_margins!(
         end
     end
     Makie.update_state_before_display!(fig)
+    # what the two sides of a pair may not end worse than: the strings that stand within
+    # the margin, and the frames
+    began = (
+        layout_padding_or_nothing(fig),
+        Dict(outside_excess(fig, margin)),
+        frames_reach(fig),
+    )
     # what a widening may take is measured on the axes as they are without any padding,
     # which does not move with the padding already given: a second call has the same
     # floors as the first. No share takes an axis below what a figure must leave it to
@@ -1307,9 +1349,32 @@ function fit_margins!(
     # are: the figure is gone over until that changes nothing, so that a second call
     # finds nothing to do
     for _ in 1:MARGIN_REPEATS
-        began = (fig.layout.alignmode[], size(fig.scene))
+        state = (fig.layout.alignmode[], size(fig.scene))
         serve_sides!(fig, margin, least_height, floors)
-        (fig.layout.alignmode[], size(fig.scene)) == began && break
+        (fig.layout.alignmode[], size(fig.scene)) == state && break
+    end
+    # A pass may trade: it is kept where the excess of its side and of the one across
+    # goes down together, and what it has moved towards the side across is the business
+    # of that side's own passes. Where a block of set width moves with the padding those
+    # passes cannot mend it, and a string that stood within the margin at the call is
+    # left beyond it, or a frame further beyond the canvas. The two sides then get back
+    # the padding they had. A string that was beyond the margin at the call is not
+    # looked at: one that cannot be served may be moved by what serves another
+    padding0, excess0, reach0 = began
+    none = (0.0, 0.0, 0.0, 0.0)
+    for sides in (1:2, 3:4)
+        padding0 === nothing && break
+        cut = any(outside_excess(fig, margin)) do (key, each)
+            was = get(excess0, key, none)
+            return any(
+                each[k] > LAYOUT_TOLERANCE && was[k] <= LAYOUT_TOLERANCE for k in sides
+            )
+        end
+        worse = cut || further_out(frames_reach(fig), reach0, sides)
+        worse || continue
+        padding = layout_padding(fig)
+        padding[sides] = padding0[sides]
+        set_padding!(fig, padding, least_height)
     end
     Makie.update_state_before_display!(fig)
     return fig

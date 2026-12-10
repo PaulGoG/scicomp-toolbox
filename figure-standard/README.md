@@ -351,10 +351,14 @@ back, padding and canvas as they were: a label wider than the canvas cannot be g
 room by padding and is left to the check below, while the sides that could be helped
 keep their room. A block of set width, an axis given one or one in columns of `Fixed`
 size, stands in the middle of what the padding leaves it, so that padding added on one
-side moves it towards the other by half of that: a widening that moves a block beyond
-the canvas, an axis by its frame, is taken back as well. A string beside such a block
-is served while the block has room to move; one that needs more is set aside and left
-to the check below. Room is not bought with the
+side moves it towards the other by half of that: a widening that moves the frame of an
+axis, or a colour bar, further beyond the canvas than it was is taken back as well. A
+string beside such a block is served while the frame has room to move; one that needs
+more is set aside and left to the check below. What moves with such a block can be a
+string too, the tick labels of a colour bar beside it: where the left and right sides,
+or the bottom and top ones, have been gone over and a string that stood within the
+margin on one of the two ends beyond it, or a frame further beyond the canvas, both get
+back the padding they had. Room is not bought with the
 panels either: no widening takes an axis below the share `least_panel`, half by default,
 of the width and height it has without padding, nor below 10 units at the base size
 whatever the share. A title too long for where its panel can
