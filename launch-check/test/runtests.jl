@@ -2390,6 +2390,27 @@ end
         for text in ("0x", "0x1FFFFFFFF", "0o8", "1,000", "inf", "1e", "--1", "0b1", "١٦")
             @test isnan(expression_number(text))
         end
+        # the comparisons GitHub made when it expanded such matrices in a private
+        # repository, for jobs left waiting for a runner (2026-12-11): a string against
+        # the number 1, the empty and the blank string against 0, a Boolean against a
+        # string, a version in another case
+        against_one(form) =
+            matrix(both * "        n: ['$form']\n        exclude: [{version: '1', n: 1}]\n")
+        for form in ("1", "01", "0x1", " 1 ", "1e0", "+1", "1.", "0o1")
+            @test against_one(form) == short
+        end
+        for form in ("1.10", "0b1", "")
+            @test against_one(form) == ""
+        end
+        against_zero(form) =
+            matrix(both * "        n: ['$form']\n        exclude: [{version: '1', n: 0}]\n")
+        @test all(form -> against_zero(form) == short, ("", " ", "0"))
+        @test against_zero("x") == ""
+        @test matrix(both * "        exclude: [{version: true}]\n") == short
+        @test matrix(
+            both * "        n: ['true']\n        exclude: [{version: '1', n: true}]\n",
+        ) == ""
+        @test matrix(both * "        exclude: [{version: 'MIN'}]\n") == short
 
         # CITATION.cff: a DOI as a resolver URL, arXiv numbers of before 2007
         @test citation_record(Dict("doi" => "https://doi.org/10.21105/joss.01234")).dois ==
