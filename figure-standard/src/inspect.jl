@@ -25,7 +25,8 @@ units with the origin at the lower left of the canvas. Axes are named by their p
 among the `Axis` blocks of the figure, counted from 1. The kinds are
 
   - `:canvas`: the ink of a string outside the axes (tick label, axis label, legend entry,
-    label) reaches beyond the canvas;
+    label), or the box of a legend, reaches beyond the canvas; a legend is named by its
+    place among the legends of the figure where there are several;
   - `:frame`: the ink of a string drawn inside an axis reaches beyond the frame of that
     axis, where it is cut;
   - `:marker`: markers whose centres lie inside the frame of an axis are cut by it, one
@@ -843,6 +844,25 @@ function abbreviated(s)
     return first(s, MESSAGE_STRING_LENGTH - 3) * "…"
 end
 
+"""
+    legend_boxes(fig::Figure) -> Vector{Pair{Legend, NTuple{4, Float64}}}
+
+Every legend among the blocks of `fig` that is drawn, with its box in canvas units: the
+place the layout, or a bounding box of its own, gives it. The box holds the patches of
+the entries and their labels, the gaps between them and the padding of the legend, which
+the standard theme sets to 0. A legend that is hidden, or whose box has no area, is left
+out.
+"""
+function legend_boxes(fig::Figure)
+    found = Pair{Legend, NTuple{4, Float64}}[]
+    for block in fig.content
+        (block isa Legend && block.blockscene.visible[]) || continue
+        box = corners(block.layoutobservables.computedbbox[])
+        has_area(box) && push!(found, block => box)
+    end
+    return found
+end
+
 "Name of `axis` in messages: its place among the `Axis` blocks of `fig`, from 1."
 function axis_name(fig::Figure, axis::Axis)
     axis_blocks = [block for block in fig.content if block isa Axis]
@@ -853,7 +873,7 @@ end
     layout_findings(fig::Figure; clearance::Real = 0) -> Vector{LayoutFinding}
 
 The defects of the layout of `fig` as drawn, one [`LayoutFinding`](@ref) each: strings
-beyond the canvas (`:canvas`), annotations cut by the frame of their axis (`:frame`),
+and legends beyond the canvas (`:canvas`), annotations cut by the frame of their axis (`:frame`),
 markers cut by the frame (`:marker`), strings on strings (`:text`), and annotations or a
 legend over the data of an axis (`:data`). An empty vector is a layout without them. The
 limits of the axes are settled first, as an export does.
@@ -925,6 +945,18 @@ function layout_findings(fig::Figure; clearance::Real = 0)
             end
         end
     end
+    # a legend beyond the canvas: its patches stand beside the labels and are cut with
+    # them or alone
+    legends = legend_boxes(fig)
+    for (k, (_, b)) in enumerate(legends)
+        if b[1] < -LAYOUT_TOLERANCE ||
+           b[2] < -LAYOUT_TOLERANCE ||
+           b[3] > width + LAYOUT_TOLERANCE ||
+           b[4] > height + LAYOUT_TOLERANCE
+            name = length(legends) == 1 ? "the legend" : "legend $k"
+            push!(findings, LayoutFinding(:canvas, "$name reaches beyond the canvas", b))
+        end
+    end
     # what is drawn of a string: the frame of its axis cuts an annotation, and one whose
     # rectangle does not reach into the frame is not drawn at all
     seen(t) = t.axis === nothing ? t.box : overlap(t.box, frame_of(t))
@@ -955,8 +987,6 @@ function layout_findings(fig::Figure; clearance::Real = 0)
         push!(findings, LayoutFinding(:text, message, place))
     end
     # lines and markers under annotations and legends, markers cut by the frame
-    legends =
-        [block for block in fig.content if block isa Legend && block.blockscene.visible[]]
     for axis in fig.content
         axis isa Axis || continue
         axis.scene.visible[] || continue
@@ -969,8 +999,8 @@ function layout_findings(fig::Figure; clearance::Real = 0)
             (t, shown) in zip(texts, is_drawn) if
             shown && t.axis !== nothing && same_frame(t.axis, axis) && has_area(seen(t))
         ]
-        for legend in legends
-            box = overlap(corners(legend.layoutobservables.computedbbox[]), frame)
+        for (_, legend_box) in legends
+            box = overlap(legend_box, frame)
             # a legend beside the axis that touches the frame by a hair is not on it
             (box[3] - box[1] > LAYOUT_TOLERANCE && box[4] - box[2] > LAYOUT_TOLERANCE) &&
                 push!(covers, (box, box, 0.0, "legend"))

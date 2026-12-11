@@ -2989,6 +2989,83 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     [(0.0, 51.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)],
                 )
             end
+            @testset "margins: a legend counts by its box" begin
+                # each entry draws its patch to the left of its label. With the tick labels
+                # turned the other way the right side needs the room, and its passes move
+                # a legend of its own width to the left: they kept the labels within the
+                # margin and took the first patch to -36 on the canvas, with nothing
+                # reported. The legend is now served like a string: both sides are widened
+                # and the legend stays whole
+                legend_right = function ()
+                    fig = Figure(; size = (900, 600))
+                    categories = ["a considerably longer category $k" for k in 1:6]
+                    ax = Axis(
+                        fig[1, 1];
+                        xticklabelrotation = -π / 4,
+                        xticks = (1:6, categories),
+                    )
+                    for k in 1:5
+                        lines!(
+                            ax,
+                            1:6,
+                            (1:6) .* k;
+                            label = "A series with quite a long name $k",
+                        )
+                    end
+                    legend = Legend(fig[0, 1], ax)
+                    fit_legend!(fig, legend)
+                    Makie.update_state_before_display!(fig)
+                    return fig, legend
+                end
+                legend_box(legend) = FS.corners(legend.layoutobservables.computedbbox[])
+                fig, legend = legend_right()
+                box = legend_box(legend)
+                @test 5 < box[1] && box[3] < 895
+                @test FS.margin_excess(fig, 5.0)[2] > 150
+                fit_margins!(fig)
+                box = legend_box(legend)
+                @test box[1] >= 4.5 && box[3] <= 895.5
+                @test all(<=(0.5), FS.margin_excess(fig, 5.0))
+                @test layout_findings(fig) == LayoutFinding[]
+                # where the axis has not the room for both, the legend, which stood whole,
+                # is kept whole, and the tick label it would cost is left and reported
+                for share in (0.7, 0.8)
+                    fig, legend = legend_right()
+                    fit_margins!(fig; least_panel = share)
+                    box = legend_box(legend)
+                    @test box[1] >= 4.5 && box[3] <= 895.5
+                    @test FS.margin_excess(fig, 5.0)[2] > 100
+                    @test [finding.kind for finding in layout_findings(fig)] == [:canvas]
+                    padding = FS.layout_padding(fig)
+                    fit_margins!(fig; least_panel = share)
+                    @test FS.layout_padding(fig) == padding
+                end
+                # the measure: a legend goes under the identity of its block, with the
+                # excess of its box; one beyond the canvas is reported, and with two
+                # legends each by its place among them
+                fig = Figure(; size = (700, 400))
+                ax = Axis(fig[1, 1])
+                lines!(ax, 1:3; label = "Series")
+                beyond = Legend(fig, ax; bbox = Makie.BBox(650, 800, 100, 150))
+                Makie.update_state_before_display!(fig)
+                box = legend_box(beyond)
+                @test box[3] > 750
+                excess = Dict(FS.outside_excess(fig, 5.0))
+                @test excess[(objectid(beyond), 0, "legend")] ==
+                      (0.0, box[3] - 695, 0.0, 0.0)
+                @test count(
+                    finding -> finding.message == "the legend reaches beyond the canvas",
+                    layout_findings(fig),
+                ) == 1
+                Legend(fig, ax; bbox = Makie.BBox(-30, 100, 300, 350))
+                messages = [
+                    finding.message for
+                    finding in layout_findings(fig) if finding.kind == :canvas
+                ]
+                @test "legend 1 reaches beyond the canvas" in messages
+                @test "legend 2 reaches beyond the canvas" in messages
+                @test !("the legend reaches beyond the canvas" in messages)
+            end
             @testset "a block the figure does not hold" begin
                 labels = ["a considerably longer tick label $k" for k in 0:2:10]
                 turned = (; xticklabelrotation = π / 4, xticks = (0:2:10, labels))

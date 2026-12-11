@@ -420,8 +420,8 @@ For every axis, of whatever kind, and every colour bar among the blocks of `fig`
 right, bottom and top side, less `FRAME_CLEARANCE`; 0 for a side on which it is within.
 An axis is read by its frame, a colour bar by its bar with the ticks it draws outwards.
 The strings around them are not looked at here, their ink is measured by
-[`outside_excess`](@ref); nor are legends and labels, whose boxes hold nothing but
-strings and what stands between them. The limits are settled first.
+[`outside_excess`](@ref), which measures a legend by its box; nor are labels, whose boxes
+hold nothing but strings. The limits are settled first.
 
 The layout itself cannot tell where a frame stands: a block of set width in a cell that
 spans open columns, or in a layout nested in such a cell, leaves the columns of the
@@ -836,32 +836,41 @@ end
     outside_excess(fig::Figure, margin)
         -> Vector{Pair{Tuple{UInt, Int, String}, NTuple{4, Float64}}}
 
-For every string outside the axes of `fig`: by how much its ink comes closer to the
-left, right, bottom and top edge of the canvas than `margin` [canvas units], 0 for a
-side on which it keeps the margin. A string longer than the canvas is wide less the two
-margins has 0 for left and right, and one longer than the canvas is high less the two
-margins for bottom and top: no padding gives it room, and moving it between the edges
-would only take room from the panels. A string goes under its `id`
-([`DrawnText`](@ref)) and its text: the tick labels of an axis are one plot whose
-strings change with the ticks, and a label that takes the place of another is another
-string. The limits are settled first.
+For every string outside the axes of `fig`, and every legend: by how much its ink comes
+closer to the left, right, bottom and top edge of the canvas than `margin` [canvas
+units], 0 for a side on which it keeps the margin. A legend counts by its box
+([`legend_boxes`](@ref)), which holds the patches of its entries beside their labels: a
+pass that keeps the labels within the margin can move a patch off the canvas. A string
+or legend longer than the canvas is wide less the two margins has 0 for left and right,
+and one longer than the canvas is high less the two margins for bottom and top: no
+padding gives it room, and moving it between the edges would only take room from the
+panels. A string goes under its `id` ([`DrawnText`](@ref)) and its text: the tick labels
+of an axis are one plot whose strings change with the ticks, and a label that takes the
+place of another is another string. A legend goes under the identity of its block, 0 and
+`"legend"`. The limits are settled first.
 """
 function outside_excess(fig::Figure, margin)
     Makie.update_state_before_display!(fig)
     width, height = size(fig.scene)
+    function excess(box)
+        left = right = bottom = top = 0.0
+        if box[3] - box[1] <= width - 2 * margin
+            left = max(0.0, margin - box[1])
+            right = max(0.0, box[3] - (width - margin))
+        end
+        if box[4] - box[2] <= height - 2 * margin
+            bottom = max(0.0, margin - box[2])
+            top = max(0.0, box[4] - (height - margin))
+        end
+        return (left, right, bottom, top)
+    end
     found = Pair{Tuple{UInt, Int, String}, NTuple{4, Float64}}[]
     for drawn in drawn_texts(fig)
         drawn.axis === nothing || continue
-        left = right = bottom = top = 0.0
-        if drawn.box[3] - drawn.box[1] <= width - 2 * margin
-            left = max(0.0, margin - drawn.box[1])
-            right = max(0.0, drawn.box[3] - (width - margin))
-        end
-        if drawn.box[4] - drawn.box[2] <= height - 2 * margin
-            bottom = max(0.0, margin - drawn.box[2])
-            top = max(0.0, drawn.box[4] - (height - margin))
-        end
-        push!(found, (drawn.id..., drawn.string) => (left, right, bottom, top))
+        push!(found, (drawn.id..., drawn.string) => excess(drawn.box))
+    end
+    for (legend, box) in legend_boxes(fig)
+        push!(found, (objectid(legend), 0, "legend") => excess(box))
     end
     return found
 end
@@ -883,9 +892,9 @@ end
 """
     margin_excess(fig::Figure, margin) -> Vector{Float64}
 
-By how much the ink of the strings outside the axes of `fig` comes closer to the left,
-right, bottom and top edge of the canvas than `margin` [canvas units]; 0 for a side that
-keeps the margin: the largest of [`outside_excess`](@ref) on each side.
+By how much the ink of the strings outside the axes of `fig`, or the box of a legend,
+comes closer to the left, right, bottom and top edge of the canvas than `margin` [canvas
+units]; 0 for a side that keeps the margin: the largest of [`outside_excess`](@ref) on each side.
 """
 function margin_excess(fig::Figure, margin)
     return largest_excess(outside_excess(fig, margin), ())
@@ -1169,8 +1178,11 @@ end
                  least_panel::Real = MARGIN_PANEL_SHARE) -> Figure
 
 Widen the padding of `fig` until the ink of no string outside the axes (tick label, axis
-label, legend entry, label) comes closer to the edge of the canvas than `margin` canvas
-units, and return `fig`. The padding is never reduced. The default `margin` is half the
+label, legend entry, label), and the box of no legend, comes closer to the edge of the
+canvas than `margin` canvas units, and return `fig`. A legend counts by its box since the
+patches of its entries stand beside their labels: a legend of its own width over open
+columns moves with the padding, and a pass that kept its labels within the margin could
+move a patch beyond the canvas. The padding is never reduced. The default `margin` is half the
 padding of the theme, 5 units at the base size. The standard layout leaves it for tick
 labels of plain numbers: the 13 units of padding at the top hold the upper half of a
 label of digits at the upper end of a y-axis, the 28 on the right half of a last tick
@@ -1199,12 +1211,12 @@ room to move; one that needs more is set aside, left as it was, and
 [`layout_findings`](@ref) reports it. What moves with such a block can be a string as
 well, the tick labels of a colour bar beside it: when the two sides across from each
 other have been gone over, the left and right padding, or the bottom and top one, are
-given back as they were at the call where a string that stood within the margin on one
-of the two sides has ended beyond it, or a frame further beyond the canvas. Room for a
-string on one side is not taken from what stood whole on the other; a string that was
-beyond the margin at the call, one that cannot be served, may still be moved by what
-serves another. A string longer than the canvas is wide or high, less the two margins,
-is not looked at, and is reported as well. The left and right sides are judged apart
+given back as they were at the call where a string or a legend that stood within the
+margin on one of the two sides has ended beyond it, or a frame further beyond the canvas.
+Room for a string on one side is not taken from what stood whole on the other; a string
+that was beyond the margin at the call, one that cannot be served, may still be moved by
+what serves another. A string or a legend longer than the canvas is wide or high, less
+the two margins, is not looked at, and is reported as well. The left and right sides are judged apart
 from the bottom and top ones: one pair keeps its widening whatever becomes of the other.
 
 Room for the text is not bought with the panels: no widening takes an axis below the
@@ -1253,7 +1265,7 @@ canvas raised to the height of its rows, can leave another axis without room. Ro
 in proportion to one another, `Auto(ratio)`, or by fixed heights, with gaps of fixed
 size, are served, and so is a `Relative` row in a layout nested in that of the figure.
 Of what is left out in these figures `layout_findings` reports the strings outside the
-axes that reach beyond the canvas; a frame that does, and a string inside it, are
+axes and the legends that reach beyond the canvas; a frame that does, and a string inside it, are
 reported by none of its kinds.
 
 The axes counted, for the room, for what a pass may take and for the floors, are those

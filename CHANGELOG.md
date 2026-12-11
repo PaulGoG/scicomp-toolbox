@@ -4,6 +4,20 @@ Notable changes to the workbench. The repository itself carries no version; the
 `HardwareDiagnostics` package follows semantic versioning and its version is given where
 a change belongs to it.
 
+## 2026-12-11
+
+### Fixed
+
+- `FigureStandard` 0.3.1: `fit_margins!` counts a legend by its box, like the ink of a
+  string. Each entry draws its patch beside its label, and a legend of its own width over
+  open columns moves with the padding: with tick labels turned towards the right edge,
+  the passes on the right moved such a legend 60 units to the left, kept its labels
+  within the margin and left its first patch 36 units beyond the left edge of the
+  canvas. The legend is now brought within the margin as well, or, where the axes have
+  no room left for both, it is kept where it stood and the string it would have cost is
+  reported. `layout_findings` reports a legend that reaches beyond the canvas
+  (`:canvas`).
+
 ## 2026-12-10
 
 ### Changed
