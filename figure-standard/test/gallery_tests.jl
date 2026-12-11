@@ -533,6 +533,7 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
         @test render["seed"] == settings.seed
         @test occursin(r"^[0-9a-f]{40}$", render["commit"])
         @test render["dirty"] == false
+        @test haskey(render, "cpu")
         # drawn from the sources as they are: an image older than its code fails here,
         # and docs/render.jl is due
         @test render["sources_sha256"] == Gallery.drawing_digest()
@@ -629,6 +630,9 @@ text_sizes(fig) = text_sizes!(Float64[], fig.scene)
             @test render["julia"] == string(VERSION)
             @test render["sources_sha256"] == Gallery.drawing_digest()
             @test render["machine"] == Sys.MACHINE
+            processors = Sys.cpu_info()
+            @test render["cpu"] ==
+                  (isempty(processors) ? "" : strip(first(processors).model))
             manifest = joinpath(dirname(Base.active_project()), "Manifest.toml")
             @test render["manifest_sha256"] ==
                   (isfile(manifest) ? bytes2hex(open(sha256, manifest)) : "")

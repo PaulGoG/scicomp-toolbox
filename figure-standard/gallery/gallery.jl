@@ -1422,8 +1422,9 @@ Draw every figure of [`FIGURES`](@ref) into `assets_dir/<name>.png` at
 record `assets_dir/PROVENANCE.toml`: under `[render]` the `commit` of the source and
 whether its working tree was `dirty`, as the caller found them, the digest of the files
 the images are drawn from as this process loaded them ([`LOADED_SOURCES`](@ref)), the
-seed, the pixels per unit, the Julia version, the `machine` (`Sys.MACHINE`), the SHA-256
-of the `Manifest.toml` beside the active project file (`manifest_sha256`, empty when there
+seed, the pixels per unit, the Julia version, the `machine` (`Sys.MACHINE`), the `cpu`
+model (as `Sys.cpu_info` gives it, empty where it gives none), the SHA-256 of the
+`Manifest.toml` beside the active project file (`manifest_sha256`, empty when there
 is none) and the version of every package loaded once the images are drawn
 ([`loaded_packages`](@ref)), which includes the font, LaTeX and rasterisation libraries;
 under `[assets]` the size in bytes, the SHA-256 and the pixel size of every image.
@@ -1464,6 +1465,8 @@ function render_documentation(
     project = Base.active_project()
     manifest = project === nothing ? "" : joinpath(dirname(project), "Manifest.toml")
     manifest_sha256 = isfile(manifest) ? bytes2hex(open(sha256, manifest)) : ""
+    processors = Sys.cpu_info()
+    cpu = isempty(processors) ? "" : String(strip(first(processors).model))
     record = Dict{String, Any}(
         "render" => Dict{String, Any}(
             "commit" => String(commit),
@@ -1473,6 +1476,7 @@ function render_documentation(
             "px_per_unit" => PAGE_PX_PER_UNIT,
             "julia" => string(VERSION),
             "machine" => Sys.MACHINE,
+            "cpu" => cpu,
             "manifest_sha256" => manifest_sha256,
             "packages" => loaded_packages(),
         ),

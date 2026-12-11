@@ -18,6 +18,11 @@ a change belongs to it.
   reported. `layout_findings` reports a legend that reaches beyond the canvas
   (`:canvas`).
 
+### Changed
+
+- The record of the gallery images of `figure-standard` holds the CPU model of the
+  machine that drew them.
+
 ## 2026-12-10
 
 ### Changed
