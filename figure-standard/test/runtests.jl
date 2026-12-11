@@ -3036,9 +3036,9 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     @test box[1] >= 4.5 && box[3] <= 895.5
                     @test FS.margin_excess(fig, 5.0)[2] > 100
                     @test [finding.kind for finding in layout_findings(fig)] == [:canvas]
-                    padding = FS.layout_padding(fig)
+                    kept = FS.layout_padding(fig)
                     fit_margins!(fig; least_panel = share)
-                    @test FS.layout_padding(fig) == padding
+                    @test FS.layout_padding(fig) == kept
                 end
                 # the measure: a legend goes under the identity of its block, with the
                 # excess of its box; one beyond the canvas is reported, and with two
