@@ -52,14 +52,15 @@ height_px = 1507
 sha256 = "caa8d080506653f4494848f8d081370d08f833a12c9ec584821e48a62583e057"
 width_px = 1600
 [render]
-commit = "fb74d9443e6847efbab265ae4e7553484a138f32"
+commit = "0451d446cb0898b32d4477384e5c4e1df7d962ac"
+cpu = "Intel(R) Core(TM) Ultra 7 155H"
 dirty = false
 julia = "1.13.5"
 machine = "x86_64-linux-gnu"
-manifest_sha256 = "ef814c23742fbe10195158eb4ec08b99f2c15340b68b914f2d9b200a78c17037"
+manifest_sha256 = "053978178d9972543a7203d3a2091ccfa3015a91ec7f2d4a92f8d597aae4831e"
 px_per_unit = 1.3333333333333333
 seed = 20261127
-sources_sha256 = "ae1e1cd476b264532621d214bebead60864b2a4c98f94ad73f2a91f38e0e783f"
+sources_sha256 = "7075946a34585f16b286b1ba319033e4c951b48363b52286421df7c013660080"
 
     [render.packages]
     AbstractFFTs = "1.5.0"
@@ -183,7 +184,7 @@ sources_sha256 = "ae1e1cd476b264532621d214bebead60864b2a4c98f94ad73f2a91f38e0e78
     MuladdMacro = "0.2.7"
     NaNMath = "1.1.5"
     NetworkOptions = "1.3.0"
-    Observables = "0.5.5"
+    Observables = "0.5.7"
     OffsetArrays = "1.18.0"
     Ogg_jll = "1.3.6+0"
     OpenBLASConsistentFPCSR_jll = "0.3.34+0"
@@ -225,7 +226,7 @@ sources_sha256 = "ae1e1cd476b264532621d214bebead60864b2a4c98f94ad73f2a91f38e0e78
     Scratch = "1.3.0"
     SentinelArrays = "1.4.11"
     Serialization = "1.11.0"
-    ShaderAbstractions = "0.5.1"
+    ShaderAbstractions = "0.5.2"
     SignedDistanceFields = "0.4.1"
     Sockets = "1.11.0"
     SortingAlgorithms = "1.2.3"
