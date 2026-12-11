@@ -161,6 +161,145 @@ held_version(dir::AbstractString, name::AbstractString) =
     only(TOML.parsefile(joinpath(dir, "Manifest.toml"))["deps"][name])["version"]
 
 """
+    probe_package(host, name, versions) -> NamedTuple
+
+A package `name` as a git repository under `host`, with one commit for each of
+`versions`, and the tree of each commit: `(; name, uuid, dir, trees)`.
+"""
+function probe_package(host::AbstractString, name::AbstractString, versions)
+    dir = mkpath(joinpath(host, name))
+    uuid = string(Base.UUID(rand(UInt128)))
+    git_run(dir, "init")
+    trees = String[]
+    for version in versions
+        write(
+            joinpath(dir, "Project.toml"),
+            "name = \"$name\"\nuuid = \"$uuid\"\nversion = \"$version\"\n",
+        )
+        mkpath(joinpath(dir, "src"))
+        write(
+            joinpath(dir, "src", "$name.jl"),
+            "module $name\nversion() = v\"$version\"\nend\n",
+        )
+        git_run(dir, "add", "-A")
+        git_run(dir, "commit", "-m", "release $version")
+        push!(trees, git_text(dir, "rev-parse", "HEAD^{tree}"))
+    end
+    return (; name, uuid, dir, trees)
+end
+
+"""
+    write_registry(dir, uuid, packages) -> Nothing
+
+The files of a registry `dir` that holds `packages`, each a pair of a
+[`probe_package`](@ref) and the number of its versions the registry knows, and a commit.
+"""
+function write_registry(dir::AbstractString, uuid::AbstractString, packages)
+    lines = [
+        "name = \"ProbeRegistry\"",
+        "uuid = \"$uuid\"",
+        "repo = \"$dir\"",
+        "",
+        "[packages]",
+    ]
+    for (package, known) in packages
+        known == 0 && continue
+        push!(
+            lines,
+            "$(package.uuid) = { name = \"$(package.name)\", path = \"$(package.name)\" }",
+        )
+        place = mkpath(joinpath(dir, package.name))
+        write(
+            joinpath(place, "Package.toml"),
+            "name = \"$(package.name)\"\nuuid = \"$(package.uuid)\"\nrepo = \"$(package.dir)\"\n",
+        )
+        entries =
+            ["[\"0.$k.0\"]\ngit-tree-sha1 = \"$(package.trees[k])\"\n" for k in 1:known]
+        write(joinpath(place, "Versions.toml"), join(entries, "\n"))
+    end
+    write(joinpath(dir, "Registry.toml"), join(lines, "\n") * "\n")
+    git_run(dir, "add", "-A")
+    git_run(dir, "commit", "-m", "registry")
+    return nothing
+end
+
+"""
+    registry_refresh_checks(script; julia) -> Nothing
+
+Tests of the root activation script `script` where the project file names a package that
+the installed copy of its registry does not know yet. Everything is local: a registry and
+two packages as git repositories in a temporary directory, and a depot of the child's own
+(`JULIA_DEPOT_PATH`), so that no registry of the user is read or updated. `ProbeA` is held
+at 0.1.0 by the manifest while the registry upstream has 0.2.0 as well, and `ProbeB` is
+known upstream only. The script updates the registries, with one line on stderr, and
+resolves again at the versions held: `ProbeB` enters the manifest and `ProbeA` stays at
+0.1.0, where an update would have moved it. A package that no registry knows, after the
+update as before it, ends the script in Pkg's error after that line, with the manifest as
+it was.
+"""
+function registry_refresh_checks(script::AbstractString; julia::Cmd = Base.julia_cmd())
+    host = realpath(mktempdir())
+    a = probe_package(host, "ProbeA", ["0.1.0", "0.2.0"])
+    b = probe_package(host, "ProbeB", ["0.1.0"])
+    registry = mkpath(joinpath(host, "registry"))
+    registry_uuid = string(Base.UUID(rand(UInt128)))
+    git_run(registry, "init")
+    write_registry(registry, registry_uuid, [a => 1])
+    depot = mkpath(joinpath(host, "depot"))
+    env = mkpath(joinpath(host, "Probe"))
+    write(joinpath(env, "Project.toml"), "[deps]\nProbeA = \"$(a.uuid)\"\n")
+    child(code) = addenv(
+        ignorestatus(Cmd(`$julia --startup-file=no -e $code`; dir = env)),
+        "JULIA_DEPOT_PATH" => depot,
+        "JULIA_PKG_SERVER" => "",
+    )
+    setup = """
+    using Pkg
+    Pkg.Registry.add(Pkg.RegistrySpec(; url = $(repr(registry))); io = devnull)
+    Pkg.activate($(repr(env)); io = devnull)
+    Pkg.resolve(; io = devnull)
+    """
+    @test success(pipeline(child(setup); stdout = devnull, stderr = devnull))
+    @test held_version(env, "ProbeA") == "0.1.0"
+    # upstream the registry learns ProbeA 0.2.0 and ProbeB, the installed copy does not
+    write_registry(registry, registry_uuid, [a => 2, b => 1])
+    write(
+        joinpath(env, "Project.toml"),
+        "[deps]\nProbeA = \"$(a.uuid)\"\nProbeB = \"$(b.uuid)\"\n",
+    )
+    cp(script, joinpath(env, "activate.jl"))
+    run_script() = begin
+        err = IOBuffer()
+        process = run(
+            pipeline(
+                child("include(\"activate.jl\"); using ProbeB; print(ProbeB.version())");
+                stdout = devnull,
+                stderr = err,
+            ),
+        )
+        (process.exitcode, String(take!(err)))
+    end
+    line = "activate: Probe needs a package that the installed registries do not know (expected package `"
+    status, err = run_script()
+    @test status == 0
+    @test count(line, err) == 1
+    @test occursin("to be registered); updating the registries\n", err)
+    @test held_version(env, "ProbeB") == "0.1.0"
+    @test held_version(env, "ProbeA") == "0.1.0"
+    # a package that no registry knows
+    manifest = read(joinpath(env, "Manifest.toml"), String)
+    open(joinpath(env, "Project.toml"), "a") do io
+        println(io, "NoSuchPackage0x = \"$(Base.UUID(rand(UInt128)))\"")
+    end
+    status, err = run_script()
+    @test status != 0
+    @test count(line, err) == 1
+    @test count("expected package `NoSuchPackage0x", err) == 2
+    @test read(joinpath(env, "Manifest.toml"), String) == manifest
+    return nothing
+end
+
+"""
     stale_manifest_checks(dir, environment, name, bound; julia) -> Nothing
 
 Tests of the `activate.jl` of `environment` (`""` for the root) of the generated package
@@ -918,6 +1057,11 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
         # an update only where the resolver has refused; an interrupt, which can arrive
         # inside the error of a task of Pkg, ends every script
         @test count("err isa Pkg.Resolve.ResolverError || rethrow()", scripts[1]) == 1
+        # the root script updates the registries once for a package they do not know yet;
+        # the scripts that take the package by path go on with their manifest instead
+        @test count("Pkg.Registry.update(", scripts[1]) == 1
+        @test count("occursin(\"to be registered\", shown)", scripts[1]) == 1
+        @test all(script -> !occursin("Pkg.Registry.update(", script), scripts[2:4])
         @test all(
             script -> count("if err isa Pkg.Resolve.ResolverError", script) == 1,
             scripts[2:4],
@@ -942,6 +1086,7 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
         # the root script and, where the auxiliary environments do not develop the
         # package first, that of bench/ are run on such a manifest
         stale_manifest_checks(dir, "", "DrWatson", root["compat"]["DrWatson"])
+        registry_refresh_checks(joinpath(dir, "activate.jl"))
         if VERSION >= v"1.11"
             stale_manifest_checks(
                 dir,
@@ -991,6 +1136,7 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
                 root["compat"]["DrWatson"];
                 julia,
             )
+            registry_refresh_checks(joinpath(floor_dir, "activate.jl"); julia)
             follows_package_checks(
                 floor_dir,
                 "bench",

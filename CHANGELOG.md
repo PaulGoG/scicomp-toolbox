@@ -22,6 +22,13 @@ a change belongs to it.
 
 - The record of the gallery images of `figure-standard` holds the CPU model of the
   machine that drew them.
+- The root `activate.jl` of every tool, and the one `project-scaffold` generates, updates
+  the installed registries when the project file names a package they do not know yet,
+  as after a `git pull` that added a dependency, and resolves again at the versions the
+  manifest holds; one line on stderr says so. Since 2026-12-10 such a script ended in
+  Pkg's error ("expected package ... to be registered"), and before that it updated the
+  whole environment. Where no registry knows the package after the update either, the
+  script still ends in that error.
 
 ## 2026-12-10
 

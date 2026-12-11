@@ -85,7 +85,9 @@ as after a `git pull` that moved a `[compat]` bound: Julia loads what a manifest
 whether `[compat]` still admits it or not. The versions of the manifest are kept where
 it still resolves at them, which a changed bound that admits them does without network;
 where it does not, the environment is updated as a whole, with one line on stderr that
-says why. An environment that takes a package by path, as
+says why. A package that the installed registries do not know yet, one added since they
+were last updated, has them updated once, with one line on stderr, and the resolution
+tried again at the versions held. An environment that takes a package by path, as
 `figure-standard/gallery` takes FigureStandard, is judged by its own project file and
 would not see a change in that package: its manifest is resolved again at every
 activation, which adds about 3 s there. Where it can be neither resolved nor updated,

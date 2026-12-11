@@ -128,9 +128,12 @@ Every `activate.jl` resolves the manifest of its environment again when the proj
 of that environment has changed since it was resolved, after a raised `[compat]` bound
 for instance: at the versions the manifest holds where the bounds still admit them, and
 with every package free to move, and one line on stderr, where the resolver refuses, as
-it does when a bound excludes one. Any other failure of the resolution ends the script:
-an interrupt, a download that failed or a tree that cannot be written is no reason to
-move versions. `Pkg.instantiate` only warns about such a manifest, and Julia loads the
+it does when a bound excludes one. A package that the installed registries do not know
+yet, one added to the project file since they were last updated, has the root script
+update them, with one line on stderr, and resolve again at the versions held; where no
+registry knows it then either, the script ends in Pkg's error. Any other failure of the
+resolution ends the script: an interrupt, a download that failed or a tree that cannot
+be written is no reason to move versions. `Pkg.instantiate` only warns about such a manifest, and Julia loads the
 versions it names whether `[compat]` admits them or not. Before Julia 1.11
 `Pkg.is_manifest_current` takes no path, hence the branch on `VERSION` in the scripts.
 The refusal of the resolver is told from other failures by its type,
@@ -162,10 +165,12 @@ What this does not cover:
   version that the registry no longer knows does not resolve, and the environment is
   then updated as a whole, with the line on stderr. Whether a version that was only
   withdrawn (yanked) is refused in the same way has not been tried.
-- The resolution does not refresh the registry. A dependency that the installed
-  registry does not know yet, or a depot without a registry, is no refusal of the
-  resolver: Pkg reports that it expected the package to be registered, the root script
-  ends in that error, and `Pkg.Registry.update()` is due before the next activation.
+- The scripts of `test/`, `docs/` and `bench/` do not update the registries. A
+  dependency that the installed registries do not know yet is no refusal of the
+  resolver: Pkg reports that it expected the package to be registered, and such a script
+  goes on with the manifest that is there, with which the package can fail to load. The
+  root script updates them: run it first. A depot without any registry has not been
+  tried.
 - An update, or a resolution, that fails after it has written the manifest, as when a
   package then fails to build, leaves the rewritten manifest behind its line. An update needs no
   network where the depot already holds newer versions: it then moves every package by
