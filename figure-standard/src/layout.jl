@@ -413,15 +413,34 @@ Length [canvas units] a frame keeps from the edge of the canvas to count as with
 const FRAME_CLEARANCE = 1.0
 
 """
+    with_ticks(bar::Colorbar) -> NTuple{4, Float64}
+
+Corners of the bar of `bar` on the canvas with the part of its ticks that stands outside
+it: on the right or the left of a vertical bar, above or below a horizontal one, as
+`flipaxis` says.
+"""
+function with_ticks(bar::Colorbar)
+    left, bottom, right, top = corners(bar.layoutobservables.computedbbox[])
+    bar.ticksvisible[] || return (left, bottom, right, top)
+    outwards = Float64(bar.ticksize[]) * (1 - clamp(Float64(bar.tickalign[]), 0.0, 1.0))
+    if bar.vertical[]
+        return bar.flipaxis[] ? (left, bottom, right + outwards, top) :
+               (left - outwards, bottom, right, top)
+    end
+    return bar.flipaxis[] ? (left, bottom, right, top + outwards) :
+           (left, bottom - outwards, right, top)
+end
+
+"""
     frames_reach(fig::Figure) -> Vector{NTuple{4, Float64}}
 
 For every axis, of whatever kind, and every colour bar among the blocks of `fig`
 (`fig.content`), in their order: by how much it reaches beyond the canvas on its left,
 right, bottom and top side, less `FRAME_CLEARANCE`; 0 for a side on which it is within.
-An axis is read by its frame, a colour bar by its bar with the ticks it draws outwards.
-The strings around them are not looked at here, their ink is measured by
-[`outside_excess`](@ref), which measures a legend by its box; nor are labels, whose boxes
-hold nothing but strings. The limits are settled first.
+An axis is read by its frame, a colour bar by its bar with the ticks it draws outwards on
+the side of its labels. The strings around them are not looked at here, their ink is
+measured by [`outside_excess`](@ref), which measures the marks of a legend as well; nor are
+labels, whose boxes hold nothing but strings. The limits are settled first.
 
 The layout itself cannot tell where a frame stands: a block of set width in a cell that
 spans open columns, or in a layout nested in such a cell, leaves the columns of the
@@ -433,15 +452,11 @@ function frames_reach(fig::Figure)
     reaches = NTuple{4, Float64}[]
     for block in fig.content
         (block isa Makie.AbstractAxis || block isa Makie.Colorbar) || continue
-        box, around = if block isa Makie.AbstractAxis
-            block.scene.viewport[], 0.0
+        left, bottom, right, top = if block isa Makie.AbstractAxis
+            corners(block.scene.viewport[])
         else
-            ticks = block.ticksvisible[] ? Float64(block.ticksize[]) : 0.0
-            block.layoutobservables.computedbbox[], ticks
+            with_ticks(block)
         end
-        left, bottom = Float64.(box.origin) .- around
-        right = Float64(box.origin[1] + box.widths[1]) + around
-        top = Float64(box.origin[2] + box.widths[2]) + around
         push!(
             reaches,
             (
@@ -836,18 +851,19 @@ end
     outside_excess(fig::Figure, margin)
         -> Vector{Pair{Tuple{UInt, Int, String}, NTuple{4, Float64}}}
 
-For every string outside the axes of `fig`, and every legend: by how much its ink comes
-closer to the left, right, bottom and top edge of the canvas than `margin` [canvas
-units], 0 for a side on which it keeps the margin. A legend counts by its box
-([`legend_boxes`](@ref)), which holds the patches of its entries beside their labels: a
-pass that keeps the labels within the margin can move a patch off the canvas. A string
-or legend longer than the canvas is wide less the two margins has 0 for left and right,
-and one longer than the canvas is high less the two margins for bottom and top: no
-padding gives it room, and moving it between the edges would only take room from the
-panels. A string goes under its `id` ([`DrawnText`](@ref)) and its text: the tick labels
-of an axis are one plot whose strings change with the ticks, and a label that takes the
-place of another is another string. A legend goes under the identity of its block, 0 and
-`"legend"`. The limits are settled first.
+For every string outside the axes of `fig`, and everything a legend draws beside its
+strings ([`legend_marks`](@ref)): by how much its ink comes closer to the left, right,
+bottom and top edge of the canvas than `margin` [canvas units], 0 for a side on which it
+keeps the margin. The mark of an entry stands beside its label, and a pass that keeps the
+label within the margin can move the mark off the canvas; each counts on its own, so that
+the blank in the box of a legend asks for no room. A string or a mark longer than the
+canvas is wide less the two margins has 0 for left and right, and one longer than the
+canvas is high less the two margins for bottom and top: no padding gives it room, and
+moving it between the edges would only take room from the panels. A string goes under its
+`id` ([`DrawnText`](@ref)) and its text: the tick labels of an axis are one plot whose
+strings change with the ticks, and a label that takes the place of another is another
+string. A mark goes under the identity of its plot, 0 and `"legend"`. The limits are
+settled first.
 """
 function outside_excess(fig::Figure, margin)
     Makie.update_state_before_display!(fig)
@@ -869,8 +885,8 @@ function outside_excess(fig::Figure, margin)
         drawn.axis === nothing || continue
         push!(found, (drawn.id..., drawn.string) => excess(drawn.box))
     end
-    for (legend, box) in legend_boxes(fig)
-        push!(found, (objectid(legend), 0, "legend") => excess(box))
+    for (_, marks) in legend_marks(fig), (id, box) in marks
+        push!(found, (id, 0, "legend") => excess(box))
     end
     return found
 end
@@ -892,7 +908,7 @@ end
 """
     margin_excess(fig::Figure, margin) -> Vector{Float64}
 
-By how much the ink of the strings outside the axes of `fig`, or the box of a legend,
+By how much the ink of the strings outside the axes of `fig`, or a mark of a legend,
 comes closer to the left, right, bottom and top edge of the canvas than `margin` [canvas
 units]; 0 for a side that keeps the margin: the largest of [`outside_excess`](@ref) on each side.
 """
@@ -1178,11 +1194,11 @@ end
                  least_panel::Real = MARGIN_PANEL_SHARE) -> Figure
 
 Widen the padding of `fig` until the ink of no string outside the axes (tick label, axis
-label, legend entry, label), and the box of no legend, comes closer to the edge of the
-canvas than `margin` canvas units, and return `fig`. A legend counts by its box since the
-patches of its entries stand beside their labels: a legend of its own width over open
-columns moves with the padding, and a pass that kept its labels within the margin could
-move a patch beyond the canvas. The padding is never reduced. The default `margin` is half the
+label, legend entry, label), and no line, marker or fill of a legend entry, comes closer
+to the edge of the canvas than `margin` canvas units, and return `fig`. The marks of a
+legend count like its labels, beside which they stand: a legend of its own width over
+open columns moves with the padding, and a pass that kept its labels within the margin
+could move a mark beyond the canvas. The padding is never reduced. The default `margin` is half the
 padding of the theme, 5 units at the base size. The standard layout leaves it for tick
 labels of plain numbers: the 13 units of padding at the top hold the upper half of a
 label of digits at the upper end of a y-axis, the 28 on the right half of a last tick
@@ -1211,13 +1227,15 @@ room to move; one that needs more is set aside, left as it was, and
 [`layout_findings`](@ref) reports it. What moves with such a block can be a string as
 well, the tick labels of a colour bar beside it: when the two sides across from each
 other have been gone over, the left and right padding, or the bottom and top one, are
-given back as they were at the call where a string or a legend that stood within the
-margin on one of the two sides has ended beyond it, or a frame further beyond the canvas.
-Room for a string on one side is not taken from what stood whole on the other; a string
-that was beyond the margin at the call, one that cannot be served, may still be moved by
-what serves another. A string or a legend longer than the canvas is wide or high, less
-the two margins, is not looked at, and is reported as well. The left and right sides are judged apart
-from the bottom and top ones: one pair keeps its widening whatever becomes of the other.
+given back as they were at the call where a string that stood within the margin on one of
+the two sides has ended beyond it, or one that stood whole on the canvas has ended beyond
+its edge, or a frame further beyond the canvas. Room for a string on one side is not taken
+from what stood whole on the other; a string that was cut by the edge at the call, one
+that cannot be served, may still be moved by what serves another. A string or a mark of a
+legend longer than the canvas is wide or high, less the two margins, is not looked at, and
+is reported as well. The left and right sides are judged apart from the bottom and top
+ones, and once more where the other pair has been given back, since the width of a frame
+of locked aspect follows its height.
 
 Room for the text is not bought with the panels: no widening takes an axis below the
 share `least_panel`, half by default, of the width and of the height it has without any
@@ -1265,8 +1283,8 @@ canvas raised to the height of its rows, can leave another axis without room. Ro
 in proportion to one another, `Auto(ratio)`, or by fixed heights, with gaps of fixed
 size, are served, and so is a `Relative` row in a layout nested in that of the figure.
 Of what is left out in these figures `layout_findings` reports the strings outside the
-axes and the legends that reach beyond the canvas; a frame that does, and a string inside it, are
-reported by none of its kinds.
+axes and the legends that reach beyond the canvas; a frame that does, and a string inside
+it, are reported by none of its kinds.
 
 The axes counted, for the room, for what a pass may take and for the floors, are those
 the figure holds among its blocks. A figure with a block made on its scene and placed in
@@ -1334,6 +1352,7 @@ function fit_margins!(
         # hundred units of padding below
         if layout_height(fig) > size(fig.scene)[2]
             restore_padding!(fig, padding, found)
+            Makie.update_state_before_display!(fig)
             return fig
         end
     end
@@ -1372,24 +1391,31 @@ function fit_margins!(
     # goes down together, and what it has moved towards the side across is the business
     # of that side's own passes. Where a block of set width moves with the padding those
     # passes cannot mend it, and a string that stood within the margin at the call is
-    # left beyond it, or a frame further beyond the canvas. The two sides then get back
-    # the padding they had. A string that was beyond the margin at the call is not
-    # looked at: one that cannot be served may be moved by what serves another
+    # left beyond it, one that stood whole on the canvas is left cut by its edge, or a
+    # frame further beyond the canvas. The two sides then get back the padding they had.
+    # A string cut by the edge at the call is not looked at: one that cannot be served may
+    # be moved by what serves another. A pair given back can move what the other pair was
+    # judged by, so the pairs are judged until none is given back, which happens to each
+    # of them once at most
     padding0, excess0, reach0 = began
     none = (0.0, 0.0, 0.0, 0.0)
-    for sides in (1:2, 3:4)
-        padding0 === nothing && break
-        cut = any(outside_excess(fig, margin)) do (key, each)
-            was = get(excess0, key, none)
-            return any(
-                each[k] > LAYOUT_TOLERANCE && was[k] <= LAYOUT_TOLERANCE for k in sides
-            )
+    # beyond the margin, where the excess begins, and beyond the edge of the canvas
+    lines = (LAYOUT_TOLERANCE, margin + LAYOUT_TOLERANCE)
+    judged = true
+    while judged && padding0 !== nothing
+        judged = false
+        for sides in (1:2, 3:4)
+            padding = layout_padding(fig)
+            padding[sides] == padding0[sides] && continue
+            cut = any(outside_excess(fig, margin)) do (key, each)
+                was = get(excess0, key, none)
+                return any(each[k] > line && was[k] <= line for k in sides, line in lines)
+            end
+            (cut || further_out(frames_reach(fig), reach0, sides)) || continue
+            padding[sides] = padding0[sides]
+            set_padding!(fig, padding, least_height)
+            judged = true
         end
-        worse = cut || further_out(frames_reach(fig), reach0, sides)
-        worse || continue
-        padding = layout_padding(fig)
-        padding[sides] = padding0[sides]
-        set_padding!(fig, padding, least_height)
     end
     Makie.update_state_before_display!(fig)
     return fig

@@ -2981,6 +2981,22 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     (21.0, 0.0, 8.0, 0.0),
                     (0.0, beyond + ticks, 0.0, 0.0),
                 ]
+                # the ticks stand on the side of the labels and on no other, and as far
+                # outside the bar as they are not turned into it
+                reach_of(bar) = (
+                    Makie.update_state_before_display!(fig);
+                    box = FS.corners(bar.layoutobservables.computedbbox[]);
+                    FS.with_ticks(bar) .- box
+                )
+                @test reach_of(bar) == (0.0, 0.0, ticks, 0.0)
+                bar.flipaxis[] = false
+                @test reach_of(bar) == (-ticks, 0.0, 0.0, 0.0)
+                bar.tickalign[] = 1
+                @test reach_of(bar) == (0.0, 0.0, 0.0, 0.0)
+                lying = Colorbar(fig; bbox = Makie.BBox(100, 300, 50, 68), vertical = false)
+                @test reach_of(lying) == (0.0, 0.0, 0.0, ticks)
+                lying.ticksvisible[] = false
+                @test reach_of(lying) == (0.0, 0.0, 0.0, 0.0)
                 @test FS.further_out([(0.0, 3.0, 0.0, 0.0)], [(0.0, 2.0, 0.0, 0.0)])
                 @test !FS.further_out([(0.0, 3.0, 0.0, 0.0)], [(0.0, 2.0, 0.0, 0.0)], 3:4)
                 @test !FS.further_out([(0.0, 2.4, 0.0, 0.0)], [(0.0, 2.0, 0.0, 0.0)])
@@ -2989,13 +3005,12 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     [(0.0, 51.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0)],
                 )
             end
-            @testset "margins: a legend counts by its box" begin
-                # each entry draws its patch to the left of its label. With the tick labels
+            @testset "margins: the marks of a legend count like its labels" begin
+                # each entry draws its mark to the left of its label. With the tick labels
                 # turned the other way the right side needs the room, and its passes move
                 # a legend of its own width to the left: they kept the labels within the
-                # margin and took the first patch to -36 on the canvas, with nothing
-                # reported. The legend is now served like a string: both sides are widened
-                # and the legend stays whole
+                # margin and took the first mark to -36 on the canvas, with nothing
+                # reported. Both sides are widened now and the legend stays whole
                 legend_right = function ()
                     fig = Figure(; size = (900, 600))
                     categories = ["a considerably longer category $k" for k in 1:6]
@@ -3015,49 +3030,106 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     legend = Legend(fig[0, 1], ax)
                     fit_legend!(fig, legend)
                     Makie.update_state_before_display!(fig)
-                    return fig, legend
+                    return fig
                 end
-                legend_box(legend) = FS.corners(legend.layoutobservables.computedbbox[])
-                fig, legend = legend_right()
-                box = legend_box(legend)
-                @test 5 < box[1] && box[3] < 895
+                marks(fig) =
+                    [box for (_, found) in FS.legend_marks(fig) for (_, box) in found]
+                leftmost_mark(fig) = minimum(box[1] for box in marks(fig))
+                fig = legend_right()
+                @test length(marks(fig)) == 5
+                @test leftmost_mark(fig) > 5
                 @test FS.margin_excess(fig, 5.0)[2] > 150
                 fit_margins!(fig)
-                box = legend_box(legend)
-                @test box[1] >= 4.5 && box[3] <= 895.5
-                @test all(<=(0.5), FS.margin_excess(fig, 5.0))
+                @test leftmost_mark(fig) >= 4.5
+                @test all(<=(1.0), FS.margin_excess(fig, 5.0))
                 @test layout_findings(fig) == LayoutFinding[]
                 # where the axis has not the room for both, the legend, which stood whole,
                 # is kept whole, and the tick label it would cost is left and reported
                 for share in (0.7, 0.8)
-                    fig, legend = legend_right()
+                    fig = legend_right()
                     fit_margins!(fig; least_panel = share)
-                    box = legend_box(legend)
-                    @test box[1] >= 4.5 && box[3] <= 895.5
+                    @test leftmost_mark(fig) >= 4.5
                     @test FS.margin_excess(fig, 5.0)[2] > 100
                     @test [finding.kind for finding in layout_findings(fig)] == [:canvas]
                     kept = FS.layout_padding(fig)
                     fit_margins!(fig; least_panel = share)
                     @test FS.layout_padding(fig) == kept
                 end
-                # the measure: a legend goes under the identity of its block, with the
-                # excess of its box; one beyond the canvas is reported, and with two
-                # legends each by its place among them
+                # the box of a legend is not what it draws. One given a width larger than
+                # its entries has blank on either side of them: its box reaches 60 units
+                # beyond the edge, its marks and labels are far inside, and the figure is
+                # neither widened nor reported
+                fig = Figure(; size = (900, 600))
+                a = Axis(fig[1, 1])
+                Axis(fig[1, 2])
+                lines!(a, 1:3; label = "Series one")
+                lines!(a, 3:-1:1; label = "Series two")
+                wide = Legend(fig[0, 1], a; width = 600, tellwidth = false)
+                Makie.update_state_before_display!(fig)
+                @test only(last.(FS.legend_boxes(fig)))[1] < -50
+                @test leftmost_mark(fig) > 50
+                @test layout_findings(fig) == LayoutFinding[]
+                before = FS.layout_padding(fig)
+                fit_margins!(fig)
+                @test FS.layout_padding(fig) == before
+                # nor has a legend inside an axis that fills the canvas, whose box holds
+                # its own margin
+                fig = Figure(; size = (700, 400), figure_padding = 0)
+                ax = Axis(fig[1, 1])
+                hidedecorations!(ax)
+                lines!(ax, 1:3; label = "Series one")
+                axislegend(ax; position = :lt)
+                fit_margins!(fig)
+                @test FS.layout_padding(fig) == zeros(4)
+                # the measure. A line runs across its patch, 35 wide in the standard, and
+                # is as high as it is thick; a marker stands in the middle of it; a fill
+                # covers it; what is not drawn has no mark
+                fig = Figure(; size = (900, 300))
+                entries = [
+                    LineElement(; linewidth = 4),
+                    MarkerElement(; marker = :rect, markersize = 10, strokewidth = 2),
+                    PolyElement(; color = :black),
+                    LineElement(; linewidth = 0),
+                    MarkerElement(;
+                        marker = :circle,
+                        color = :transparent,
+                        strokewidth = 0,
+                    ),
+                ]
+                legend = Legend(fig[1, 1], entries, ["a", "b", "c", "d", "e"])
+                Makie.update_state_before_display!(fig)
+                drawn = marks(fig)
+                @test length(drawn) == 3
+                extent(box) = (box[3] - box[1], box[4] - box[2])
+                @test collect(extent(drawn[1])) ≈ [35, 4] atol = 0.01
+                # Makie's square marker is drawn at 0.89 of its size or less: the stroke
+                # of 2 and the face together stay below 12 and above 2
+                @test all(2 .< extent(drawn[2]) .<= 12)
+                @test collect(extent(drawn[3])) ≈ [35, 20] atol = 0.01
+                legend.framevisible[] = true
+                legend.padding[] = (6, 6, 6, 6)
+                Makie.update_state_before_display!(fig)
+                @test length(marks(fig)) > 3
+                @test leftmost_mark(fig) ≈ only(last.(FS.legend_boxes(fig)))[1] atol = 1.0
+                legend.blockscene.visible[] = false
+                @test isempty(FS.legend_marks(fig))
+                # the excess of a mark goes under its plot; a legend cut by the edge is
+                # reported once, and with two legends each by its place among them
                 fig = Figure(; size = (700, 400))
                 ax = Axis(fig[1, 1])
                 lines!(ax, 1:3; label = "Series")
                 beyond = Legend(fig, ax; bbox = Makie.BBox(650, 800, 100, 150))
                 Makie.update_state_before_display!(fig)
-                box = legend_box(beyond)
-                @test box[3] > 750
+                (id, box) = only(last(only(FS.legend_marks(fig))))
+                @test box[3] > 705
                 excess = Dict(FS.outside_excess(fig, 5.0))
-                @test excess[(objectid(beyond), 0, "legend")] ==
-                      (0.0, box[3] - 695, 0.0, 0.0)
-                @test count(
-                    finding -> finding.message == "the legend reaches beyond the canvas",
-                    layout_findings(fig),
-                ) == 1
-                Legend(fig, ax; bbox = Makie.BBox(-30, 100, 300, 350))
+                @test excess[(id, 0, "legend")] == (0.0, box[3] - 695, 0.0, 0.0)
+                reported = [
+                    finding for finding in layout_findings(fig) if
+                    finding.message == "the legend reaches beyond the canvas"
+                ]
+                @test only(reported).box == box
+                Legend(fig, ax; bbox = Makie.BBox(-60, 40, 300, 350))
                 messages = [
                     finding.message for
                     finding in layout_findings(fig) if finding.kind == :canvas
@@ -3066,6 +3138,45 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test "legend 2 reaches beyond the canvas" in messages
                 @test !("the legend reaches beyond the canvas" in messages)
             end
+
+            @testset "margins: what stood whole on the canvas is not cut" begin
+                # three labels: A, centred over an open column, is cut by the left edge and
+                # moves by half of what is added there; B stands at the left end of that
+                # column and moves by all of it, whole on the canvas, with less than the
+                # margin to the right edge; C stands over a column of set width, cut by the
+                # right edge by more than B lacks, and hides what becomes of B from the
+                # sum of the two sides. The pass that serves A took B 12 units beyond
+                # the edge
+                ink_of(fig, letter) = only(
+                    t.box for t in FS.drawn_texts(fig) if startswith(t.string, letter^3)
+                )
+                # as many letters as come closest to `width` canvas units
+                function spelled(letter, width)
+                    probe = Figure(; size = (2000, 200))
+                    Label(probe[1, 1], letter^40; fontsize = 12, tellwidth = false)
+                    Makie.update_state_before_display!(probe)
+                    box = ink_of(probe, letter)
+                    return letter^round(Int, 40 * width / (box[3] - box[1]))
+                end
+                fig = Figure(; size = (600, 400), figure_padding = (40, 40, 20, 20))
+                hidedecorations!(Axis(fig[2, 1]))
+                Box(fig[2, 2]; width = 180, visible = false)
+                colgap!(fig.layout, 0)
+                small = (; fontsize = 12, tellwidth = false)
+                Label(fig[1, 1], spelled("A", 440); small...)
+                Label(fig[3, 1], spelled("B", 553); small..., halign = :left)
+                Label(fig[4, 2], spelled("C", 278); small...)
+                Makie.update_state_before_display!(fig)
+                @test ink_of(fig, "A")[1] < -5
+                @test 590.5 < ink_of(fig, "B")[3] < 599
+                @test ink_of(fig, "C")[3] > 602
+                fit_margins!(fig; margin = 10)
+                @test ink_of(fig, "B")[3] <= 600.5
+                state = (padding(fig), size(fig.scene))
+                fit_margins!(fig; margin = 10)
+                @test (padding(fig), size(fig.scene)) == state
+            end
+
             @testset "a block the figure does not hold" begin
                 labels = ["a considerably longer tick label $k" for k in 0:2:10]
                 turned = (; xticklabelrotation = π / 4, xticks = (0:2:10, labels))

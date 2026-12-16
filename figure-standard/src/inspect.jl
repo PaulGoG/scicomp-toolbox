@@ -25,8 +25,9 @@ units with the origin at the lower left of the canvas. Axes are named by their p
 among the `Axis` blocks of the figure, counted from 1. The kinds are
 
   - `:canvas`: the ink of a string outside the axes (tick label, axis label, legend entry,
-    label), or the box of a legend, reaches beyond the canvas; a legend is named by its
-    place among the legends of the figure where there are several;
+    label), or what a legend draws beside its strings (the lines, markers and fills of its
+    entries, its frame where it has one), reaches beyond the canvas; a legend is named by
+    its place among the drawn legends of the figure where there are several;
   - `:frame`: the ink of a string drawn inside an axis reaches beyond the frame of that
     axis, where it is cut;
   - `:marker`: markers whose centres lie inside the frame of an axis are cut by it, one
@@ -848,10 +849,11 @@ end
     legend_boxes(fig::Figure) -> Vector{Pair{Legend, NTuple{4, Float64}}}
 
 Every legend among the blocks of `fig` that is drawn, with its box in canvas units: the
-place the layout, or a bounding box of its own, gives it. The box holds the patches of
-the entries and their labels, the gaps between them and the padding of the legend, which
-the standard theme sets to 0. A legend that is hidden, or whose box has no area, is left
-out.
+place the layout, or a bounding box of its own, gives it. The box is not what the legend
+draws: it holds the gaps between the entries, the padding and the margin of the legend,
+and the blank on either side of entries narrower than a width the legend was given; the
+entries of one given less than they need reach beyond it. A legend that is hidden, or
+whose box has no area, is left out.
 """
 function legend_boxes(fig::Figure)
     found = Pair{Legend, NTuple{4, Float64}}[]
@@ -859,6 +861,84 @@ function legend_boxes(fig::Figure)
         (block isa Legend && block.blockscene.visible[]) || continue
         box = corners(block.layoutobservables.computedbbox[])
         has_area(box) && push!(found, block => box)
+    end
+    return found
+end
+
+"""
+    mark_box(plot, scene) -> Union{NTuple{4, Float64}, Nothing}
+
+The box of what the primitive plot `plot` of `scene`, a scene in canvas units, leaves on
+the canvas: of lines and segments, every one with half its width on either side and cut
+square at its ends; of markers, with their size and their stroke ([`marker_reaches`](@ref));
+of anything else, the box Makie gives it. `nothing` for a plot that draws nothing: without
+a point, of no width, or fully transparent.
+"""
+function mark_box(plot, scene)
+    box = (Inf, Inf, -Inf, -Inf)
+    add(b) =
+        (box = (min(box[1], b[1]), min(box[2], b[2]), max(box[3], b[3]), max(box[4], b[4])))
+    if plot isa Union{Makie.Lines, Makie.LineSegments}
+        transparent(plot) && return nothing
+        widths = Makie.to_value(plot.linewidth)
+        half = 0.5 * maximum(Float64(w) for w in widths if isfinite(w); init = 0.0)
+        half > 0 || return nothing
+        points = canvas_positions(plot, scene)
+        for k in 1:(plot isa Makie.LineSegments ? 2 : 1):(length(points) - 1)
+            p, q = points[k], points[k + 1]
+            span = hypot(q[1] - p[1], q[2] - p[2])
+            (isfinite(span) && span > 0) || continue
+            # half the width, across the line and not along it
+            dx = half * abs(q[2] - p[2]) / span
+            dy = half * abs(q[1] - p[1]) / span
+            add((
+                min(p[1], q[1]) - dx,
+                min(p[2], q[2]) - dy,
+                max(p[1], q[1]) + dx,
+                max(p[2], q[2]) + dy,
+            ))
+        end
+    elseif plot isa Makie.Scatter
+        transparent(plot) && return nothing
+        reaches = marker_reaches(plot)
+        for (k, p) in enumerate(canvas_positions(plot, scene))
+            across, along = reaches(k)
+            (all(isfinite, p) && across > 0 && along > 0) || continue
+            add((p[1] - across, p[2] - along, p[1] + across, p[2] + along))
+        end
+    else
+        Makie.to_value(plot.alpha) == 0 && return nothing
+        # an image has values in place of a colour
+        (haskey(plot.attributes, :color) && unseen(Makie.to_value(plot.color))) &&
+            return nothing
+        b = corners(Makie.Rect2d(Makie.boundingbox(plot)))
+        all(isfinite, b) && add(b)
+    end
+    return has_area(box) ? box : nothing
+end
+
+"""
+    legend_marks(fig::Figure)
+        -> Vector{Pair{Legend, Vector{Pair{UInt, NTuple{4, Float64}}}}}
+
+Every legend of [`legend_boxes`](@ref) with what it draws beside its strings: for each
+primitive plot of its scene that leaves something on the canvas ([`mark_box`](@ref)), the
+identity of the plot and its box in canvas units. These are the lines, markers and fills
+of the entries, the patches behind them where they have a colour, and the frame and the
+background of a legend with `framevisible = true`. Its strings are among
+[`drawn_texts`](@ref).
+"""
+function legend_marks(fig::Figure)
+    found = Pair{Legend, Vector{Pair{UInt, NTuple{4, Float64}}}}[]
+    for (legend, _) in legend_boxes(fig)
+        marks = Pair{UInt, NTuple{4, Float64}}[]
+        each_plot(legend.scene) do plot, scene
+            (plot isa Makie.Text || !isempty(plot.plots)) && return
+            box = mark_box(plot, scene)
+            box === nothing || push!(marks, objectid(plot) => box)
+            return
+        end
+        push!(found, legend => marks)
     end
     return found
 end
@@ -885,8 +965,9 @@ by their own rectangles, not by the boxes around them. Data are the `Lines` and
 `LineSegments` of positive width, widened by half their largest width and cut at the
 frame of the axis that draws them, and the markers of `Scatter` plots, widened by half
 their extent in each direction and half their stroke: a `BezierPath` marker by its
-outline, any other by its full size. A legend counts by its box, the gaps between its
-entries included, as far as it reaches into the frame. Filled areas, heat maps, images,
+outline, any other by its full size. Over the data a legend counts by its box, the gaps
+between its entries included, as far as it reaches into the frame; against the canvas, by
+what it draws. Filled areas, heat maps, images,
 the grid, plots drawn fully transparent, text and markers sized in data units, lines and
 markers placed in another space than that of the data, and text inside other kinds of
 axes than `Axis` are not looked at, nor are the turn and the offset of markers; a legend
@@ -945,17 +1026,25 @@ function layout_findings(fig::Figure; clearance::Real = 0)
             end
         end
     end
-    # a legend beyond the canvas: its patches stand beside the labels and are cut with
-    # them or alone
+    # a legend beyond the canvas: the marks of its entries stand beside the labels and are
+    # cut with them or alone. One finding for a legend, with the box around the marks cut
     legends = legend_boxes(fig)
-    for (k, (_, b)) in enumerate(legends)
-        if b[1] < -LAYOUT_TOLERANCE ||
-           b[2] < -LAYOUT_TOLERANCE ||
-           b[3] > width + LAYOUT_TOLERANCE ||
-           b[4] > height + LAYOUT_TOLERANCE
-            name = length(legends) == 1 ? "the legend" : "legend $k"
-            push!(findings, LayoutFinding(:canvas, "$name reaches beyond the canvas", b))
-        end
+    for (k, (_, marks)) in enumerate(legend_marks(fig))
+        cut = [
+            b for (_, b) in marks if b[1] < -LAYOUT_TOLERANCE ||
+                b[2] < -LAYOUT_TOLERANCE ||
+                b[3] > width + LAYOUT_TOLERANCE ||
+                b[4] > height + LAYOUT_TOLERANCE
+        ]
+        isempty(cut) && continue
+        name = length(legends) == 1 ? "the legend" : "legend $k"
+        place = (
+            minimum(b[1] for b in cut),
+            minimum(b[2] for b in cut),
+            maximum(b[3] for b in cut),
+            maximum(b[4] for b in cut),
+        )
+        push!(findings, LayoutFinding(:canvas, "$name reaches beyond the canvas", place))
     end
     # what is drawn of a string: the frame of its axis cuts an annotation, and one whose
     # rectangle does not reach into the frame is not drawn at all

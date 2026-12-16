@@ -335,11 +335,12 @@ changed by hand stands off by that difference. The space the function sets no lo
 follows the ticks, so it is called once limits and ticks are final.
 
 `fit_margins!(fig)` widens the padding of the figure until the ink of no string outside
-the axes, a tick label, an axis label, a legend entry or a label, and the box of no
-legend, comes closer to the edge of the canvas than `margin`. A legend counts by its box
-because the patches of its entries stand beside the labels: a legend of its own width
+the axes, a tick label, an axis label, a legend entry or a label, and no line, marker or
+fill of a legend, comes closer to the edge of the canvas than `margin`. The marks of a
+legend count like its labels because they stand beside them: a legend of its own width
 over open columns moves with the padding, and the labels alone could be kept within the
-margin while a patch left the canvas. The default is half the padding of the theme, 5 units
+margin while a mark left the canvas. The blank in the box of a legend asks for no room.
+The default is half the padding of the theme, 5 units
 at the base size. The standard layout leaves it for tick labels of plain numbers, with
 its padding of 13 at the top and 28 on the right; a label with an exponent at the upper
 end of a y-axis, a last tick label of the x-axis wider than 46 units or a rotated one is
@@ -359,9 +360,9 @@ axis, or a colour bar, further beyond the canvas than it was is taken back as we
 string beside such a block is served while the frame has room to move; one that needs
 more is set aside and left to the check below. What moves with such a block can be a
 string too, the tick labels of a colour bar beside it: where the left and right sides,
-or the bottom and top ones, have been gone over and a string or a legend that stood
-within the margin on one of the two ends beyond it, or a frame further beyond the canvas, both get
-back the padding they had. Room is not bought with the
+or the bottom and top ones, have been gone over and a string that stood within the margin
+on one of the two ends beyond it, one that stood whole on the canvas is cut by its edge,
+or a frame ends further beyond the canvas, both get back the padding they had. Room is not bought with the
 panels either: no widening takes an axis below the share `least_panel`, half by default,
 of the width and height it has without padding, nor below 10 units at the base size
 whatever the share. A title too long for where its panel can
@@ -415,7 +416,7 @@ units:
 
 | Kind | Finding |
 | :--- | :--- |
-| `:canvas` | the ink of a string outside the axes, or the box of a legend, reaches beyond the canvas |
+| `:canvas` | the ink of a string outside the axes, or a line, marker, fill or frame of a legend, reaches beyond the canvas |
 | `:frame` | the ink of a string drawn inside an axis reaches beyond its frame, where it is cut |
 | `:marker` | markers whose centres lie inside the frame or on it are cut by it, counted per axis |
 | `:text` | the ink of two strings overlaps; strings inside two axes are not compared unless the two share a frame |
