@@ -165,12 +165,15 @@ What this does not cover:
   version that the registry no longer knows does not resolve, and the environment is
   then updated as a whole, with the line on stderr. Whether a version that was only
   withdrawn (yanked) is refused in the same way has not been tried.
-- The scripts of `test/`, `docs/` and `bench/` do not update the registries. A
-  dependency that the installed registries do not know yet is no refusal of the
-  resolver: Pkg reports that it expected the package to be registered, and such a script
-  goes on with the manifest that is there, with which the package can fail to load. The
-  root script updates them: run it first. A depot without any registry has not been
-  tried.
+- The scripts of `test/`, `docs/` and `bench/` do not update the registries for a
+  dependency that the installed ones do not know yet, as the root script does. Where it
+  was added to the project file of the environment itself, the script ends in Pkg's error
+  ("expected package ... to be registered"), and `Pkg.Registry.update()`, or the root
+  script of an environment that needs the package too, has to come first. Where it was
+  added to the package, the resolver refuses the manifest, and the environment is updated
+  as a whole, registries included: the dependency arrives, and packages held at older
+  versions move with it. Both were seen on Julia 1.11 to 1.13. A depot without any
+  registry has not been tried.
 - An update, or a resolution, that fails after it has written the manifest, as when a
   package then fails to build, leaves the rewritten manifest behind its line. An update needs no
   network where the depot already holds newer versions: it then moves every package by

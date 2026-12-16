@@ -78,26 +78,28 @@ never needs it, and the dispatcher does not list `standalone/` as a tool.
 ## Requirements
 
 Julia 1.12 or later through [juliaup](https://github.com/JuliaLang/juliaup). Every
-environment declares `julia = "1.12"` and bounds each dependency in `[compat]`. Manifests
-are not tracked: an environment is resolved on its first run by the Julia release that
-runs it, and resolved again on the first run after its own `Project.toml` has changed,
-as after a `git pull` that moved a `[compat]` bound: Julia loads what a manifest names
-whether `[compat]` still admits it or not. The versions of the manifest are kept where
-it still resolves at them, which a changed bound that admits them does without network;
-where it does not, the environment is updated as a whole, with one line on stderr that
-says why. A package that the installed registries do not know yet, one added since they
-were last updated, has them updated once, with one line on stderr, and the resolution
-tried again at the versions held. An environment that takes a package by path, as
-`figure-standard/gallery` takes FigureStandard, is judged by its own project file and
-would not see a change in that package: its manifest is resolved again at every
-activation, which adds about 3 s there. Where it can be neither resolved nor updated,
-as without a registry or a network, or in a tree that cannot be written, two lines on
-stderr say so and the manifest is used as it is. A first run writes the manifest, so a
-tool is run once before a job array starts it many times over. Linux is
-the primary platform and the one CI covers;
-`hardware-diagnostics` has also run on macOS/arm64 with the Metal backend. GPU packages
-(`CUDA`, `AMDGPU`, `Metal`, `oneAPI`) are not dependencies of any tool: the one matching
-the hardware goes into an environment of its own together with the tool, which
+environment declares `julia = "1.12"` and bounds each dependency in `[compat]`.
+Manifests are not tracked: an environment is resolved on its first run by the Julia
+release that runs it, and resolved again on the first run after its own `Project.toml`
+has changed, as after a `git pull` that moved a `[compat]` bound: Julia loads what a
+manifest names whether `[compat]` still admits it or not. The versions of the manifest
+are kept where it still resolves at them, which a changed bound that admits them does
+without network; where it does not, the environment is updated as a whole, with one line
+on stderr that says why. A package that the installed registries do not know yet, one
+added since they were last updated, has them updated once, with one line on stderr, and
+the resolution tried again at the versions held. An environment that takes a package by
+path, as `figure-standard/gallery` takes FigureStandard, is judged by its own project
+file and would not see a change in that package: its manifest is resolved again at every
+activation, which adds about 3 s there. It does not update the registries by itself: a
+dependency they do not know yet ends the script in Pkg's error when it is one of the
+environment's own, and has the whole environment updated when it is one of the package.
+Where the manifest can be neither resolved nor updated, as without a registry or a
+network, or in a tree that cannot be written, two lines on stderr say so and the
+manifest is used as it is. A first run writes the manifest, so a tool is run once before
+a job array starts it many times over. Linux is the primary platform and the one CI
+covers; `hardware-diagnostics` has also run on macOS/arm64 with the Metal backend. GPU
+packages (`CUDA`, `AMDGPU`, `Metal`, `oneAPI`) are not dependencies of any tool: the one
+matching the hardware goes into an environment of its own together with the tool, which
 `run.jl --project` then runs in (see `hardware-diagnostics/README.md`).
 
 ## Entry points

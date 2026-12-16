@@ -1083,6 +1083,21 @@ const PIPELINE_FILES = ["configs/minimal.toml", "scripts/run.jl"]
         )
         @test gallery ==
               replace(template, branch => "", " end Pkg.instantiate" => " Pkg.instantiate")
+        # every tool of the workbench has the root script without its branch for Julia 1.10
+        root_template =
+            code_of(read(joinpath(TOOL_DIR, "templates", "activate.jl.tpl"), String))
+        question = "if (VERSION < v\"1.11\" ? Pkg.is_manifest_current() : Pkg.is_manifest_current(@__DIR__)) === false "
+        @test count(question, root_template) == 1
+        of_a_tool = replace(
+            root_template,
+            question => "if Pkg.is_manifest_current(@__DIR__) === false ",
+        )
+        tools =
+            filter(tool -> isfile(joinpath(TOOLBOX, tool, "activate.jl")), readdir(TOOLBOX))
+        @test length(tools) >= 12
+        for tool in tools
+            @test code_of(read(joinpath(TOOLBOX, tool, "activate.jl"), String)) == of_a_tool
+        end
         # the root script and, where the auxiliary environments do not develop the
         # package first, that of bench/ are run on such a manifest
         stale_manifest_checks(dir, "", "DrWatson", root["compat"]["DrWatson"])
