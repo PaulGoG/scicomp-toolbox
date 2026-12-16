@@ -3200,6 +3200,50 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 state = (padding(fig), size(fig.scene))
                 fit_margins!(fig; margin = 10)
                 @test (padding(fig), size(fig.scene)) == state
+                # a string that fits the canvas but not between the margins counts for
+                # nothing in what a pass is made for, and is not cut all the same
+                fig = Figure(; size = (600, 200), figure_padding = (0, 0, 10, 10))
+                Label(fig[1, 1], spelled("B", 594); small...)
+                before = FS.standing(fig, 5.0)
+                @test ink_of(fig, "B")[1] > 0 && ink_of(fig, "B")[3] < 600
+                @test all(iszero, last(only(FS.outside_excess(fig, 5.0))))
+                FS.set_padding!(fig, (20.0, 0.0, 10.0, 10.0), 200)
+                @test ink_of(fig, "B")[3] > 605
+                @test all(iszero, last(only(FS.outside_excess(fig, 5.0))))
+                @test FS.worse(FS.standing(fig, 5.0), before, 1:2)
+                @test !FS.worse(FS.standing(fig, 5.0), before, 3:4)
+                # the comparison itself, for one string on a canvas of 600 by 300 and a
+                # margin of 10: within the margin and then beyond it; whole and then
+                # cut; cut and then further cut, or less; new
+                state_of(box; canvas = (600, 300)) = (;
+                    padding = nothing,
+                    strings = Dict(
+                        (UInt(1), 1, "s") =>
+                            (FS.beyond(box, canvas, 10.0), FS.beyond(box, canvas, 0.0)),
+                    ),
+                    reaches = NTuple{4, Float64}[],
+                )
+                moved(from, to; sides = 1:2) = FS.worse(state_of(to), state_of(from), sides)
+                @test moved((20, 50, 100, 60), (8, 50, 88, 60))
+                @test !moved((20, 50, 100, 60), (12, 50, 92, 60))
+                @test moved((5, 50, 85, 60), (-1, 50, 79, 60))
+                @test !moved((5, 50, 85, 60), (1, 50, 81, 60))
+                @test !moved((-5, 50, 75, 60), (-9, 50, 71, 60))
+                @test !moved((-5, 50, 75, 60), (5, 50, 85, 60))
+                @test !moved((20, 50, 100, 60), (8, 50, 88, 60); sides = 3:4)
+                @test FS.worse(
+                    state_of((5, 50, 85, 60)),
+                    (; padding = nothing, strings = Dict(), reaches = NTuple{4, Float64}[]),
+                    1:2,
+                )
+                # a string higher than the canvas at the call, which has grown since, was
+                # cut then and is not held against the figure now
+                tall = Figure(; size = (300, 200), figure_padding = (10, 10, 0, 0))
+                Label(tall[1, 1], spelled("B", 210); small..., rotation = π / 2)
+                before = FS.standing(tall, 5.0)
+                @test only(values(before.strings))[2][3:4] == (Inf, Inf)
+                resize!(tall, 300, 216)
+                @test !FS.worse(FS.standing(tall, 5.0), before, 3:4)
             end
 
             @testset "a block the figure does not hold" begin

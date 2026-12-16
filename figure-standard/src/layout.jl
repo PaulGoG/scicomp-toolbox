@@ -848,47 +848,112 @@ function align_labels!(fig::Figure)
 end
 
 """
+    outside_boxes(fig::Figure) -> Vector{Pair{Tuple{UInt, Int, String}, NTuple{4, Float64}}}
+
+The box of the ink of every string outside the axes of `fig`, and of everything a legend
+draws beside its strings ([`legend_marks`](@ref)), in canvas units. A string goes under
+its `id` ([`DrawnText`](@ref)) and its text: the tick labels of an axis are one plot whose
+strings change with the ticks, and a label that takes the place of another is another
+string. A mark goes under the identity of its plot, 0 and `"legend"`. The limits are
+settled first.
+"""
+function outside_boxes(fig::Figure)
+    Makie.update_state_before_display!(fig)
+    found = Pair{Tuple{UInt, Int, String}, NTuple{4, Float64}}[]
+    for drawn in drawn_texts(fig)
+        drawn.axis === nothing && push!(found, (drawn.id..., drawn.string) => drawn.box)
+    end
+    for (_, marks) in legend_marks(fig), (id, box) in marks
+        push!(found, (id, 0, "legend") => box)
+    end
+    return found
+end
+
+"""
+    beyond(box, canvas, margin) -> NTuple{4, Float64}
+
+By how much `box` comes closer to the left, right, bottom and top edge of a canvas of the
+size `canvas` than `margin`, 0 for a side on which it keeps it.
+"""
+beyond(box, canvas, margin) = (
+    max(0.0, margin - box[1]),
+    max(0.0, box[3] - (canvas[1] - margin)),
+    max(0.0, margin - box[2]),
+    max(0.0, box[4] - (canvas[2] - margin)),
+)
+
+"""
     outside_excess(fig::Figure, margin)
         -> Vector{Pair{Tuple{UInt, Int, String}, NTuple{4, Float64}}}
 
 For every string outside the axes of `fig`, and everything a legend draws beside its
-strings ([`legend_marks`](@ref)): by how much its ink comes closer to the left, right,
+strings ([`outside_boxes`](@ref)): by how much its ink comes closer to the left, right,
 bottom and top edge of the canvas than `margin` [canvas units], 0 for a side on which it
 keeps the margin. The mark of an entry stands beside its label, and a pass that keeps the
 label within the margin can move the mark off the canvas; each counts on its own, so that
 the blank in the box of a legend asks for no room. A string or a mark longer than the
 canvas is wide less the two margins has 0 for left and right, and one longer than the
 canvas is high less the two margins for bottom and top: no padding gives it room, and
-moving it between the edges would only take room from the panels. A string goes under its
-`id` ([`DrawnText`](@ref)) and its text: the tick labels of an axis are one plot whose
-strings change with the ticks, and a label that takes the place of another is another
-string. A mark goes under the identity of its plot, 0 and `"legend"`. The limits are
-settled first.
+moving it between the edges would only take room from the panels.
 """
 function outside_excess(fig::Figure, margin)
-    Makie.update_state_before_display!(fig)
-    width, height = size(fig.scene)
-    function excess(box)
-        left = right = bottom = top = 0.0
-        if box[3] - box[1] <= width - 2 * margin
-            left = max(0.0, margin - box[1])
-            right = max(0.0, box[3] - (width - margin))
+    boxes = outside_boxes(fig)
+    canvas = size(fig.scene)
+    return map(boxes) do (key, box)
+        left, right, bottom, top = beyond(box, canvas, margin)
+        box[3] - box[1] <= canvas[1] - 2 * margin || (left = right = 0.0)
+        box[4] - box[2] <= canvas[2] - 2 * margin || (bottom = top = 0.0)
+        return key => (left, right, bottom, top)
+    end
+end
+
+"""
+    standing(fig::Figure, margin) -> NamedTuple
+
+What [`fit_margins!`](@ref) must not leave worse than it found it, as `fig` stands: the
+`padding` of its layout, the `reaches` of its frames ([`frames_reach`](@ref)), and for
+each string and mark outside the axes (`strings`, by the keys of
+[`outside_boxes`](@ref)) how far it is beyond the margin and beyond the edge of the
+canvas on each side ([`beyond`](@ref)), whatever its length. One that is longer than the
+canvas is cut wherever it stands: in that direction it is infinitely far beyond both.
+"""
+function standing(fig::Figure, margin)
+    canvas = size(fig.scene)
+    strings = Dict{Tuple{UInt, Int, String}, NTuple{2, NTuple{4, Float64}}}()
+    for (key, box) in outside_boxes(fig)
+        wide, high = box[3] - box[1] > canvas[1], box[4] - box[2] > canvas[2]
+        cut = (wide, wide, high, high)
+        strings[key] = map((margin, 0.0)) do distance
+            return ifelse.(cut, Inf, beyond(box, canvas, distance))
         end
-        if box[4] - box[2] <= height - 2 * margin
-            bottom = max(0.0, margin - box[2])
-            top = max(0.0, box[4] - (height - margin))
-        end
-        return (left, right, bottom, top)
     end
-    found = Pair{Tuple{UInt, Int, String}, NTuple{4, Float64}}[]
-    for drawn in drawn_texts(fig)
-        drawn.axis === nothing || continue
-        push!(found, (drawn.id..., drawn.string) => excess(drawn.box))
+    return (;
+        padding = layout_padding_or_nothing(fig),
+        strings,
+        reaches = frames_reach(fig),
+    )
+end
+
+"""
+    worse(now, before, sides) -> Bool
+
+Whether a figure that stands as `now` is worse on one of `sides` than as it stood
+`before` ([`standing`](@ref)): a string or a mark that stood within the margin on that
+side is beyond it, or one that stood whole on the canvas is cut by its edge, each by more
+than `LAYOUT_TOLERANCE`, or a frame is further beyond the canvas
+([`further_out`](@ref)). A string that did not exist before counts as one that stood
+within the margin.
+"""
+function worse(now, before, sides)
+    none = ((0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0))
+    cut = any(now.strings) do (key, each)
+        was = get(before.strings, key, none)
+        return any(
+            each[line][k] > LAYOUT_TOLERANCE && was[line][k] <= LAYOUT_TOLERANCE for
+            k in sides, line in 1:2
+        )
     end
-    for (_, marks) in legend_marks(fig), (id, box) in marks
-        push!(found, (id, 0, "legend") => excess(box))
-    end
-    return found
+    return cut || further_out(now.reaches, before.reaches, sides)
 end
 
 """
@@ -1234,8 +1299,8 @@ from what stood whole on the other; a string that was cut by the edge at the cal
 that cannot be served, may still be moved by what serves another. A string or a mark of a
 legend longer than the canvas is wide or high, less the two margins, is not looked at, and
 is reported as well. The left and right sides are judged apart from the bottom and top
-ones, and once more where the other pair has been given back, since the width of a frame
-of locked aspect follows its height.
+ones, and again where the other pair has been given back, since the width of a frame of
+locked aspect follows its height.
 
 Room for the text is not bought with the panels: no widening takes an axis below the
 share `least_panel`, half by default, of the width and of the height it has without any
@@ -1359,11 +1424,7 @@ function fit_margins!(
     Makie.update_state_before_display!(fig)
     # what the two sides of a pair may not end worse than: the strings that stand within
     # the margin, and the frames
-    began = (
-        layout_padding_or_nothing(fig),
-        Dict(outside_excess(fig, margin)),
-        frames_reach(fig),
-    )
+    began = standing(fig, margin)
     # what a widening may take is measured on the axes as they are without any padding,
     # which does not move with the padding already given: a second call has the same
     # floors as the first. No share takes an axis below what a figure must leave it to
@@ -1394,28 +1455,21 @@ function fit_margins!(
     # left beyond it, one that stood whole on the canvas is left cut by its edge, or a
     # frame further beyond the canvas. The two sides then get back the padding they had.
     # A string cut by the edge at the call is not looked at: one that cannot be served may
-    # be moved by what serves another. A pair given back can move what the other pair was
-    # judged by, so the pairs are judged until none is given back, which happens to each
-    # of them once at most
-    padding0, excess0, reach0 = began
-    none = (0.0, 0.0, 0.0, 0.0)
-    # beyond the margin, where the excess begins, and beyond the edge of the canvas
-    lines = (LAYOUT_TOLERANCE, margin + LAYOUT_TOLERANCE)
-    judged = true
-    while judged && padding0 !== nothing
-        judged = false
-        for sides in (1:2, 3:4)
-            padding = layout_padding(fig)
-            padding[sides] == padding0[sides] && continue
-            cut = any(outside_excess(fig, margin)) do (key, each)
-                was = get(excess0, key, none)
-                return any(each[k] > line && was[k] <= line for k in sides, line in lines)
-            end
-            (cut || further_out(frames_reach(fig), reach0, sides)) || continue
-            padding[sides] = padding0[sides]
-            set_padding!(fig, padding, least_height)
-            judged = true
-        end
+    # be moved by what serves another. Where the pair that is worse has the padding it
+    # had, the other one has moved it, and is given back instead. The loop ends with a
+    # figure that is worse on no side, or as it was found: each pair is given back once
+    given = began.padding
+    while given !== nothing
+        padding = layout_padding(fig)
+        widened = [sides for sides in (1:2, 3:4) if padding[sides] != given[sides]]
+        isempty(widened) && break
+        now = standing(fig, margin)
+        harmed = [sides for sides in (1:2, 3:4) if worse(now, began, sides)]
+        isempty(harmed) && break
+        # a pair that is worse itself, or else the one that is left
+        sides = widened[something(findfirst(in(harmed), widened), 1)]
+        padding[sides] = given[sides]
+        set_padding!(fig, padding, least_height)
     end
     Makie.update_state_before_display!(fig)
     return fig

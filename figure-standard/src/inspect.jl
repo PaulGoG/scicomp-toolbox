@@ -898,7 +898,8 @@ function mark_box(plot, scene)
             add((p[1] - across, p[2] - along, p[1] + across, p[2] + along))
         end
     else
-        Makie.to_value(plot.alpha) == 0 && return nothing
+        (haskey(plot.attributes, :alpha) && Makie.to_value(plot.alpha) == 0) &&
+            return nothing
         # an image has values in place of a colour
         (haskey(plot.attributes, :color) && unseen(Makie.to_value(plot.color))) &&
             return nothing
