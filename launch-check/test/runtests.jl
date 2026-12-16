@@ -2354,6 +2354,13 @@ end
         @test matrix(both * "        threads: [!!int '16']\n") == refused("16")
         @test matrix(both * "        blob: [!!binary aGk=]\n") == refused("aGk=")
         @test matrix(both * "        threads: [!!str 16, !!int 8]\n") == ""
+        # a scalar of the same text with and without a refused tag: each has its line
+        @test matrix(both * "        a: [!!int '010']\n        b: [010]\n") ==
+              job * "matrix value 010 has a tag that GitHub rejects\n" * differs("010")
+        @test !text_key(typemin(Int64)) && text_key(-(10^15 - 1)) && !text_key(10^15)
+        # a comment on a line of its own below a block scalar is no comment of a value
+        @test line_comments("run: |\n    echo hi\n  # note\nname: x # v1\n") ==
+              Dict(4 => "v1")
         # a number as a key is written by GitHub with 15 digits (NumberToken.cs): 1.0 is
         # the key 1
         unnamed(key) =

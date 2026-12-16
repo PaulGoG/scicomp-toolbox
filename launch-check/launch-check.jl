@@ -864,8 +864,9 @@ function line_comments(text::AbstractString)
         token = YAML.forward!(stream)
         token === nothing && break
         from, to = token.span.start_mark, token.span.end_mark
-        # the starts and ends of blocks are tokens without a character
-        from.index == to.index && continue
+        # the starts and ends of blocks are tokens without a character, and a block scalar
+        # ends before the first character of the line after it
+        (from.index == to.index || to.column == 0) && continue
         ends[to.line] = max(get(ends, to.line, 0), Int(to.column))
     end
     comments = Dict{Int, String}()
@@ -1618,25 +1619,20 @@ function node_entry(node, key::AbstractString)
 end
 
 """
-    refused_scalars(nodes) -> Vector{String}
+    refused_tag(node) -> Bool
 
-The scalars among `nodes` whose tag GitHub refuses (actions/runner, `YamlObjectReader.cs`,
-`AllowLiteral`), each once: one that is not plain, quoted or a block, under a tag other
-than that of a string, and one under a tag that is none of the five of a string, a
-Boolean, an integer, a float and null. A date or a time that YAML.jl recognises in a plain
-scalar has a tag nobody wrote and is not among them, nor is a merge key.
+Whether GitHub refuses the tag of the scalar `node` (actions/runner,
+`YamlObjectReader.cs`, `AllowLiteral`): any other than that of a string on a scalar that
+is not plain, quoted or a block, and one that is none of the five of a string, a Boolean,
+an integer, a float and null. A date or a time that YAML.jl recognises in a plain scalar
+has a tag nobody wrote and is not refused here, nor is a merge key; the same tags written
+out (`!!timestamp`, `!!merge`) cannot be told from them.
 """
-function refused_scalars(nodes)
-    found = String[]
-    for node in nodes
-        kind = chopprefix(node.tag, "tag:yaml.org,2002:")
-        plain = node.style === nothing
-        refused =
-            kind != "str" &&
-            (!plain || !(kind in ("bool", "int", "float", "null", "timestamp", "merge")))
-        (refused && !(node.value in found)) && push!(found, node.value)
-    end
-    return found
+function refused_tag(node)
+    node.tag == YAML_STR && return false
+    prefix = "tag:yaml.org,2002:"
+    kinds = ("bool", "int", "float", "null", "timestamp", "merge")
+    return node.style !== nothing || !(node.tag in prefix .* kinds)
 end
 
 """
@@ -1736,7 +1732,8 @@ Whether GitHub names the matrix key `key` as `string` does here. A key is a text
 and a number among the keys is written with 15 significant digits (`1.0` is the key `1`):
 a string, a Boolean and an integer of at most 15 digits read alike.
 """
-text_key(key) = key isa Union{AbstractString, Bool} || (key isa Integer && abs(key) < 10^15)
+text_key(key) =
+    key isa Union{AbstractString, Bool} || (key isa Integer && -10^15 < key < 10^15)
 
 """
     entry_matches(value, entry) -> Bool
@@ -1970,15 +1967,14 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
                 "the matrix is not found in the text of the workflow under the key of " *
                 "its job, which is no plain string: it is not judged",
             )
-            refused = refused_scalars(something(scalars, YAML.ScalarNode[]))
-            for value in refused
+            nodes = something(scalars, YAML.ScalarNode[])
+            for value in unique(node.value for node in nodes if refused_tag(node))
                 push!(
                     rejections,
                     prefix * "matrix value $value has a tag that GitHub rejects",
                 )
             end
-            for value in ambiguous_scalars(something(scalars, YAML.ScalarNode[]))
-                value in refused && continue
+            for value in ambiguous_scalars(filter(!refused_tag, nodes))
                 push!(
                     rejections,
                     prefix *
