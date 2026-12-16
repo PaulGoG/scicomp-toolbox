@@ -321,9 +321,11 @@ which is p ln r₂₁ = ln R + q(p) with q(p) = ln((r₂₁ᵖ - s) / (r₃₂�
 Celik et al. without its absolute value. The right-hand side of the first form increases
 strictly with p from [`order_threshold`](@ref) to ∞, so the order is unique; it is
 ln R / ln r for a constant ratio r, one whose two values agree to the rounding of their
-quotients (2 eps), and is found by bisection otherwise, to 10⁻¹³ of its value, so that an
-order close to zero is found as closely as any other. The fixed-point iteration of the
-paper diverges on such grids once r₃₂ is well above r₂₁.
+quotients (2 eps), and is found by bisection otherwise, to 10⁻¹³ of its value or to what
+the rounding of the terms of the equation allows: an order of the size of eps / ln r and
+below is not resolved, and [`grid_convergence`](@ref) refuses it
+([`order_uncertainty`](@ref)). The fixed-point iteration of the paper diverges on such
+grids once r₃₂ is well above r₂₁.
 
 Throws `ArgumentError` when R does not exceed the threshold, where no positive order
 exists (for a constant ratio, the differences between the grids do not shrink under
@@ -348,6 +350,12 @@ function observed_order(ratio::Float64, r21::Float64, r32::Float64, s::Float64)
     # difference over ln² r
     if isapprox(r21, r32; rtol = 2 * eps())
         p = log(ratio) / a
+        # the threshold of two ratios an ulp apart can lie an ulp below 1
+        p > 0 || throw(
+            ArgumentError(
+                "no positive order exists: |ε32/ε21| = $ratio does not exceed 1, so the differences between the grids do not shrink under refinement",
+            ),
+        )
         p <= 1024 || throw(ArgumentError("the observed order exceeds 1024"))
         return p
     end
@@ -370,6 +378,42 @@ function observed_order(ratio::Float64, r21::Float64, r32::Float64, s::Float64)
         residual(middle) < 0 ? (low = middle) : (high = middle)
     end
     return (low + high) / 2
+end
+
+"""
+    order_uncertainty(p, (φ1, φ2, φ3), r21, r32, s) -> Float64
+
+Most that the rounding of the values and of the refinement ratios can change the observed
+order `p`, to first order in the change of ln R and of the ratios. With a = ln r₂₁ and
+b = ln r₃₂ the order solves
+
+    ln R = a p + ln(eᵇᵖ - s) - ln(eᵃᵖ - s) = g(p),
+
+so that dp = (d ln R + s p da/(eᵃᵖ - s) - p eᵇᵖ db/(eᵇᵖ - s)) / g′(p) with
+g′(p) = b eᵇᵖ/(eᵇᵖ - s) - s a/(eᵃᵖ - s). That slope is at least b/2 for either sign, and
+b/2 is what is divided by: it is the slope of two equal ratios at a small order within a
+factor 2, which leaves room for the rounding of the solution itself.
+
+Each value is known to a unit in its last place, so that a difference of two has the
+relative error δ = eps (|φᵢ| + |φⱼ|) / |εᵢⱼ|. ln R then changes by up to
+-ln(1 - δ₂₁) - ln(1 - δ₃₂), and without bound once a δ reaches 1: the true difference may
+be zero, and the result is `Inf`. Each ratio is a quotient known to a unit in its last
+place, da = db = eps. Their part grows as p eps / b at a large order, which counts where
+the step sizes differ in their last digits only; at a small one it stays finite for
+s = 1, where the order is read from the small excess of R over its threshold b/a.
+"""
+function order_uncertainty(p::Float64, values, r21::Float64, r32::Float64, s::Float64)
+    φ1, φ2, φ3 = values
+    δ21 = eps() * (abs(φ1) + abs(φ2)) / abs(φ2 - φ1)
+    δ32 = eps() * (abs(φ2) + abs(φ3)) / abs(φ3 - φ2)
+    (δ21 < 1 && δ32 < 1) || return Inf
+    a, b = log(r21), log(r32)
+    # 1/(eᵃᵖ - s) and eᵇᵖ/(eᵇᵖ - s) without overflow, and without cancellation for s = 1
+    decay(x) = s > 0 ? -exp(-x) / expm1(-x) : exp(-x) / (1 + exp(-x))
+    whole(x) = s > 0 ? -1 / expm1(-x) : 1 / (1 + exp(-x))
+    from_values = -log1p(-δ21) - log1p(-δ32)
+    from_ratios = eps() * p * (decay(a * p) + whole(b * p))
+    return 2 * (from_values + from_ratios) / b
 end
 
 """
@@ -413,11 +457,10 @@ normal number: an index or an e_ext below it, as at an order near 1024, keeps a 
 none, and the ratio of the indices is then 1.4 or infinite where it is 1. The values
 themselves have to be normal numbers or 0 for the same reason: with φ₁ of a few units of
 the smallest subnormal the correction ε₂₁ / (r₂₁ᵖ - 1) is rounded to such a unit, and
-φ_ext and e_ext are wrong in their first digit. A difference or a φ_ext below the normal
-numbers is admitted beside normal values: the subtraction that gives it is exact, and a
-correction below them is rounded by less than half a unit in the last place of φ₁, so
-that nothing more is lost there than φ_ext loses to rounding anywhere. e_ext is infinite
-where φ_ext is 0, which is no fault of the range.
+φ_ext and e_ext are wrong in their first digit. A φ_ext below the normal numbers is
+refused as well, 0 excepted: it keeps a few digits, and e_ext, formed with it, no more. A
+difference below them is admitted beside normal values, since the subtraction that gives
+it is exact. e_ext is infinite where φ_ext is 0, which is no fault of the range.
 
 References: I. B. Celik, U. Ghia, P. J. Roache, C. J. Freitas, H. Coleman and
 P. E. Raad, J. Fluids Eng. 130(7), 078001 (2008), doi:10.1115/1.2960953;
@@ -432,7 +475,8 @@ overflows; when a step size or a value is below the smallest normal number witho
 being 0; when a difference between two values or one of the results leaves the range
 of a Float64; and when the differences are so close to round-off that their rounding
 error, with that of the two refinement ratios, could change the order by more than half
-its value.
+its value ([`order_uncertainty`](@ref)), which holds for every difference of one or two
+units in the last place.
 
 # Example
 ```julia
@@ -457,6 +501,10 @@ function grid_convergence(
     allunique(h) || throw(ArgumentError("the step sizes h must be distinct"))
     all(isfinite, values) || throw(ArgumentError("the values must be finite"))
     fine, medium, coarse = sortperm(collect(h))
+    factor = Float64(safety_factor)
+    isfinite(factor) || throw(
+        ArgumentError("the safety factor must be finite as Float64, got $safety_factor"),
+    )
     h1, h2, h3 = Float64(h[fine]), Float64(h[medium]), Float64(h[coarse])
     φ1, φ2, φ3 = Float64(values[fine]), Float64(values[medium]), Float64(values[coarse])
     check_float_levels((h1, h2, h3), (φ1, φ2, φ3))
@@ -479,16 +527,8 @@ function grid_convergence(
     )
     s = sign(ε32 / ε21)
     ratio = abs(ε32 / ε21)
-    # relative rounding error of the ratio: each difference carries that of its operands
-    roundoff = eps() * ((abs(φ1) + abs(φ2)) / abs(ε21) + (abs(φ2) + abs(φ3)) / abs(ε32))
     p = observed_order(ratio, r21, r32, s)
-    # d ln R / dp is at least ln(min r) / 2, which bounds the change of p under that error
-    uncertainty = 2 * roundoff / log(min(r21, r32))
-    # the ratios are quotients, each known to a unit in its last place. For a monotone
-    # series ln R tends to ln(ln r32 / ln r21) + p (ln r21 + ln r32) / 2 at a small
-    # order, so that those units move the order by up to 2 eps / (ln r21 ln r32); under
-    # oscillatory convergence the threshold is 1 whatever the ratios
-    s > 0 && (uncertainty += 2 * eps() / (log(r21) * log(r32)))
+    uncertainty = order_uncertainty(p, (φ1, φ2, φ3), r21, r32, s)
     uncertainty > p / 2 && throw(
         ArgumentError(
             "the round-off of the differences between the grids could change the observed order $p by up to $uncertainty, more than half of it",
@@ -506,8 +546,8 @@ function grid_convergence(
     extrapolated = φ1 - correction
     relative_error = abs((φ1 - φ2) / φ1)
     extrapolated_relative_error = abs(ε21 / extrapolated) / growth21
-    gci_fine = safety_factor * relative_error / growth21
-    gci_medium = safety_factor * abs((φ2 - φ3) / φ2) / growth32
+    gci_fine = factor * relative_error / growth21
+    gci_medium = factor * abs((φ2 - φ3) / φ2) / growth32
     ratio_of_indices = gci_medium / ((growth21 + 1) * gci_fine)
     # values of the size of 10³⁰⁷, or 300 decades apart, take ε21 / (r21^p - 1), e_a or an
     # index out of the range, and an order near 1024 takes the fine index and e_ext below
@@ -515,7 +555,7 @@ function grid_convergence(
     # be wrong without a sign of it. e_ext alone may be infinite, where the series tends
     # to 0
     in_range =
-        isfinite(extrapolated) &&
+        (normal(extrapolated) || iszero(extrapolated)) &&
         all(normal, (relative_error, gci_fine, gci_medium, ratio_of_indices)) &&
         (normal(extrapolated_relative_error) || iszero(extrapolated))
     in_range || throw(

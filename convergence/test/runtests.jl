@@ -400,6 +400,87 @@ end
         tenfold =
             grid_convergence(close_steps, [-1.0, 1.0, 1.0 + 2 * threshold * (1 + 1.2e-13)])
         @test 1.5e-12 < tenfold.order < 2.7e-12
+        # a difference of one or two units in the last place can be nothing but rounding:
+        # 1 + eps/2 - 10⁻²⁵ + 2 × 10⁻²⁵ (h/2)⁴⁵ at h = 1, 2, 4 is rounded to these values,
+        # and the order 15 was returned for 45
+        @test_throws "round-off" grid_convergence(h, [1.0, 1.0 + eps(), 1.000000000007037])
+        @test_throws "round-off" grid_convergence(
+            [1.0, 1.0e3, 1.0e6],
+            [1.0, 1.0 + eps(), 1.0 + 2.0e-10],
+        )
+        # with ten units the rounding leaves half of an order of 2 known
+        @test grid_convergence(h, [1.0, 1 + 10 * eps(), 1 + 50 * eps()]).order ≈ 2 rtol =
+            0.2
+        # the rounding of the ratios counts at a large order and for both signs: of step
+        # sizes an ulp or two apart the quotient h₃/h₂ = 1 + eps/2 is held as 1 + eps, and
+        # the order 100 was returned for 200, 75 for 150
+        near, nearer = prevfloat(2.0, 2), prevfloat(2.0)
+        @test_throws "round-off" grid_convergence(
+            [0.1, nearer, 2.0],
+            [-1.0, 1.0e-14, 1.0e-14 + 100 * eps()],
+        )
+        @test_throws "round-off" grid_convergence(
+            [near, nearer, 2.0],
+            [-(near / 2)^150, (nearer / 2)^150, -1.0],
+        )
+        # the bound against the order solved at 256 bits with every value moved by a unit
+        # in its last place and the ratios by eps, at ratios apart and for both signs
+        moved_order(R, r21, r32, s) = setprecision(BigFloat, 256) do
+            value(p) = r21^p * (r32^p - s) / (r21^p - s)
+            low, high = big(1.0e-6), big(64.0)
+            for _ in 1:220
+                middle = (low + high) / 2
+                value(middle) < R ? (low = middle) : (high = middle)
+            end
+            return low
+        end
+        for s in (1.0, -1.0), p in (0.5, 2.0, 6.0), (r21, r32) in ((2.0, 3.0), (1.3, 1.1))
+            φ1 = 1.0
+            φ2 = φ1 + 1.0e-11
+            φ3 = φ2 + s * model_ratio(p, s, r21, r32) * (φ2 - φ1)
+            found = Convergence.observed_order(abs((φ3 - φ2) / (φ2 - φ1)), r21, r32, s)
+            bound = Convergence.order_uncertainty(found, (φ1, φ2, φ3), r21, r32, s)
+            unit = big(eps())
+            changes = [
+                abs(
+                    moved_order(
+                        abs(
+                            (φ3 * (1 + k * unit) - φ2 * (1 + j * unit)) /
+                            (φ2 * (1 + j * unit) - φ1 * (1 + i * unit)),
+                        ),
+                        r21 * (1 + m * unit),
+                        r32 * (1 + n * unit),
+                        s,
+                    ) - found,
+                ) for
+                i in (-1, 1), j in (-1, 1), k in (-1, 1), m in (-1, 1), n in (-1, 1)
+            ]
+            # an upper bound, and within a factor 10 of the worst of these cases
+            @test bound / 10 < maximum(changes) < bound + 1.0e-12 * found
+        end
+        # the equal-ratio branch returns no order below zero where the threshold of two
+        # ratios an ulp apart lies an ulp below 1
+        @test_throws "no positive order" Convergence.observed_order(
+            1.0,
+            1.001,
+            prevfloat(1.001),
+            1.0,
+        )
+        # a φ_ext below the normal numbers keeps a digit or two, and so does e_ext
+        smallest = floatmin(Float64)
+        fourfold = prevfloat(4 * smallest)
+        @test_throws "leaves the range" grid_convergence(
+            h,
+            [smallest, fourfold, fourfold + 4 * (fourfold - smallest)],
+        )
+        # a safety factor of another type, and one that overflows a Float64
+        @test grid_convergence(h, [1.0, 2.0, 5.0]; safety_factor = big"1.25").gci_fine ==
+              grid_convergence(h, [1.0, 2.0, 5.0]; safety_factor = 1.25).gci_fine
+        @test_throws "as Float64" grid_convergence(
+            h,
+            [1.0, 2.0, 5.0];
+            safety_factor = big"1e400",
+        )
         # a small order above the round-off keeps the identity of the ratio, |φ₁/φ₂|
         # for a monotone series: 0.5 here, to the digits the order is known to
         barely = grid_convergence(
@@ -590,19 +671,16 @@ end
             [1.0, 2.0, 4.0],
             [1e307, 3e307, 3e307 + 2e307 * exp2(1e-10)],
         )
-        # two values a unit in the last place apart beside one of 3 × 10²⁹²: an order
-        # of 1023.6, at which the fine index is 2 × 10⁻³²⁴ and rounds to 0, so that the
-        # ratio of the indices came out infinite where it is |φ1/φ2| = 1
-        @test_throws "leaves the range of a Float64" grid_convergence(
-            [1.0, 2.0, 4.0],
-            [1.0, nextfloat(1.0), 3.0e292],
-        )
-        # a little nearer, the fine index is one unit of the subnormal numbers, 5 × 10⁻³²⁴
-        # for 7 × 10⁻³²⁴: finite, and the ratio of the indices was 1.42 where it is 1
-        @test_throws "leaves the range of a Float64" grid_convergence(
-            [1.0, 2.0, 4.0],
-            [1.0, nextfloat(1.0), 8.8e291],
-        )
+        # two values three and four units in the last place apart beside one of 10²⁹³: at
+        # an order of 1023 the fine index is one or two units of the subnormal numbers,
+        # 5 × 10⁻³²⁴ each, and the ratio of the indices, |φ1/φ2| = 1, is wrong in its
+        # first digit
+        for (units, coarse) in ((3, 1.1e293), (4, 1.5e293))
+            @test_throws "leaves the range of a Float64" grid_convergence(
+                [1.0, 2.0, 4.0],
+                [1.0, 1 + units * eps(), coarse],
+            )
+        end
         # a grid within the range whose ratio at a formal order is not: an observed order
         # of 10 on values 305 decades apart, asked for a formal order of 0.01
         distant = grid_convergence([1.0, 100.0, 200.0], [1.0, 1e-305, 1e-305 - 1023])
@@ -614,7 +692,7 @@ end
         # both indices and their ratio among them
         @test_throws "leaves the range of a Float64" grid_convergence(
             [1.0, 2.0, 4.0],
-            [1.0, nextfloat(1.0), 4.9e278];
+            [1.0, 1 + 3 * eps(), 4.4e279];
             safety_factor = 1.0e3,
         )
         # the ratio of the indices alone below them: |φ1/φ2| = 10⁻³⁰⁸ at an order of 1,

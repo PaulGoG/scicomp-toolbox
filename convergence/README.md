@@ -101,7 +101,9 @@ This equation has one positive root when |ε32/ε21| exceeds ln(r32)/ln(r21) for
 ratio r and is found by bisection otherwise. At or below the threshold no positive order
 exists (for a constant ratio, the differences between the grids do not shrink under
 refinement) and the input is refused; so is input whose differences are so close to
-round-off that the order is uncertain by more than half its value. Celik et al. write
+round-off that the order is uncertain by more than half its value, with each value and
+each refinement ratio known to a unit in its last place: a difference of one or two units
+is always refused, since the true one may be zero. Celik et al. write
 the equation with an absolute value and solve it by fixed-point iteration: the absolute
 value gives such sequences a positive order, and the iteration diverges once r32 is well
 above r21. Then
