@@ -657,8 +657,8 @@ end
 const YAML_ERRORS =
     Union{YAML.ScannerError, YAML.ParserError, YAML.ComposerError, YAML.ConstructorError}
 
-# compose, EventStream, TokenStream, Resolver and the node types with their marks and
-# styles are not public API of YAML.jl, and patch releases have changed what the marks
+# compose, EventStream, TokenStream, forward!, Resolver, the tokens and the node types with
+# their marks and styles are not public API of YAML.jl, and patch releases have changed what the marks
 # count; its version is pinned in [compat], and the suite holds the cases
 
 "Tag of a string scalar in the node tree of YAML.jl."
@@ -846,44 +846,36 @@ function uses_values(document::AbstractDict)
 end
 
 """
-    trailing_comment(text) -> Union{String, Nothing}
+    line_comments(text::AbstractString) -> Dict{Int, String}
 
-The YAML comment of the rest of a line: the text after the first `#` that follows
-whitespace (or starts `text`) outside single- and double-quoted scalars, stripped;
-`nothing` when there is none. A quote opens a scalar only where a scalar can begin (after
-whitespace, `,`, `:`, `[` or `{`), so the apostrophe of a plain scalar (`it's`) opens
-none; a backslash escapes the next character inside double quotes, and `''` inside single
-quotes closes and reopens them.
+The YAML comment of every line of `text` that has one behind something else, stripped,
+by the number of the line ([`yaml_lines`](@ref)). What lies on a line is taken from the
+tokens YAML.jl reads, since a quote or a `#` can stand inside a plain scalar: behind the
+end of the last of them only blanks and a comment can follow, and a comment begins with a
+`#` after a blank. A line that a scalar over several lines goes on from has none. Called
+only on a text that [`load_yaml`](@ref) has found valid.
 """
-function trailing_comment(text::AbstractString)
-    quote_char = nothing
-    escaped = false
-    # a single quote just closed: a second one makes `''`, a quote inside the scalar
-    closed_single = false
-    previous = ' '
-    for (i, c) in pairs(text)
-        reopen = closed_single && c == '\''
-        closed_single = false
-        if reopen
-            quote_char = '\''
-        elseif quote_char == '"' && escaped
-            escaped = false
-        elseif quote_char == '"' && c == '\\'
-            escaped = true
-        elseif quote_char !== nothing
-            if c == quote_char
-                closed_single = c == '\''
-                quote_char = nothing
-            end
-        elseif (c == '"' || c == '\'') &&
-               (isspace(previous) || previous in (',', ':', '[', '{'))
-            quote_char = c
-        elseif c == '#' && isspace(previous)
-            return String(strip(SubString(text, nextind(text, i))))
-        end
-        previous = c
+function line_comments(text::AbstractString)
+    lines = yaml_lines(text)
+    # column behind the last token that ends on a line, in characters
+    ends = Dict{Int, Int}()
+    stream = YAML.TokenStream(IOBuffer(String(text)))
+    while true
+        token = YAML.forward!(stream)
+        token === nothing && break
+        from, to = token.span.start_mark, token.span.end_mark
+        # the starts and ends of blocks are tokens without a character
+        from.index == to.index && continue
+        ends[to.line] = max(get(ends, to.line, 0), Int(to.column))
     end
-    return nothing
+    comments = Dict{Int, String}()
+    for (line, column) in ends
+        (1 <= line <= length(lines) && column < length(lines[line])) || continue
+        rest = SubString(lines[line], nextind(lines[line], 0, column + 1))
+        found = match(r"^\s+#(.*)\z"s, rest)
+        found === nothing || (comments[line] = String(strip(something(found[1]))))
+    end
+    return comments
 end
 
 """
@@ -897,11 +889,11 @@ a key `uses`: of a workflow (`action = false`), in each job mapping under `jobs`
 job's own and those of the mapping elements of its `steps` sequence; of a composite action
 (`action = true`), those of the mapping elements of `runs.steps`. A node reached again
 through an alias counts once. Occurrences come in the order of their end in the text.
-The comment is [`trailing_comment`](@ref) of what follows the value on its last line;
-`nothing` for a block scalar (`|`, `>`), for a value that another one follows on its line
-(one comment serves the last value of a line), and for a line beyond
-[`yaml_lines`](@ref). Called only on a text that [`load_yaml`](@ref) has found valid and
-whose value is a mapping.
+The comment is that of the line the value ends on ([`line_comments`](@ref)); `nothing` for
+a block scalar (`|`, `>`) and for a value that another one follows on its line (one
+comment serves the last value of a line). A value given as an alias is the one at its
+anchor, with the line and the comment there, where the commit stands. Called only on a
+text that [`load_yaml`](@ref) has found valid and whose value is a mapping.
 """
 function uses_occurrences(text::AbstractString; action::Bool = false)
     Occurrence = @NamedTuple{value::String, line::Int, comment::Union{String, Nothing}}
@@ -935,32 +927,22 @@ function uses_occurrences(text::AbstractString; action::Bool = false)
     end
     sort!(nodes; by = node -> (node.end_mark.line, node.end_mark.column))
     lines = yaml_lines(text)
+    comments = line_comments(text)
     occurrences = Occurrence[]
     for (k, node) in enumerate(nodes)
         line = node.end_mark.line
         followed = k < length(nodes) && nodes[k + 1].end_mark.line == line
-        comment = nothing
         # a block scalar ends on the line after its last one; an anchor or a tag on the
         # line before a value starts the node there, and the value still has its line
         block = node.style in ('|', '>')
-        if !block && !followed && 1 <= line <= length(lines)
-            # a mark counts characters from 0: the first `column` end with the value
-            source = lines[line]
-            column = node.end_mark.column
-            rest = ""
-            if column < length(source)
-                rest = SubString(source, nextind(source, 0, column + 1))
-            end
-            comment = trailing_comment(rest)
-        end
+        comment = (block || followed) ? nothing : get(comments, line, nothing)
         if block
             # the end mark of a block scalar is past the blank lines after it, at the
             # start of a line; where the text ends without a line end it is on the last
             # line of the scalar itself
             first_line = node.start_mark.line
             node.end_mark.column == 0 && (line -= 1)
-            while line > first_line + 1 &&
-                  (line > length(lines) || isempty(strip(lines[line])))
+            while line > first_line && (line > length(lines) || isempty(strip(lines[line])))
                 line -= 1
             end
         end
@@ -1560,8 +1542,9 @@ end
 
 The `==` of the expression language of GitHub Actions
 (https://docs.github.com/en/actions/reference/workflows-and-actions/expressions): two
-strings are equal ignoring case, two Booleans, two `nothing` and two other real numbers
-compare as they are, a mapping or a sequence on either side equals nothing, and values of
+strings are equal ignoring case (character by character in upper case, as .NET compares
+them), two Booleans and two `nothing` compare as they are, two other real numbers as
+double-precision numbers, which is how GitHub holds an integer as well, a mapping or a sequence on either side equals nothing, and values of
 different types compare by [`expression_number`](@ref). A scalar that YAML.jl reads as
 something else than these, a date for one, which GitHub's YAML reads as a string, is
 compared by its text.
@@ -1571,10 +1554,11 @@ function loose_equal(a, b)
         x isa Union{Nothing, Bool, Real, AbstractString, AbstractDict, AbstractVector} ? x :
         string(x)
     a, b = plain(a), plain(b)
-    (a isa AbstractString && b isa AbstractString) && return lowercase(a) == lowercase(b)
+    (a isa AbstractString && b isa AbstractString) && return uppercase(a) == uppercase(b)
     (a isa Bool && b isa Bool) && return a == b
     (a === nothing && b === nothing) && return true
-    (a isa Real && !(a isa Bool) && b isa Real && !(b isa Bool)) && return a == b
+    (a isa Real && !(a isa Bool) && b isa Real && !(b isa Bool)) &&
+        return Float64(a) == Float64(b)
     container(x) = x isa Union{AbstractDict, AbstractVector}
     (container(a) || container(b)) && return false
     return expression_number(a) == expression_number(b)
@@ -1634,28 +1618,42 @@ function node_entry(node, key::AbstractString)
 end
 
 """
-    ambiguous_scalars(text::AbstractString, id::AbstractString)
-        -> Union{Vector{String}, Nothing}
+    refused_scalars(nodes) -> Vector{String}
 
-The scalars of the matrix of job `id` in the workflow `text` that YAML 1.1, as YAML.jl
-reads it, and YAML 1.2, as GitHub does, can take for different values, each once. They
-are the scalars that are plain, or tagged as something else than a string, and that
-YAML.jl reads as a date or a time, which YAML 1.2 does not have; that it reads as a
-number written otherwise than as a decimal without leading zeros (a leading zero is
-octal to the one and decimal to the other; hexadecimal, octal and binary forms differ
-in range; underscores); or that it leaves a string although they are digits alone
-(`08`, a number to GitHub). Not every scalar named is read differently, `+010` is not:
-the form is what is judged, and a plain decimal or a quoted string is what both read
-alike. `nothing` when the matrix is not found in the text under
+The scalars among `nodes` whose tag GitHub refuses (actions/runner, `YamlObjectReader.cs`,
+`AllowLiteral`), each once: one that is not plain, quoted or a block, under a tag other
+than that of a string, and one under a tag that is none of the five of a string, a
+Boolean, an integer, a float and null. A date or a time that YAML.jl recognises in a plain
+scalar has a tag nobody wrote and is not among them, nor is a merge key.
+"""
+function refused_scalars(nodes)
+    found = String[]
+    for node in nodes
+        kind = chopprefix(node.tag, "tag:yaml.org,2002:")
+        plain = node.style === nothing
+        refused =
+            kind != "str" &&
+            (!plain || !(kind in ("bool", "int", "float", "null", "timestamp", "merge")))
+        (refused && !(node.value in found)) && push!(found, node.value)
+    end
+    return found
+end
+
+"""
+    matrix_scalars(text::AbstractString, id::AbstractString)
+        -> Union{Vector{YAML.ScalarNode}, Nothing}
+
+The scalar nodes of the matrix of job `id` in the workflow `text`, keys and values at any
+depth, each once. `nothing` when the matrix is not found in the text under
 `jobs.<id>.strategy.matrix`, as for a job whose key YAML.jl does not read as a string.
 """
-function ambiguous_scalars(text::AbstractString, id::AbstractString)
+function matrix_scalars(text::AbstractString, id::AbstractString)
     matrix = node_entry(
         node_entry(node_entry(node_entry(yaml_tree(text), "jobs"), id), "strategy"),
         "matrix",
     )
     matrix === nothing && return nothing
-    found = String[]
+    found = YAML.ScalarNode[]
     pending = Any[matrix]
     seen = IdDict{Any, Nothing}()
     while !isempty(pending)
@@ -1669,22 +1667,76 @@ function ambiguous_scalars(text::AbstractString, id::AbstractString)
         elseif node isa YAML.SequenceNode
             append!(pending, node.value)
         elseif node isa YAML.ScalarNode
-            kind = last(split(node.tag, ':'))
-            typed = node.style === nothing || kind != "str"
-            plain_decimal =
-                occursin(PLAIN_INT, node.value) || occursin(PLAIN_FLOAT, node.value)
-            digits = occursin(r"^[-+]?[0-9]+\z", node.value)
-            differs =
-                typed && (
-                    kind == "timestamp" ||
-                    (kind in ("int", "float") && !plain_decimal) ||
-                    (kind == "str" && digits && !plain_decimal)
-                )
-            (differs && !(node.value in found)) && push!(found, node.value)
+            push!(found, node)
         end
     end
     return found
 end
+
+"""
+    ambiguous_scalars(nodes) -> Vector{String}
+
+The scalars among `nodes` that YAML 1.1, as YAML.jl reads it, and YAML 1.2, as GitHub
+does, can take for different values, each once. They are the scalars that are plain, or tagged as something else than a string, and that
+YAML.jl reads as a date or a time, which YAML 1.2 does not have; that it reads as a
+number written otherwise than as a decimal without leading zeros (a leading zero is
+octal to the one and decimal to the other; hexadecimal, octal and binary forms differ
+in range; underscores); or that it leaves a string although they are digits alone
+(`08`, a number to GitHub). Not every scalar named is read differently, `+010` is not:
+the form is what is judged, and a plain decimal or a quoted string is what both read
+alike.
+"""
+function ambiguous_scalars(nodes)
+    found = String[]
+    for node in nodes
+        kind = last(split(node.tag, ':'))
+        typed = node.style === nothing || kind != "str"
+        plain_decimal = occursin(PLAIN_INT, node.value) || occursin(PLAIN_FLOAT, node.value)
+        digits = occursin(r"^[-+]?[0-9]+\z", node.value)
+        differs =
+            typed && (
+                kind == "timestamp" ||
+                (kind in ("int", "float") && !plain_decimal) ||
+                (kind == "str" && digits && !plain_decimal)
+            )
+        (differs && !(node.value in found)) && push!(found, node.value)
+    end
+    return found
+end
+
+"""
+    repeated_key(value) -> Union{String, Nothing}
+
+A key that `value`, or a mapping at any depth within it, holds twice as texts ignoring
+case, which GitHub refuses in every mapping of a workflow (actions/runner,
+`TemplateReader.cs`); `nothing` when there is none.
+"""
+function repeated_key(value::AbstractDict)
+    seen = Set{String}()
+    for key in sort!(string.(collect(keys(value))))
+        name = uppercase(key)
+        name in seen && return key
+        push!(seen, name)
+    end
+    return repeated_key(collect(values(value)))
+end
+function repeated_key(value::AbstractVector)
+    for held in value
+        key = repeated_key(held)
+        key === nothing || return key
+    end
+    return nothing
+end
+repeated_key(value) = nothing
+
+"""
+    text_key(key) -> Bool
+
+Whether GitHub names the matrix key `key` as `string` does here. A key is a text to it,
+and a number among the keys is written with 15 significant digits (`1.0` is the key `1`):
+a string, a Boolean and an integer of at most 15 digits read alike.
+"""
+text_key(key) = key isa Union{AbstractString, Bool} || (key isa Integer && abs(key) < 10^15)
 
 """
     entry_matches(value, entry) -> Bool
@@ -1835,6 +1887,37 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
                 rejections,
                 prefix * "the matrix holds a key twice, as texts ignoring case",
             )
+            named = Any[collect(keys(matrix))]
+            for e in Iterators.flatten((include_entries, exclude_entries))
+                e isa AbstractDict && push!(named, collect(keys(e)))
+            end
+            for key in unique(Iterators.filter(!text_key, Iterators.flatten(named)))
+                push!(
+                    rejections,
+                    prefix *
+                    "matrix key $(repr(key)) is no string, and GitHub names it in its " *
+                    "own way: quote it; the matrix is not judged",
+                )
+            end
+            nested = Pair{String, Any}[
+                "a value of matrix key '$k'" => v for (k, v) in dimensions
+            ]
+            for (name, entries_of) in
+                (("include", include_entries), ("exclude", exclude_entries))
+                for e in entries_of
+                    e isa AbstractDict &&
+                        push!(nested, "an $name entry" => collect(values(e)))
+                end
+            end
+            for (place, value) in nested
+                twice = repeated_key(value)
+                twice === nothing || push!(
+                    rejections,
+                    prefix *
+                    "$place holds the key '$twice' twice, ignoring case, which GitHub " *
+                    "rejects",
+                )
+            end
             for (key, value) in entries
                 value isa AbstractVector && continue
                 push!(
@@ -1880,14 +1963,22 @@ function check_ci_matrix(repo::Repository, settings::Settings, ::RepositoryOptio
                     "entries: $run_time",
                 )
             end
-            ambiguous = ambiguous_scalars(workflow.text, id)
-            ambiguous === nothing && push!(
+            scalars = matrix_scalars(workflow.text, id)
+            scalars === nothing && push!(
                 rejections,
                 prefix *
                 "the matrix is not found in the text of the workflow under the key of " *
                 "its job, which is no plain string: it is not judged",
             )
-            for value in something(ambiguous, String[])
+            refused = refused_scalars(something(scalars, YAML.ScalarNode[]))
+            for value in refused
+                push!(
+                    rejections,
+                    prefix * "matrix value $value has a tag that GitHub rejects",
+                )
+            end
+            for value in ambiguous_scalars(something(scalars, YAML.ScalarNode[]))
+                value in refused && continue
                 push!(
                     rejections,
                     prefix *

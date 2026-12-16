@@ -1726,13 +1726,31 @@ end
                 "      - {uses: actions/checkout@$sha, with: {args: \"x #y\"}} # v7.0.1\n",
         )
         @test passes("workflow-pins", quoted)
-        @test trailing_comment(" with: {args: 'a #b'}} # v1 ") == "v1"
-        @test trailing_comment("}") === nothing
-        # escapes in double quotes, an apostrophe in a plain scalar, a doubled quote
-        @test trailing_comment(", with: {args: \"x \\\" #y\"}} # v1") == "v1"
-        @test trailing_comment(", with: {args: \"x \\\\\"}} # v1") == "v1"
-        @test trailing_comment(", with: {msg: it's ok}} # v7.0.1") == "v7.0.1"
-        @test trailing_comment(", with: {msg: 'it''s #x'}} # v2") == "v2"
+        # what stands behind the last token of a line, by the rules of YAML: a `#` after a
+        # blank, outside every scalar. A quote inside a plain scalar opens nothing
+        behind(line) = get(line_comments("- a: 1\n- {uses: x$line\n"), 2, nothing)
+        @test behind(", with: {args: 'a #b'}} # v1 ") == "v1"
+        @test behind("}") === nothing
+        @test behind(", with: {args: \"x \\\" #y\"}} # v1") == "v1"
+        @test behind(", with: {args: \"x \\\\\"}} # v1") == "v1"
+        @test behind(", with: {msg: it's ok}} # v7.0.1") == "v7.0.1"
+        @test behind(", with: {msg: 'it''s #x'}} # v2") == "v2"
+        @test behind(", name: step 'one} # v3") == "v3"
+        @test behind(", with: {a: x \"y, b: \" # v4\"}}") === nothing
+        @test behind(", with: {a: \"one # v5\n   two\"}}") === nothing
+        @test behind("#y}") === nothing
+        @test line_comments("# v1\na: 1 #v2\r\nb: 2   # v3 # v4\n") ==
+              Dict(2 => "v2", 3 => "v3 # v4")
+        # a value given as an alias counts at its anchor, where the commit stands
+        aliased(at_anchor, at_alias) = uses_occurrences(
+            "jobs:\n  j:\n    env:\n      R: &c a/b@$sha$at_anchor\n    steps:\n      - uses: *c$at_alias\n",
+        )
+        @test only(aliased(" # v4.0.0", "")) ==
+              (; value = "a/b@$sha", line = 4, comment = "v4.0.0")
+        @test only(aliased("", " # v4.0.0")).comment === nothing
+        # a block scalar without a text stands on the line of its key
+        empty_block = "jobs:\n  j:\n    steps:\n      - uses: |\n\n      - run: ok"
+        @test only(uses_occurrences(empty_block)).line == 4
 
         # Markdown headings and list fences
         bib = "```bibtex\n@software{pkg,\n  title = {Pkg}\n}\n```\n"
@@ -2329,7 +2347,38 @@ end
             "        threads: [08]\n        exclude: [{version: min, threads: '8'}]\n",
         ) == differs("08")
         @test matrix(both * "        mask: [0xFFFFFFFF]\n") == differs("0xFFFFFFFF")
-        @test matrix(both * "        threads: [!!int '016']\n") == differs("016")
+        # a tag other than that of a string on a scalar that is not plain, or none of the
+        # five GitHub knows, is refused (YamlObjectReader.cs); !!str is not
+        refused(value) = job * "matrix value $value has a tag that GitHub rejects" * none
+        @test matrix(both * "        threads: [!!int '016']\n") == refused("016")
+        @test matrix(both * "        threads: [!!int '16']\n") == refused("16")
+        @test matrix(both * "        blob: [!!binary aGk=]\n") == refused("aGk=")
+        @test matrix(both * "        threads: [!!str 16, !!int 8]\n") == ""
+        # a number as a key is written by GitHub with 15 digits (NumberToken.cs): 1.0 is
+        # the key 1
+        unnamed(key) =
+            job *
+            "matrix key $key is no string, and GitHub names it in its own way: quote it; the matrix is not judged" *
+            none
+        @test matrix(both * "        1.0: [a]\n        exclude: [{'1': a}]\n") ==
+              job *
+              "matrix key 1.0 is no string, and GitHub names it in its own way: quote it; the matrix is not judged\n" *
+              job *
+              "exclude key '1' is no key of the matrix, which GitHub rejects" *
+              none
+        @test matrix(both * "        1.5: [a]\n") == unnamed("1.5")
+        @test matrix(both * "        12: [a]\n") == ""
+        # two keys of one name in a nested mapping (TemplateReader.cs)
+        @test matrix(both * "        os: [{name: a, Name: b}]\n") ==
+              job *
+              "a value of matrix key 'os' holds the key 'name' twice, ignoring case, which GitHub rejects" *
+              none
+        @test matrix(
+            both * "        include: [{version: min, os: {n: [{a: 1, A: 1}]}}]\n",
+        ) ==
+              job *
+              "an include entry holds the key 'a' twice, ignoring case, which GitHub rejects" *
+              none
         @test matrix(both * "        day: [2024-01-01]\n") == differs("2024-01-01")
         @test matrix(both * "        stamp:\n          - 2024-01-01 10:00:00\n") ==
               differs("2024-01-01 10:00:00")
@@ -2363,6 +2412,11 @@ end
         @test loose_equal(1, "1") && loose_equal("1.0", 1) && loose_equal("1e2", 100)
         @test loose_equal(true, 1) && loose_equal(false, "") && loose_equal(nothing, 0)
         @test loose_equal(nothing, nothing) && loose_equal(1, 1.0)
+        # two integers that are one number in double precision, as GitHub holds them, and
+        # two letters with one upper case, the micro sign and the Greek mu
+        @test loose_equal(9007199254740993, 9007199254740992)
+        @test !loose_equal(9007199254740993, 9007199254740996)
+        @test loose_equal("\u00b5s", "\u03bcS") && !loose_equal("\u00b5", "u")
         @test !loose_equal("x", 0) && !loose_equal("", "0") && loose_equal("0x10", 16)
         @test !loose_equal([1], [1]) && !loose_equal(Dict("a" => 1), Dict("a" => 1))
         @test !loose_equal("true", true) && !loose_equal(nothing, "null")
