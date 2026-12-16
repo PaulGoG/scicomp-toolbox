@@ -4,19 +4,44 @@ Notable changes to the workbench. The repository itself carries no version; the
 `HardwareDiagnostics` package follows semantic versioning and its version is given where
 a change belongs to it.
 
-## 2026-12-11
+## 2026-12-16
 
 ### Fixed
 
-- `FigureStandard` 0.3.1: `fit_margins!` counts a legend by its box, like the ink of a
-  string. Each entry draws its patch beside its label, and a legend of its own width over
-  open columns moves with the padding: with tick labels turned towards the right edge,
-  the passes on the right moved such a legend 60 units to the left, kept its labels
-  within the margin and left its first patch 36 units beyond the left edge of the
-  canvas. The legend is now brought within the margin as well, or, where the axes have
-  no room left for both, it is kept where it stood and the string it would have cost is
-  reported. `layout_findings` reports a legend that reaches beyond the canvas
+- `FigureStandard` 0.3.1: `fit_margins!` counts the lines, markers and fills of a legend
+  like the ink of a string. Each entry draws its mark beside its label, and a legend of
+  its own width over open columns moves with the padding: with tick labels turned
+  towards the right edge, the passes on the right moved such a legend 60 units to the
+  left, kept its labels within the margin and left its first mark 36 units beyond the
+  left edge of the canvas. The legend is now brought within the margin as well, or, where
+  the axes have no room left for both, it is kept where it stood and the string it would
+  have cost is reported. `layout_findings` reports a legend that draws beyond the canvas
   (`:canvas`).
+- `fit_margins!` no longer cuts a string that stood whole on the canvas, closer to its
+  edge than the margin, to make room for another on the side across: the two sides then
+  get back the padding they had, as they did for a string within the margin. Where the
+  bottom and top padding is given back, the left and right sides are judged again.
+- The ticks of a colour bar count, when its place on the canvas is judged, on the side of
+  its labels and by the part that stands outside the bar, no longer on all four sides.
+- `Convergence` 0.2.5: the three-grid procedure refuses an order that the rounding of its
+  input can change by more than half in every case. A difference of one unit in the last
+  place, which may be nothing but rounding, passed where the order came out large (15
+  for a series of order 45), and the rounding of the refinement ratios counted at a small
+  order of a monotone series only, so that step sizes differing in their last digits gave
+  an order of 100 for 200. A φ_ext below the smallest normal number is refused, since
+  e_ext formed with it keeps no more than its digits. A safety factor given as a
+  `BigFloat` no longer ends in a `MethodError`.
+- `launch-check` reads the release comment of a `uses` value as what follows the last YAML
+  token on its line. The comment was sought character by character, and a quote inside a
+  plain scalar behind the value, possible in a flow mapping only, hid a comment or let a
+  quoted text pass for one.
+- `ci-matrix` of `launch-check`, after the source of GitHub's runner: a quoted scalar with
+  a tag other than `!!str`, an unknown tag, and a mapping within a value that holds one
+  key twice in different case are reported as rejected; two integers that are one number
+  in double precision are equal; a matrix with a key that is a number with a fraction, or
+  of more than 15 digits, is not judged.
+
+## 2026-12-11
 
 ### Changed
 
