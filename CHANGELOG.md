@@ -19,8 +19,9 @@ a change belongs to it.
   (`:canvas`).
 - `fit_margins!` no longer cuts a string that stood whole on the canvas, closer to its
   edge than the margin, to make room for another on the side across: the two sides then
-  get back the padding they had, as they did for a string within the margin. Where the
-  bottom and top padding is given back, the left and right sides are judged again.
+  get back the padding they had, as they did for a string within the margin. This holds
+  for a string too long to keep the margin on both sides as well, and the pairs of sides
+  are judged until the figure is worse on none of them than it was.
 - The fraction bars, radicals and overlines of LaTeX strings count as ink in tick labels,
   axis labels, titles and labels too, where `layout_findings` and `fit_margins!` left them
   out: a label `1/2` set as a fraction was measured 6 units too narrow. Where several
@@ -33,7 +34,7 @@ a change belongs to it.
   place, which may be nothing but rounding, passed where the order came out large (15
   for a series of order 45), and the rounding of the refinement ratios counted at a small
   order of a monotone series only, so that step sizes differing in their last digits gave
-  an order of 100 for 200. A φ_ext below the smallest normal number is refused, since
+  an order of 100 for 200; the step sizes now count as rounded themselves. A φ_ext below the smallest normal number is refused, since
   e_ext formed with it keeps no more than its digits. A safety factor given as a
   `BigFloat` no longer ends in a `MethodError`.
 - `launch-check` reads the release comment of a `uses` value as what follows the last YAML
