@@ -324,9 +324,10 @@ Turn [rad] and rectangle of the ink of each string of the text plot `plot`, the 
 glyphs, turned back by the turn. The rectangle is the union of the outlines of the glyphs
 and of the strokes the plot draws with them (fraction bars, radicals), where Makie's own
 boxes are those of the line. A glyph drawn with an outline is larger by half the width of
-that stroke on every side, which is drawn astride the contour of the glyph. A stroke belongs to the string whose glyphs it lies nearest
-to; one in a fully transparent colour or of no width, as a string that is not drawn has
-them, is left out. A string without ink has a rectangle of infinite corners; a plot
+that stroke on every side, which is drawn astride the contour of the glyph. A stroke of
+the plot belongs to the string Makie drew it for (`lineindices`), however close it lies to
+another; one in a fully transparent colour or of no width, as a string that is not drawn
+has them, is left out. A string without ink has a rectangle of infinite corners; a plot
 without a glyph has none.
 """
 function ink_rectangles(plot)
@@ -377,13 +378,13 @@ function ink_rectangles(plot)
         end
         push!(rectangles, (angle, (u0, v0, u1, v1)))
     end
-    # the strokes of the plot: each joins the string whose glyphs it lies nearest to, so
-    # that the order of the strokes does not matter
-    glyph_rectangles = copy(rectangles)
+    # the strokes of the plot, in the space its glyphs are sized in: that of the canvas,
+    # or in the scene of a block the units of the scene, which are those of the canvas
+    owners = Makie.to_value(plot.lineindices)
     for child in plot.plots
         child isa Makie.LineSegments || continue
         Makie.to_value(child.visible) || continue
-        Makie.to_value(child.space) === :pixel || continue
+        Makie.to_value(child.space) === Makie.to_value(plot.markerspace) || continue
         points = Makie.to_value(child.positions)
         colours = Makie.to_value(child.color)
         widths = Makie.to_value(child.linewidth)
@@ -391,23 +392,13 @@ function ink_rectangles(plot)
             p, q = points[n], points[n + 1]
             (all(isfinite, p) && all(isfinite, q)) || continue
             # a stroke takes the colour of its string: that of a string drawn fully
-            # transparent is not drawn, and would pass to the nearest string that is
+            # transparent is not drawn
             (unseen(per_element(colours, n)) && unseen(per_element(colours, n + 1))) &&
                 continue
             half = 0.5 * Float64(max(per_element(widths, n), per_element(widths, n + 1)))
             half > 0 || continue
-            best, distance = 0, Inf
-            for (j, (angle, ink)) in enumerate(glyph_rectangles)
-                all(isfinite, ink) || continue
-                m = turned(((p[1] + q[1]) / 2, (p[2] + q[2]) / 2), -angle)
-                d = hypot(
-                    max(ink[1] - m[1], 0.0, m[1] - ink[3]),
-                    max(ink[2] - m[2], 0.0, m[2] - ink[4]),
-                )
-                d < distance && ((best, distance) = (j, d))
-            end
-            best == 0 && continue
-            angle, ink = rectangles[best]
+            owner = first(owners[n])
+            angle, ink = rectangles[owner]
             a, b = turned((p[1], p[2]), -angle), turned((q[1], q[2]), -angle)
             span = hypot(b[1] - a[1], b[2] - a[2])
             span > 0 || continue
@@ -417,7 +408,7 @@ function ink_rectangles(plot)
                 u, v = end_point[1] + side * across[1], end_point[2] + side * across[2]
                 ink = (min(ink[1], u), min(ink[2], v), max(ink[3], u), max(ink[4], v))
             end
-            rectangles[best] = (angle, ink)
+            rectangles[owner] = (angle, ink)
         end
     end
     return rectangles

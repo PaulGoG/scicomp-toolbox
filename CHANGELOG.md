@@ -21,6 +21,11 @@ a change belongs to it.
   edge than the margin, to make room for another on the side across: the two sides then
   get back the padding they had, as they did for a string within the margin. Where the
   bottom and top padding is given back, the left and right sides are judged again.
+- The fraction bars, radicals and overlines of LaTeX strings count as ink in tick labels,
+  axis labels, titles and labels too, where `layout_findings` and `fit_margins!` left them
+  out: a label `1/2` set as a fraction was measured 6 units too narrow. Where several
+  strings are one plot, each stroke counts for the string it was drawn for, and no longer
+  for the one it lies nearest to.
 - The ticks of a colour bar count, when its place on the canvas is judged, on the side of
   its labels and by the part that stands outside the bar, no longer on all four sides.
 - `Convergence` 0.2.5: the three-grid procedure refuses an order that the rounding of its

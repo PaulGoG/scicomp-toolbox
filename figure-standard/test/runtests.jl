@@ -1741,6 +1741,31 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     computed = only(FS.drawn_texts(fig)).box
                     @test maximum(abs.(computed .- drawn_ink(fig))) <= 1.0
                 end
+                # in a label as well, and so in tick labels, axis labels and titles, whose
+                # scenes hold their glyphs and strokes in their own units. The bar of 1/1
+                # is wider than its digits
+                for string in (L"\frac{1}{1}", L"\sqrt{x}")
+                    fig = Figure(; size = (400, 300), backgroundcolor = :white)
+                    Label(fig[1, 1], string; fontsize = 100)
+                    computed = only(FS.drawn_texts(fig)).box
+                    @test maximum(abs.(computed .- drawn_ink(fig))) <= 1.0
+                end
+                # a stroke belongs to the string it was drawn for, also where another
+                # string of the plot lies nearer to it, as the next line above an overline
+                function boxes(positions, strings)
+                    fig = Figure(; size = (400, 300))
+                    ax = Axis(fig[1, 1]; limits = (0, 400, 0, 300))
+                    hidedecorations!(ax)
+                    text!(ax, positions; text = strings, fontsize = 30)
+                    return [text.box for text in FS.drawn_texts(fig)]
+                end
+                lines_of_text = [Point2f(100, 100), Point2f(100, 130)]
+                formulas = [L"\overline{x}", L"y"]
+                together = boxes(lines_of_text, formulas)
+                for k in 1:2
+                    alone = only(boxes(lines_of_text[k:k], formulas[k:k]))
+                    @test all(isapprox.(together[k], alone; atol = 0.01))
+                end
                 # a string at 45°: its ink is a rectangle turned with it, of about half
                 # the area of the box around it, and the box is that of the rectangle
                 fig = lone_text("Sample 10000", pi / 4, 40)
