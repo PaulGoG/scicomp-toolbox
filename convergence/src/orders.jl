@@ -397,10 +397,13 @@ factor 2, which leaves room for the rounding of the solution itself.
 Each value is known to a unit in its last place, so that a difference of two has the
 relative error δ = eps (|φᵢ| + |φⱼ|) / |εᵢⱼ|. ln R then changes by up to
 -ln(1 - δ₂₁) - ln(1 - δ₃₂), and without bound once a δ reaches 1: the true difference may
-be zero, and the result is `Inf`. Each ratio is a quotient known to a unit in its last
-place, da = db = eps. Their part grows as p eps / b at a large order, which counts where
-the step sizes differ in their last digits only; at a small one it stays finite for
-s = 1, where the order is read from the small excess of R over its threshold b/a.
+be zero, and the result is `Inf`. The step sizes are known to a unit in their last place
+as well: their quotient and its logarithm are off by up to da = (5 + a) eps / 2, and db
+likewise. Where that reaches the logarithm itself the two step sizes may be one, and the
+result is `Inf`. The part of the ratios grows as p db / b at a large order, which counts
+where the step sizes differ in their last digits only, and is taken at a - da and b - db,
+where it is largest; at a small order it stays finite for s = 1, where the order is read
+from the small excess of R over its threshold b/a.
 """
 function order_uncertainty(p::Float64, values, r21::Float64, r32::Float64, s::Float64)
     φ1, φ2, φ3 = values
@@ -411,9 +414,12 @@ function order_uncertainty(p::Float64, values, r21::Float64, r32::Float64, s::Fl
     # 1/(eᵃᵖ - s) and eᵇᵖ/(eᵇᵖ - s) without overflow, and without cancellation for s = 1
     decay(x) = s > 0 ? -exp(-x) / expm1(-x) : exp(-x) / (1 + exp(-x))
     whole(x) = s > 0 ? -1 / expm1(-x) : 1 / (1 + exp(-x))
+    # two step sizes, their quotient and its logarithm
+    da, db = eps() * (5 + a) / 2, eps() * (5 + b) / 2
+    (da < a && db < b) || return Inf
     from_values = -log1p(-δ21) - log1p(-δ32)
-    from_ratios = eps() * p * (decay(a * p) + whole(b * p))
-    return 2 * (from_values + from_ratios) / b
+    from_ratios = p * (da * decay((a - da) * p) + db * whole((b - db) * p))
+    return 2 * (from_values + from_ratios) / (b - db)
 end
 
 """

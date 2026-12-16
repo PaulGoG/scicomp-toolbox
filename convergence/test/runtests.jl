@@ -423,6 +423,16 @@ end
             [near, nearer, 2.0],
             [-(near / 2)^150, (nearer / 2)^150, -1.0],
         )
+        # step sizes two and three ulps apart, which their own rounding can make one: the
+        # orders 2.9 and 29.75 were returned where 1.3 and 46.6 are as good
+        @test_throws "round-off" grid_convergence(
+            [1.0, 1.0 + 2 * eps(), 2.0 * (1.0 + 2 * eps())],
+            [1.0, 2.0, 5.019389075294120e15],
+        )
+        @test_throws "round-off" grid_convergence(
+            [1.0, 8.0, 8.0 * (1.0 + 3 * eps())],
+            [1.0, 2.0, -1.9984014443252818e-14],
+        )
         # the bound against the order solved at 256 bits with every value moved by a unit
         # in its last place and the ratios by eps, at ratios apart and for both signs
         moved_order(R, r21, r32, s) = setprecision(BigFloat, 256) do
