@@ -3212,6 +3212,14 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test all(iszero, last(only(FS.outside_excess(fig, 5.0))))
                 @test FS.worse(FS.standing(fig, 5.0), before, 1:2)
                 @test !FS.worse(FS.standing(fig, 5.0), before, 3:4)
+                # one that overlaps both edges by a hair stands whole as well
+                width = ceil(Int, ink_of(fig, "B")[3] - ink_of(fig, "B")[1]) - 1
+                fig = Figure(; size = (width, 200), figure_padding = (0, 0, 10, 10))
+                Label(fig[1, 1], spelled("B", 594); small...)
+                before = FS.standing(fig, 5.0)
+                @test 0 < ink_of(fig, "B")[3] - width <= 0.5
+                FS.set_padding!(fig, (20.0, 0.0, 10.0, 10.0), 200)
+                @test FS.worse(FS.standing(fig, 5.0), before, 1:2)
                 # the comparison itself, for one string on a canvas of 600 by 300 and a
                 # margin of 10: within the margin and then beyond it; whole and then
                 # cut; cut and then further cut, or less; new
@@ -3236,6 +3244,30 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     (; padding = nothing, strings = Dict(), reaches = NTuple{4, Float64}[]),
                     1:2,
                 )
+                # the canvas goes back with the bottom and top padding. A title asks for
+                # room at the top, which raises the canvas once the open row below is
+                # used up, and cuts a turned label nearly as high as the canvas: the
+                # padding was given back, and the open row kept the canvas 18 units higher
+                function over_an_open_row()
+                    fig = Figure(; size = (900, 254), figure_padding = 10)
+                    Axis(fig[1, 1]; width = 300, height = 150, title = "Title")
+                    Label(fig[2, 1], ""; tellheight = false)
+                    Label(
+                        fig[1:2, 2],
+                        spelled("l", 203);
+                        fontsize = 12,
+                        rotation = π / 2,
+                        tellheight = false,
+                    )
+                    Makie.update_state_before_display!(fig)
+                    return fig
+                end
+                fig = over_an_open_row()
+                given = FS.layout_padding(fig)
+                @test FS.margin_excess(fig, 45.0)[4] > 10
+                fit_margins!(fig; margin = 45)
+                @test FS.layout_padding(fig)[3:4] == given[3:4]
+                @test size(fig.scene) == (900, 254)
                 # a string higher than the canvas at the call, which has grown since, was
                 # cut then and is not held against the figure now
                 tall = Figure(; size = (300, 200), figure_padding = (10, 10, 0, 0))

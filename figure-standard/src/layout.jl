@@ -911,17 +911,20 @@ end
     standing(fig::Figure, margin) -> NamedTuple
 
 What [`fit_margins!`](@ref) must not leave worse than it found it, as `fig` stands: the
-`padding` of its layout, the `reaches` of its frames ([`frames_reach`](@ref)), and for
-each string and mark outside the axes (`strings`, by the keys of
-[`outside_boxes`](@ref)) how far it is beyond the margin and beyond the edge of the
+`padding` of its layout and the size of its `canvas`, the `reaches` of its frames
+([`frames_reach`](@ref)), and for each string and mark outside the axes (`strings`, by
+the keys of [`outside_boxes`](@ref)) how far it is beyond the margin and beyond the edge of the
 canvas on each side ([`beyond`](@ref)), whatever its length. One that is longer than the
-canvas is cut wherever it stands: in that direction it is infinitely far beyond both.
+canvas, by more than `LAYOUT_TOLERANCE` on either side, is cut wherever it stands: in
+that direction it is infinitely far beyond both.
 """
 function standing(fig::Figure, margin)
     canvas = size(fig.scene)
     strings = Dict{Tuple{UInt, Int, String}, NTuple{2, NTuple{4, Float64}}}()
     for (key, box) in outside_boxes(fig)
-        wide, high = box[3] - box[1] > canvas[1], box[4] - box[2] > canvas[2]
+        # one that overlaps both edges by no more than the tolerance stands whole
+        wide = box[3] - box[1] > canvas[1] + 2 * LAYOUT_TOLERANCE
+        high = box[4] - box[2] > canvas[2] + 2 * LAYOUT_TOLERANCE
         cut = (wide, wide, high, high)
         strings[key] = map((margin, 0.0)) do distance
             return ifelse.(cut, Inf, beyond(box, canvas, distance))
@@ -929,6 +932,7 @@ function standing(fig::Figure, margin)
     end
     return (;
         padding = layout_padding_or_nothing(fig),
+        canvas,
         strings,
         reaches = frames_reach(fig),
     )
@@ -1457,7 +1461,10 @@ function fit_margins!(
     # A string cut by the edge at the call is not looked at: one that cannot be served may
     # be moved by what serves another. Where the pair that is worse has the padding it
     # had, the other one has moved it, and is given back instead. The loop ends with a
-    # figure that is worse on no side, or as it was found: each pair is given back once
+    # figure that is worse on no side, or as it was found: each pair is given back once.
+    # The canvas is given back with it and follows the rows again from there: an open row
+    # takes up what the padding leaves, and would keep a canvas raised for that padding
+    # at its height
     given = began.padding
     while given !== nothing
         padding = layout_padding(fig)
@@ -1469,6 +1476,7 @@ function fit_margins!(
         # a pair that is worse itself, or else the one that is left
         sides = widened[something(findfirst(in(harmed), widened), 1)]
         padding[sides] = given[sides]
+        restore_padding!(fig, padding, began.canvas)
         set_padding!(fig, padding, least_height)
     end
     Makie.update_state_before_display!(fig)
