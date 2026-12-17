@@ -128,8 +128,8 @@ a change belongs to it.
   reported. What moves with such a block can be a string as well: the tick labels of a
   colour bar beside an axis 480 wide ended 8 units beyond the right edge for a label
   served on the left. Where the left and right sides, or the bottom and top ones, have
-  been gone over and a string that stood within the margin on one of the two ends beyond
-  it, both get back the padding they had.
+  been gone over and a string that stood whole on one of the two is cut there, both get
+  back the padding they had (the entry of 2026-12-16 has the rule in full).
 - `FigureStandard` 0.3.1: a figure with a block made on its scene and put into a cell by
   hand (`ax = Axis(fig.scene); fig[1, 2] = ax`) is left as it is by `fit_margins!` and
   refused by `size_to_panels!`. The figure does not hold such a block among its own, so

@@ -949,8 +949,8 @@ on the canvas is cut by its edge, by more than `LAYOUT_TOLERANCE`, where a frame
 further beyond the canvas ([`further_out`](@ref)), and, for the bottom and top, where the
 rows have become higher than the canvas, which could not follow them
 ([`set_padding!`](@ref)). It is as well where a string that kept the margin has lost it,
-whole as it may be, unless that has made another one whole that was cut on these sides:
-a label cut short is worse than one that comes closer to the edge than the margin. A
+whole as it may be, unless another one that was cut on these sides is whole now: a label
+cut short is worse than one that comes closer to the edge than the margin. A
 string that did not exist before counts as one that kept the margin.
 """
 function worse(now, before, sides)
@@ -1310,10 +1310,11 @@ well, the tick labels of a colour bar beside it: when the two sides across from 
 other have been gone over, the left and right padding, or the bottom and top one, are
 given back as they were at the call where a string that stood whole on the canvas has
 ended beyond its edge, or a frame further beyond the canvas, and where one that stood
-within the margin on one of the two sides has ended beyond it without another, cut
-before, having been made whole for that. Room for a string on one side is not taken
-from what stood whole on the other; a string that was cut by the edge at the call, one
-that cannot be served, may still be moved by what serves another. A string or a mark of a
+within the margin on one of the two sides has ended beyond it while none that was cut on
+them has been made whole. A string that stood whole is thus not cut for another, though
+it can come closer to the edge than the margin; one that was cut by the edge at the call
+and cannot be served may be cut further by what serves another, and one that could only
+be cut less, at the cost of a margin, is left as it was. A string or a mark of a
 legend longer than the canvas is wide or high, less the two margins, is not looked at, and
 is reported as well. The left and right sides are judged apart from the bottom and top
 ones, and again where the other pair has been given back, since the width of a frame of

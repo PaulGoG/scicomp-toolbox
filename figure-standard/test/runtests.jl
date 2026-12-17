@@ -3281,9 +3281,10 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 lines!(b, 1:3)
                 Makie.update_state_before_display!(fig)
                 @test ink_of(fig, "x")[1] < -40
+                @test ink_of(fig, "T")[3] < 995
                 fit_margins!(fig)
                 @test ink_of(fig, "x")[1] >= -0.5
-                @test ink_of(fig, "T")[3] <= 1000.5
+                @test 995.5 < ink_of(fig, "T")[3] <= 1000.5
                 @test layout_findings(fig) == LayoutFinding[]
                 # rows left higher than the canvas count against the bottom and top: open
                 # rows of shares 1 to 16 under a fixed one, where the canvas follows a
