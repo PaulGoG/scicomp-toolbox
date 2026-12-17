@@ -916,7 +916,8 @@ What [`fit_margins!`](@ref) must not leave worse than it found it, as `fig` stan
 the keys of [`outside_boxes`](@ref)) how far it is beyond the margin and beyond the edge of the
 canvas on each side ([`beyond`](@ref)), whatever its length. One that is longer than the
 canvas, by more than `LAYOUT_TOLERANCE` on either side, is cut wherever it stands: in
-that direction it is infinitely far beyond both.
+that direction it is infinitely far beyond both. `short` says whether the rows are higher
+than the canvas ([`layout_height`](@ref)).
 """
 function standing(fig::Figure, margin)
     canvas = size(fig.scene)
@@ -935,6 +936,7 @@ function standing(fig::Figure, margin)
         canvas,
         strings,
         reaches = frames_reach(fig),
+        short = layout_height(fig) > canvas[2],
     )
 end
 
@@ -945,7 +947,8 @@ Whether a figure that stands as `now` is worse on one of `sides` than as it stoo
 `before` ([`standing`](@ref)): a string or a mark that stood within the margin on that
 side is beyond it, or one that stood whole on the canvas is cut by its edge, each by more
 than `LAYOUT_TOLERANCE`, or a frame is further beyond the canvas
-([`further_out`](@ref)). A string that did not exist before counts as one that stood
+([`further_out`](@ref)), or, of the bottom and top, the rows have become higher than the
+canvas, which could not follow them ([`set_padding!`](@ref)). A string that did not exist before counts as one that stood
 within the margin.
 """
 function worse(now, before, sides)
@@ -957,7 +960,8 @@ function worse(now, before, sides)
             k in sides, line in 1:2
         )
     end
-    return cut || further_out(now.reaches, before.reaches, sides)
+    outgrown = 4 in sides && now.short && !before.short
+    return cut || outgrown || further_out(now.reaches, before.reaches, sides)
 end
 
 """

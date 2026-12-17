@@ -3230,6 +3230,7 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                             (FS.beyond(box, canvas, 10.0), FS.beyond(box, canvas, 0.0)),
                     ),
                     reaches = NTuple{4, Float64}[],
+                    short = false,
                 )
                 moved(from, to; sides = 1:2) = FS.worse(state_of(to), state_of(from), sides)
                 @test moved((20, 50, 100, 60), (8, 50, 88, 60))
@@ -3241,9 +3242,29 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                 @test !moved((20, 50, 100, 60), (8, 50, 88, 60); sides = 3:4)
                 @test FS.worse(
                     state_of((5, 50, 85, 60)),
-                    (; padding = nothing, strings = Dict(), reaches = NTuple{4, Float64}[]),
+                    (;
+                        padding = nothing,
+                        strings = Dict(),
+                        reaches = NTuple{4, Float64}[],
+                        short = false,
+                    ),
                     1:2,
                 )
+                # rows left higher than the canvas count against the bottom and top: open
+                # rows of shares 1 to 16 under a fixed one, where the canvas follows a
+                # padding reached in small steps and not the same one set at once
+                fig = Figure(; size = (700, 260), figure_padding = 10)
+                Axis(fig[1, 1]; height = 180)
+                for (row, share) in ((2, 1), (3, 16))
+                    Label(fig[row, 1], ""; tellheight = false)
+                    rowsize!(fig.layout, row, Auto(false, share))
+                end
+                before = FS.standing(fig, 5.0)
+                @test !before.short
+                FS.set_padding!(fig, (10.0, 10.0, 10.0, 30.0), 260)
+                @test FS.layout_height(fig) > size(fig.scene)[2]
+                @test FS.worse(FS.standing(fig, 5.0), before, 3:4)
+                @test !FS.worse(FS.standing(fig, 5.0), before, 1:2)
                 # the canvas goes back with the bottom and top padding. A title asks for
                 # room at the top, which raises the canvas once the open row below is
                 # used up, and cuts a turned label nearly as high as the canvas: the
