@@ -52,7 +52,7 @@ height_px = 1507
 sha256 = "caa8d080506653f4494848f8d081370d08f833a12c9ec584821e48a62583e057"
 width_px = 1600
 [render]
-commit = "f1655103c61f93a8184be0ff65872c8e8b12437e"
+commit = "6ae2f525b6817e095e2afa363305303a91cece2c"
 cpu = "Intel(R) Core(TM) Ultra 7 155H"
 dirty = false
 julia = "1.13.5"
@@ -60,7 +60,7 @@ machine = "x86_64-linux-gnu"
 manifest_sha256 = "053978178d9972543a7203d3a2091ccfa3015a91ec7f2d4a92f8d597aae4831e"
 px_per_unit = 1.3333333333333333
 seed = 20261127
-sources_sha256 = "c46ba2c89b3e686e32cabb57e2e6d08aa305b6f248a1fcc4adf9369d46e1e387"
+sources_sha256 = "f8d283ac5de8973a8e36647fa4ccc1ac3b2b377e25a6eb68a50b3820f2c5c4be"
 
     [render.packages]
     AbstractFFTs = "1.5.0"
