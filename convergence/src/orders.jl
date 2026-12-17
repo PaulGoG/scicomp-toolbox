@@ -402,8 +402,8 @@ as well: their quotient and its logarithm are off by up to da = (5 + a) eps / 2,
 likewise. Where that reaches the logarithm itself the two step sizes may be one, and the
 result is `Inf`. The part of the ratios grows as p db / b at a large order, which counts
 where the step sizes differ in their last digits only, and is taken at a - da and b - db,
-where it is largest; at a small order it stays finite for s = 1, where the order is read
-from the small excess of R over its threshold b/a.
+where it is largest for s = 1; at a small order it stays finite for s = 1, where the order
+is read from the small excess of R over its threshold b/a.
 """
 function order_uncertainty(p::Float64, values, r21::Float64, r32::Float64, s::Float64)
     φ1, φ2, φ3 = values
