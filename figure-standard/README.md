@@ -360,9 +360,10 @@ axis, or a colour bar, further beyond the canvas than it was is taken back as we
 string beside such a block is served while the frame has room to move; one that needs
 more is set aside and left to the check below. What moves with such a block can be a
 string too, the tick labels of a colour bar beside it: where the left and right sides,
-or the bottom and top ones, have been gone over and a string that stood within the margin
-on one of the two ends beyond it, one that stood whole on the canvas is cut by its edge,
-or a frame ends further beyond the canvas, both get back the padding they had. Room is not bought with the
+or the bottom and top ones, have been gone over and a string that stood whole on the
+canvas is cut by its edge, or a frame ends further beyond the canvas, both get back the
+padding they had. So they do where a string only loses the margin it kept, unless one that
+was cut has been made whole for it. Room is not bought with the
 panels either: no widening takes an axis below the share `least_panel`, half by default,
 of the width and height it has without padding, nor below 10 units at the base size
 whatever the share. A title too long for where its panel can

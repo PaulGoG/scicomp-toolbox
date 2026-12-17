@@ -3250,6 +3250,41 @@ without_warnings(f) = Logging.with_logger(f, Logging.ConsoleLogger(stderr, Loggi
                     ),
                     1:2,
                 )
+                # a margin lost is held against the figure only where nothing was mended
+                # for it: of two strings, one keeps the margin and loses it, whole; the
+                # other was cut on the side across and is made whole, or stays cut, or
+                # was not cut
+                function pair_of(one, other)
+                    a, b = state_of(one), state_of(other)
+                    held = Dict(
+                        (UInt(1), 1, "s") => only(values(a.strings)),
+                        (UInt(2), 1, "t") => only(values(b.strings)),
+                    )
+                    return (; a..., strings = held)
+                end
+                kept, lost = (500, 50, 585, 60), (510, 50, 595, 60)
+                gone = (520, 50, 605, 60)
+                cut_left, mended = (-20, 80, 60, 90), (12, 80, 92, 90)
+                still_cut, whole = (-10, 80, 70, 90), (5, 80, 85, 90)
+                @test !FS.worse(pair_of(lost, mended), pair_of(kept, cut_left), 1:2)
+                @test FS.worse(pair_of(lost, still_cut), pair_of(kept, cut_left), 1:2)
+                @test FS.worse(pair_of(lost, mended), pair_of(kept, whole), 1:2)
+                @test FS.worse(pair_of(gone, mended), pair_of(kept, cut_left), 1:2)
+                # in a figure: a long x label under the left of two panels is cut by 50
+                # units, a title over the right one keeps the margin. Room for the label
+                # brings the title within the margin and not to the edge; the check used
+                # to give the padding back for that and left the label cut
+                fig = Figure(; size = (1000, 420))
+                a = Axis(fig[1, 1]; xlabel = "x"^46)
+                b = Axis(fig[1, 2]; title = "T"^23)
+                lines!(a, 1:3)
+                lines!(b, 1:3)
+                Makie.update_state_before_display!(fig)
+                @test ink_of(fig, "x")[1] < -40
+                fit_margins!(fig)
+                @test ink_of(fig, "x")[1] >= -0.5
+                @test ink_of(fig, "T")[3] <= 1000.5
+                @test layout_findings(fig) == LayoutFinding[]
                 # rows left higher than the canvas count against the bottom and top: open
                 # rows of shares 1 to 16 under a fixed one, where the canvas follows a
                 # padding reached in small steps and not the same one set at once

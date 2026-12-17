@@ -943,25 +943,33 @@ end
 """
     worse(now, before, sides) -> Bool
 
-Whether a figure that stands as `now` is worse on one of `sides` than as it stood
-`before` ([`standing`](@ref)): a string or a mark that stood within the margin on that
-side is beyond it, or one that stood whole on the canvas is cut by its edge, each by more
-than `LAYOUT_TOLERANCE`, or a frame is further beyond the canvas
-([`further_out`](@ref)), or, of the bottom and top, the rows have become higher than the
-canvas, which could not follow them ([`set_padding!`](@ref)). A string that did not exist before counts as one that stood
-within the margin.
+Whether a figure that stands as `now` is worse on `sides`, the two sides of a pair, than
+as it stood `before` ([`standing`](@ref)). It is where a string or a mark that stood whole
+on the canvas is cut by its edge, by more than `LAYOUT_TOLERANCE`, where a frame is
+further beyond the canvas ([`further_out`](@ref)), and, for the bottom and top, where the
+rows have become higher than the canvas, which could not follow them
+([`set_padding!`](@ref)). It is as well where a string that kept the margin has lost it,
+whole as it may be, unless that has made another one whole that was cut on these sides:
+a label cut short is worse than one that comes closer to the edge than the margin. A
+string that did not exist before counts as one that kept the margin.
 """
 function worse(now, before, sides)
     none = ((0.0, 0.0, 0.0, 0.0), (0.0, 0.0, 0.0, 0.0))
-    cut = any(now.strings) do (key, each)
+    # whether a string has come to lie beyond the margin (1) or the edge (2)
+    crossed(line) = any(now.strings) do (key, each)
         was = get(before.strings, key, none)
         return any(
             each[line][k] > LAYOUT_TOLERANCE && was[line][k] <= LAYOUT_TOLERANCE for
-            k in sides, line in 1:2
+            k in sides
         )
     end
-    outgrown = 4 in sides && now.short && !before.short
-    return cut || outgrown || further_out(now.reaches, before.reaches, sides)
+    (crossed(2) || further_out(now.reaches, before.reaches, sides)) && return true
+    (4 in sides && now.short && !before.short) && return true
+    whole(each) = all(each[2][k] <= LAYOUT_TOLERANCE for k in sides)
+    mended = any(before.strings) do (key, was)
+        return !whole(was) && haskey(now.strings, key) && whole(now.strings[key])
+    end
+    return !mended && crossed(1)
 end
 
 """
@@ -1300,9 +1308,10 @@ room to move; one that needs more is set aside, left as it was, and
 [`layout_findings`](@ref) reports it. What moves with such a block can be a string as
 well, the tick labels of a colour bar beside it: when the two sides across from each
 other have been gone over, the left and right padding, or the bottom and top one, are
-given back as they were at the call where a string that stood within the margin on one of
-the two sides has ended beyond it, or one that stood whole on the canvas has ended beyond
-its edge, or a frame further beyond the canvas. Room for a string on one side is not taken
+given back as they were at the call where a string that stood whole on the canvas has
+ended beyond its edge, or a frame further beyond the canvas, and where one that stood
+within the margin on one of the two sides has ended beyond it without another, cut
+before, having been made whole for that. Room for a string on one side is not taken
 from what stood whole on the other; a string that was cut by the edge at the call, one
 that cannot be served, may still be moved by what serves another. A string or a mark of a
 legend longer than the canvas is wide or high, less the two margins, is not looked at, and
@@ -1430,8 +1439,8 @@ function fit_margins!(
         end
     end
     Makie.update_state_before_display!(fig)
-    # what the two sides of a pair may not end worse than: the strings that stand within
-    # the margin, and the frames
+    # what the two sides of a pair may not end worse than: the strings that stand whole
+    # on the canvas and within the margin, the frames, the rows
     began = standing(fig, margin)
     # what a widening may take is measured on the axes as they are without any padding,
     # which does not move with the padding already given: a second call has the same
@@ -1459,9 +1468,9 @@ function fit_margins!(
     # A pass may trade: it is kept where the excess of its side and of the one across
     # goes down together, and what it has moved towards the side across is the business
     # of that side's own passes. Where a block of set width moves with the padding those
-    # passes cannot mend it, and a string that stood within the margin at the call is
-    # left beyond it, one that stood whole on the canvas is left cut by its edge, or a
-    # frame further beyond the canvas. The two sides then get back the padding they had.
+    # passes cannot mend it, and a string that stood whole on the canvas is left cut by
+    # its edge, a frame further beyond the canvas, or a string beyond the margin it kept
+    # for nothing gained. The two sides then get back the padding they had.
     # A string cut by the edge at the call is not looked at: one that cannot be served may
     # be moved by what serves another. Where the pair that is worse has the padding it
     # had, the other one has moved it, and is given back instead. The loop ends with a

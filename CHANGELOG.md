@@ -19,9 +19,10 @@ a change belongs to it.
   (`:canvas`).
 - `fit_margins!` no longer cuts a string that stood whole on the canvas, closer to its
   edge than the margin, to make room for another on the side across: the two sides then
-  get back the padding they had, as they did for a string within the margin. This holds
-  for a string too long to keep the margin on both sides as well, and the pairs of sides
-  are judged until the figure is worse on none of them than it was.
+  get back the padding they had. This holds for a string too long to keep the margin on
+  both sides as well, and the pairs of sides are judged until the figure is worse on none
+  of them than it was. A string that only comes closer to the edge than the margin, and
+  stays whole, no longer stands in the way of one that was cut and is made whole.
 - The fraction bars, radicals and overlines of LaTeX strings count as ink in tick labels,
   axis labels, titles and labels too, where `layout_findings` and `fit_margins!` left them
   out: a label `1/2` set as a fraction was measured 6 units too narrow. Where several
